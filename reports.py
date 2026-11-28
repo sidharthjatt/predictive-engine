@@ -3818,14 +3818,14 @@ def row(metrics_dir, tag, arm, prof, pit):
 
 def block():
     L = [BEGIN, "",
-         "### Republished 2026-10-14 on the corrected tax ledger: every tax-on figure", "",
-         "The tax ledger now follows the Income-tax Act in four places it did not before: "
-         "the 4% cess, a short-term loss set off against long-term gains within a year, "
-         "loss carry-forward for 8 years, and a holding period of more than twelve "
-         "calendar months (KNOWN_ISSUES.md, \"The tax rules since 2026-10-14\"). Every "
-         "tax-on figure below is on those rules; every tax-off figure is unchanged. Old "
-         "against new for every cell is in diagnostics/tax_ledger_fix_20261014.csv and "
-         "experiments/EXPERIMENTS.md. Cadence 20, one run per cell (n=1). The investable "
+         "### Re-run 2026-11-28 on f623a5c: every figure, tax off and tax on", "",
+         "Every cell was re-run on commit f623a5c, after the 2026-10-17 row rule, the "
+         "2026-10-22 look-ahead fixes, the 2026-10-27 buy trim, the 2026-10-28 "
+         "decision-close sizing and the 2026-10-29 paisa fills. The tax ledger is the one "
+         "in force since 2026-10-14: the 4% cess, a short-term loss set off against "
+         "long-term gains within a year, loss carry-forward for 8 years, and a holding "
+         "period of more than twelve calendar months (KNOWN_ISSUES.md, \"The tax rules "
+         "since 2026-10-14\"). Cadence 20, one run per cell (n=1). The investable "
          "buy & hold is whole shares of every name bought at the first open and held, "
          "taxed; gap is the tax-on headline CAGR minus it. microcap250's pit window starts "
          "2021-10-29.", ""]
