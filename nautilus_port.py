@@ -2,7 +2,7 @@
 nautilus_port.py -- the strategy on NautilusTrader, the second execution engine.
 
 Sections, in order:
-  1. the Indian fee model the venue charges (QbeastIndianFeeModel, from costs.py)
+  1. the Indian fee model the venue charges (QbeastIndianFeeModel)
   2. nt_data      the bars, quotes and book the port reads
   3. nt_strategy  the strategy (PredictiveEngineStrategy)
   4. nt_run       one backtest per (universe, arm, settings)
@@ -74,7 +74,7 @@ from costs import (Broker, Exchange, Product, Segment, Side,
 
 
 # ======================================================================================
-# THE FEE MODEL. From costs.py (moved 2026-11-27).
+# THE FEE MODEL.
 # ======================================================================================
 # ============================================================ NautilusTrader =====
 # Thin adapter so QBEAST strategies can plug Indian charges straight into the
@@ -156,7 +156,7 @@ class QbeastIndianFeeModel(FeeModel):
 
 
 # ======================================================================================
-# nt_data. From nautilus/nt_data.py (moved 2026-11-27).
+# nt_data.
 # ======================================================================================
 # nt_data -- build Nautilus instruments and market data from the project's raw CSVs.
 #
@@ -177,33 +177,22 @@ class QbeastIndianFeeModel(FeeModel):
 #     "unlimited", which emits exactly the two events above.
 #
 #     NO TradeTick IS CONSTRUCTED HERE, AND NONE EVER WAS.
-#         This docstring read "09:15 TradeTick at the day's OPEN" until 2026-08-23.
-#         The code has always built a QuoteTick (see the construction below),
+#         The code builds a QuoteTick (see the construction below),
 #         because execution needs a TWO-SIDED price: a single traded price makes
 #         slippage adverse for buys and favourable for sells. TradeTick is not even
 #         imported by this module.
 #
 #     THE NEXT-OPEN RULE IS NOT ENFORCED BY LATENCY.
-#         This docstring previously credited "a LatencyModel on the venue".
 #         nautilus_port.py nt_run sets LATENCY_NS = 0, so the latency model delays nothing. The
 #         rule is enforced by the STRATEGY: it plans at on_daily_close (15:30) and
 #         releases the orders from on_market_open at 09:16 the next trading day.
 #         See nautilus_port.on_market_open.
 #
 # PRICE SOURCE -- this must match the reference engine exactly
-#     The reference engine reads its price panel from results/metrics/v5_expanding_cache.csv,
+#     The reference engine reads its price panel from the universe's cached panel,
 #     NOT from the raw CSVs. Both hold the same prices per symbol, but the PANEL is
 #     the union of every symbol's dates and is forward filled, so a different set of
 #     dates shifts what "20 rows back" means for every symbol at once.
-#
-#     That path belongs to a retired universe (deleted 2026-09-11). There are now
-#     four universes and the cache is a PARAMETER -- load_panel(cache_path) -- with
-#     the per-universe paths held in nautilus_port.UNIVERSES. The rule is unchanged
-#     whichever universe is loaded: the port reads the same cache its reference engine reads.
-#
-#     Reading raw CSVs here produced a 6,574-row panel against the engine's 6,322,
-#     and on 2019-01-01 that gave breadth 27/53 where the engine had 17/53 -- exposure
-#     51% instead of 32%. The port then ran roughly twice as invested for seven years.
 #
 #     So the loader reads the same cache the engine reads. Reconciliation between two
 #     systems is only meaningful when both are fed identical input.
@@ -478,7 +467,6 @@ def load_universe(cache_path, start, end, symbols=None, slippage: float = 0.0):
 
 
 def _cli_nt_data():
-    """`python nautilus_port.py nt_data [ARGS]`: what running nautilus/nt_data.py did."""
     global evs
     import model
     import settings
@@ -521,7 +509,7 @@ def _cli_nt_data():
 
 
 # ======================================================================================
-# nt_strategy. From nautilus/nt_strategy.py (moved 2026-11-27).
+# nt_strategy.
 # ======================================================================================
 # nt_strategy -- the Predictive Engine execution logic as a Nautilus Strategy.
 #
@@ -565,13 +553,8 @@ def _cli_nt_data():
 #     trading dates, forward-filled. So px.shift(20) means "20 union dates ago", not
 #     "20 of this symbol's own bars ago". Those differ whenever a symbol has a gap.
 #
-#     The first version of this strategy kept a per-symbol deque of closes and looked
-#     back 20 entries. On 2019-01-01 that produced breadth 27/53 where the reference
-#     produced 17/53 -- exposure 51% instead of 32%, i.e. the portfolio ran roughly
-#     twice as invested for seven years and the equity curve was about 8% adrift.
-#
-#     The fix is to hold a shared list of observed trading dates plus a per-symbol
-#     date -> close map with forward fill, and to index the momentum and volatility
+#     The strategy holds a shared list of observed trading dates plus a per-symbol
+#     date -> close map with forward fill, and indexes the momentum and volatility
 #     windows by position in that shared list. This reproduces the panel exactly.
 #
 # SIZING, AS IN THE REFERENCE ENGINE
@@ -579,10 +562,8 @@ def _cli_nt_data():
 #     and the name's close with slippage:
 #         q = (book_value(t) * exposure * 0.98 * weight) // (close(t) * (1 + slippage))
 #     The opening quote of t+1 sets only the fill price and, through free cash, the
-#     cash test and the trim. Since 2026-10-28; until then both sides sized at the
-#     open of t+1.
+#     cash test and the trim.
 
-# SELECTION -- imported from settings.py, the single definition.
 TOP_N, BUFFER = settings.TOP_N, settings.BUFFER
 REBAL = 20
 VOL_WIN = 60
@@ -596,14 +577,13 @@ TRADING_DAYS = 252
 # "invvol" (default)  w = 1/vol   -- low vol gets the large position
 # "provol"            w = vol     -- high vol gets the large position
 #
-# THESE ARE PER-STRATEGY CONFIGURATION, NOT MODULE SWITCHES ANY MORE.
-# They used to be module globals set by set_sizing() before a run, mirroring how
-# nautilus_port.py nt_data handles DEPTH_MODE. Two things were wrong with that. A global is
-# process-wide, so verify_v34_arms had to assert both modules agreed before every
-# arm to catch a stale value left by the previous one -- and that assert only ever
-# proved the global had been SET, never that the run USED it. Second, there was no
-# exposure mode at all: exposure was breadth, always, so mode="none" could not be
-# expressed and v1/v3 were not representable. See KNOWN_ISSUES.md.
+# THESE ARE PER-STRATEGY CONFIGURATION, NOT MODULE SWITCHES ANY MORE. They used to be
+# module globals set by set_sizing() before a run, mirroring how nautilus_port.py nt_data
+# handles DEPTH_MODE. Two things were wrong with that. A global is process-wide, so
+# verify_v34_arms had to assert both modules agreed before every arm to catch a stale value
+# left by the previous one -- and that assert only ever proved the global had been SET,
+# never that the run USED it. Second, there was no exposure mode at all: exposure was
+# breadth, always, so mode="none" could not be expressed and v1/v3 were not representable.
 #
 # Both now arrive through configure() and are recorded on the instance AT THE POINT
 # OF USE, so a caller can read back what the run actually applied rather than what
@@ -842,14 +822,11 @@ class PredictiveEngineStrategy(Strategy):
         # Sells go first (alphabetically -- they do not compete for cash, so the
         # order among them cannot change an outcome).
         #
-        # BUYS GO IN RANK ORDER, HIGHEST SCORE FIRST, AND THAT IS NOT COSMETIC.
-        # When cash runs short the trailing buys are skipped, so the sequence decides
+        # BUYS GO IN RANK ORDER, HIGHEST SCORE FIRST, AND THAT IS NOT COSMETIC. When
+        # cash runs short the trailing buys are skipped, so the sequence decides
         # WHICH name gets dropped. The reference engine iterates `top`, which is
         # score-descending (checks.py nt_attribution,158), so it funds its best ideas
-        # first. Sorting alphabetically here made the port buy JSWSTEEL 413 on
-        # 2020-08-17 and skip NESTLEIND, where the reference bought NESTLEIND 222 and
-        # never held JSWSTEEL -- a different set of holdings out of pure iteration
-        # order.
+        # first.
         self._queue = (
             [(sy, OrderSide.SELL, plan[sy][1], 0.0)
              for sy in sorted(sy for sy, p in plan.items() if p[0] == OrderSide.SELL)]
@@ -947,7 +924,6 @@ class PredictiveEngineStrategy(Strategy):
             # -- and every quantity in it came from this uncapped line. A
             # tradeable-labelled report from this file is a research-strategy
             # report. The two such directories on disk, midcap150 v1@tradeable and
-            # v2@tradeable written 2026-09-17, each carry a note saying so.
             invest_val = self._dec_val * self._exposure * SAFETY
             if self.dd is not None:
                 invest_val *= self.dd.entry_factor(self._exposure)
@@ -980,10 +956,9 @@ class PredictiveEngineStrategy(Strategy):
         # The venue carries base_currency=INR, so RiskEngine._check_order takes the
         # `account.base_currency is not None` branch and compares a SELL's notional
         # against free CASH -- which denies a sale of shares already owned whenever
-        # the account is fully invested. On 2021-03-05 that denied the CIPLA sell
-        # with free=171,275.57 against cum_notional=209,378.00. The same function
-        # exempts reduce-only orders from that check (risk/engine.pyx:825), which is
-        # the intended escape hatch: these sells do close an existing long.
+        # the account is fully invested. The same function exempts reduce-only
+        # orders from that check (risk/engine.pyx:825), which is the intended escape
+        # hatch: these sells do close an existing long.
         self.submit_order(self.order_factory.market(
             inst.id, side, Quantity.from_int(int(qty)),
             reduce_only=(side == OrderSide.SELL)))
@@ -1093,11 +1068,8 @@ class PredictiveEngineStrategy(Strategy):
     def _stop_breadth(self):
         """The stop's re-entry breadth, EXACTLY AS THE ENGINE'S v2 COMPUTES IT.
 
-        experiments/DRAWDOWN_STOP_PREREG.txt registers breadth as v2 computes it in
-        the engine: (mom20.loc[dt].dropna() > 0).mean() on a forward-filled panel, so
-        a name with no bar today still counts at its last close. _momentum() above
-        drops such a name, which is this port's own breadth for v2 and v4 and is left
-        as it is. 1.0 when no name has momentum, as in the engine.
+        _momentum() above drops such a name, which is this port's own breadth for v2
+        and v4 and is left as it is. 1.0 when no name has momentum, as in the engine.
         """
         i_now = len(self.dates) - 1
         n = pos = 0
@@ -1158,10 +1130,10 @@ class PredictiveEngineStrategy(Strategy):
         # THE `if not mom: return` GUARD ABOVE IS DELIBERATELY UNCHANGED. Under
         # mode="none" test_exposure never consults momentum at all, so on a
         # rebalance date where no symbol has momentum data it would trade while this
-        # returns early. With WARMUP_DAYS=200 that case is not expected to arise;
-        # it is documented rather than silently altered, because changing the guard
+        # returns early. With WARMUP_DAYS=200 that case is not expected to arise; it
+        # is documented rather than silently altered, because changing the guard
         # would change WHEN rebalances happen, which is a larger change than adding
-        # the exposure mode. See KNOWN_ISSUES.md.
+        # the exposure mode.
         exposure = 1.0 if self.mode == "none" else max(0.0, min(1.0, breadth))
         self.applied["mode"] = self.mode
 
@@ -1310,13 +1282,6 @@ class PredictiveEngineStrategy(Strategy):
         #     timer -- which executed that day's rebalance -- and then stops before
         #     15:31 is ever reached. The fills happened; the equity row did not.
         #
-        #     Measured cost: the port's series held 1,841 rows against the reference's
-        #     1,842 on a retired universe, and the missing 2026-06-08 carried TEN
-        #     fills that moved Rs 1.1m out of positions into cash. Equity read
-        #     3,236,727.28 (05 June) where the true final figure is 3,214,422.58
-        #     (08 June). On midcap150 the missing day carried twelve fills and Rs 106,221 of difference. Every statistic
-        #     taken from the series -- CAGR, Sharpe, MaxDD -- silently omitted it.
-        #
         # RECORDED HERE RATHER THAN BY MOVING THE TIMER TO 15:30.
         #     Moving it would make the equity snapshot coincide with bar arrival on
         #     EVERY one of the 1,842 days, so the recorded value would depend on
@@ -1344,7 +1309,7 @@ class PredictiveEngineStrategy(Strategy):
 
 
 # ======================================================================================
-# nt_run. From nautilus/nt_run.py (moved 2026-11-27).
+# nt_run.
 # ======================================================================================
 # nt_run -- assemble and run the Nautilus backtest of the Predictive Engine.
 #
@@ -1368,9 +1333,6 @@ class PredictiveEngineStrategy(Strategy):
 #
 # EVERY REGISTERED UNIVERSE ENDS AT settings.BT_END_DATE. The constituents stop
 # before the index does, so the panel and therefore the backtest stop there too.
-# The end date is still a per-universe field because two retired universes
-# (deleted 2026-09-11) carried frozen end dates of their own; a universe that
-# needs a different end sets it in its registry entry, not here.
 UNIVERSES = {
     u.tag: {"cache": u.score_cache,
             "scores": u.nautilus_scores,
@@ -1393,11 +1355,7 @@ WARMUP_DAYS = 200          # calendar days of history before trading begins
 # No latency. The strategy now plans at the close and sends at the next open, so
 # nothing depends on delaying a resting order.
 LATENCY_NS = 0
-# SLIPPAGE comes from costs.py, which is the only definition. It was
-# written out in seven files until 2026-09-22; these engines are
-# cross-checked against each other, so a value changed in one and not the
-# rest surfaces as a reconciliation failure elsewhere, not as a wrong
-# number here. Value unchanged at 0.0015.
+# Value unchanged at 0.0015.
 
 # Real Zerodha delivery-equity charges: brokerage, STT, stamp duty, exchange,
 # SEBI turnover fee and GST. Same calculator the reference engine uses, so the
@@ -1426,19 +1384,16 @@ def reports_segment(mode, sizing, rebal=None, drawdown_stop=None):
 
     Registered in settings.CARRIES as carrying all three axes, measured, not assumed.
     """
-    # THE CADENCE JOINS THE PATH, on the same rule the research side uses: the
-    # default is unsuffixed so nautilus/reports/midcap150/v1/ keeps meaning what it has
-    # always meant, and a non-default cadence gets v1@r40 of its own rather than
-    # overwriting it.
-    # AND THE PROFILE JOINS IT TOO -- SITE 12, fixed 2026-09-12. This path carried
-    # the universe, then the arm, then the cadence, each added after the axis
-    # before it had already collided. The profile was the one axis left, and it
-    # had ALREADY fired: `tradeable` caps fills at the symbol's prior-20-session
-    # median volume, so a tradeable run produces different orders, different fills
-    # and different positions -- and wrote all of them over the research run's
-    # reports, in place, under a directory name that still said `mid/v2`. Two
-    # tradeable v34 runs are on record, so this destroyed reports rather than
-    # risking it.
+    # THE CADENCE JOINS THE PATH, on the same rule the research side uses: the default
+    # is unsuffixed so nautilus/reports/midcap150/v1/ keeps meaning what it has always
+    # meant, and a non-default cadence gets v1@r40 of its own rather than overwriting
+    # it. This path carried the universe, then the arm, then the cadence, each added
+    # after the axis before it had already collided. The profile was the one axis left,
+    # and it had ALREADY fired: `tradeable` caps fills at the symbol's prior-20-session
+    # median volume, so a tradeable run produces different orders, different fills and
+    # different positions -- and wrote all of them over the research run's reports, in
+    # place, under a directory name that still said `mid/v2`. Two tradeable v34 runs
+    # are on record, so this destroyed reports rather than risking it.
     #
     # SAME DEFAULT-IS-UNSUFFIXED RULE as every other axis: research is the default
     # and stays unsuffixed, so nautilus/reports/midcap150/v2/ keeps meaning exactly what
@@ -1456,7 +1411,6 @@ def reports_segment(mode, sizing, rebal=None, drawdown_stop=None):
 
 
 # WHERE A RUN'S REPORTS GO. ONLY THE PIPELINE WRITES nautilus/reports/.
-# Until 2026-09-24 every caller of run() wrote there, so nt_verify, verify_v34_arms,
 # depth_compare and the attribution tools overwrote the pipeline's own fills --
 # at a 0.01 tick grid where the pipeline then used the NSE grid -- and
 # check_b_exec_timing certified whichever program had run last. nt_execute (STEP
@@ -1503,10 +1457,7 @@ def run(trading_start, trading_end, symbols=None, quiet=True,
                   starting_balances=[Money(_capital_axis.selected(), INR)],
                   base_currency=INR,
                   latency_model=LatencyModel(base_latency_nanos=LATENCY_NS),
-                  # Orders execute against the 09:15 QUOTE and nothing else. With the
-                  # default bar_execution=True an order that found no quote to match
-                  # rested until the 15:30 bar and filled at that day's CLOSE: on
-                  # 2021-03-05 the LTF sell was sent at 09:16 and filled at 15:30.
+                  # Orders execute against the 09:15 QUOTE and nothing else.
                   bar_execution=False,
                   # A GENUINE L2 BOOK ONLY WHEN THE DEPTH MODEL ASKS FOR ONE.
                   #   In "unlimited" mode the venue keeps its default L1 book and
@@ -1540,14 +1491,9 @@ def run(trading_start, trading_end, symbols=None, quiet=True,
     # a run nobody asked about. The universe is part of the path now, so all three
     # persist side by side and a directory cannot be mistaken for another's output.
     #
-    # AND ONE DIRECTORY PER ARM UNDER IT, for exactly the same reason one level up.
-    # run() gained sizing/mode as arguments on 2026-09-04, which made the collision
-    # the universe split had just fixed reappear on the other axis:
-    # checks.py verify_v34_arms runs four arms per universe in a loop, and all four wrote
-    # here, so nautilus/reports/<universe>/ described whichever arm happened to run last
-    # while looking like the universe's report. The arm name comes from
-    # arms.registry, so the directory and the arm cannot drift apart, and a
-    # combination that is not one of the four named arms gets "{mode}-{sizing}"
+    # AND ONE DIRECTORY PER ARM UNDER IT, for exactly the same reason one level up. The
+    # arm name comes from arms.registry, so the directory and the arm cannot drift apart,
+    # and a combination that is not one of the four named arms gets "{mode}-{sizing}"
     # rather than being folded into one that is.
     _seg = reports_segment(mode, sizing, rebal, drawdown_stop)
     out = (TOOL_REPORTS if reports_root is None else Path(reports_root)) / universe / _seg
@@ -1619,7 +1565,6 @@ def run(trading_start, trading_end, symbols=None, quiet=True,
 
 
 def _cli_nt_run():
-    """`python nautilus_port.py nt_run [ARGS]`: what running nautilus/nt_run.py did."""
     from settings import argv_universes, check_tags
     _picked = check_tags(argv_universes(sys.argv), UNIVERSES)
     uni = _picked[-1] if _picked else _DEFAULT_UNIVERSE
@@ -1633,7 +1578,7 @@ def _cli_nt_run():
 
 
 # ======================================================================================
-# nt_execute. From nautilus/nt_execute.py (moved 2026-11-27).
+# nt_execute.
 # ======================================================================================
 # nt_execute -- run the Nautilus execution engine for every selected combination.
 #
@@ -1712,12 +1657,11 @@ def nt_execute():
 
 
 def _cli_nt_execute():
-    """`python nautilus_port.py nt_execute [ARGS]`: what running nautilus/nt_execute.py did."""
     nt_execute()
 
 
 # ======================================================================================
-# nt_export_scores. From nautilus/nt_export_scores.py (moved 2026-11-27).
+# nt_export_scores.
 # ======================================================================================
 # nt_export_scores -- export model scores for the Nautilus strategy to consume.
 #
@@ -1753,8 +1697,8 @@ def _cli_nt_execute():
 # Reads only. Nothing under results/ or any results_<tag>/ directory is modified.
 
 OUT_DIR = Path(__file__).resolve().parent / "nautilus" / "data"
-# Date window from settings.py. The old year cut emitted June-2026 rows that
-# nautilus_port.py nt_run then re-filtered by date; one cut in one place is enough.
+# The old year cut emitted June-2026 rows that nautilus_port.py nt_run then
+# re-filtered by date; one cut in one place is enough.
 
 
 def export(cache_path: Path, out_path: Path, tag: str) -> pd.DataFrame:
@@ -1852,12 +1796,11 @@ def nt_export_scores():
 
 
 def _cli_nt_export_scores():
-    """`python nautilus_port.py nt_export_scores [ARGS]`: what running nautilus/nt_export_scores.py did."""
     nt_export_scores()
 
 
 # ======================================================================================
-# nt_daily_compare. From nautilus/nt_daily_compare.py (moved 2026-11-27).
+# nt_daily_compare.
 # ======================================================================================
 # nt_daily_compare -- find the FIRST day the Nautilus port diverges from the
 # reference engine, and show what traded on that day in each system.
@@ -1881,8 +1824,6 @@ def nt_daily_compare__universe():
     """The universe named by --universe=<tag>; defaults to the first certified one.
 
     An unknown tag, including a retired short tag, exits 2 with the valid list.
-    Until 2026-09-24 this tool read the retired 58's artefacts from
-    results/metrics/ and could not run on any universe that exists.
     """
     from settings import CERTIFIED, REGISTRY, argv_universes, check_tags
     picked = check_tags(argv_universes(sys.argv), UNIVERSES)
@@ -1957,12 +1898,11 @@ def nt_daily_compare():
 
 
 def _cli_nt_daily_compare():
-    """`python nautilus_port.py nt_daily_compare [ARGS]`: what running nautilus/nt_daily_compare.py did."""
     nt_daily_compare()
 
 
 # ======================================================================================
-# nt_holdings_compare. From nautilus/nt_holdings_compare.py (moved 2026-11-27).
+# nt_holdings_compare.
 # ======================================================================================
 # nt_holdings_compare -- find the FIRST rebalance where the port's holdings stop
 # matching the reference engine's.
@@ -1985,8 +1925,6 @@ def nt_holdings_compare__universe():
     """The universe named by --universe=<tag>; defaults to the first certified one.
 
     An unknown tag, including a retired short tag, exits 2 with the valid list.
-    Until 2026-09-24 this tool read the retired 58's artefacts from
-    results/metrics/ and could not run on any universe that exists.
     """
     from settings import CERTIFIED, REGISTRY, argv_universes, check_tags
     picked = check_tags(argv_universes(sys.argv), UNIVERSES)
@@ -2062,12 +2000,11 @@ def nt_holdings_compare():
 
 
 def _cli_nt_holdings_compare():
-    """`python nautilus_port.py nt_holdings_compare [ARGS]`: what running nautilus/nt_holdings_compare.py did."""
     nt_holdings_compare()
 
 
 # ======================================================================================
-# depth_compare. From depth_compare.py (moved 2026-11-27).
+# depth_compare.
 # ======================================================================================
 # depth_compare -- the port under "unlimited" depth versus "volume" depth.
 #
@@ -2185,8 +2122,6 @@ def depth_compare():
             import inspect
             from portfolio import path_segment
             _d = {k: v.default for k, v in inspect.signature(run).parameters.items()}
-            # nautilus_port.run() writes a tool's reports under TOOL_REPORTS, not the
-            # pipeline's nautilus/reports/ (2026-09-24).
             rep = (TOOL_REPORTS / u
                    / path_segment(_d["mode"], _d["sizing"]) / "fills.csv")
             fr = read_table(rep)
@@ -2222,7 +2157,6 @@ def depth_compare():
 
 
 def _cli_depth_compare():
-    """`python nautilus_port.py depth_compare [ARGS]`: what running depth_compare.py did."""
     depth_compare()
 
 

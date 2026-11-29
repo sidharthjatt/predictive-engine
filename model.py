@@ -30,7 +30,7 @@ from market_data import (FEATS_V2, SCORE_INPUT_COLS, build_panel, read_table,
 
 
 # ======================================================================================
-# PURGED TRAINING SET, MODEL FIT AND MONTHLY SCORING. From engine_core.py (moved 2026-11-27).
+# PURGED TRAINING SET, MODEL FIT AND MONTHLY SCORING.
 # ======================================================================================
 
 # Label horizon in trading sessions: fwd_ret is the close this many of the
@@ -61,8 +61,6 @@ PURGE_EMBARGO = 2
 
 
 def score_floor():
-    """The first day of the first month score_monthly scores (start_axis.score_floor):
-    three years before the backtest start, 2016-01-01 for the default start."""
     from settings import start_axis
     return start_axis.score_floor()
 
@@ -135,11 +133,11 @@ def score_monthly(raw, seeds, purge_mode="trading", through=None):
     p["ym"] = p["date"].dt.to_period("M")
     _cal = np.array(sorted(p["date"].unique()))
     _pos = {d: i for i, d in enumerate(_cal)}
-    # PROGRESS, ONE LINE PER MONTH, 2026-09-23. This loop printed nothing for up
-    # to 70 minutes on nifty500, so a live run could not be told from a hung one.
-    # The month is the sequential unit: the seeds inside it are fitted in
-    # parallel (below), so a line per seed would be ten interleaved lines from
-    # worker processes per month rather than a measure of progress.
+    # This loop printed nothing for up to 70 minutes on nifty500, so a live run
+    # could not be told from a hung one. The month is the sequential unit: the
+    # seeds inside it are fitted in parallel (below), so a line per seed would be
+    # ten interleaved lines from worker processes per month rather than a measure
+    # of progress.
     import time as _time
     _sel = p["date"] >= score_floor()
     if through is not None:
@@ -166,10 +164,6 @@ def score_monthly(raw, seeds, purge_mode="trading", through=None):
         if PARALLEL_SEEDS and len(seeds) > 1:
             # One process per seed, each single-threaded.
             #
-            # EQUIVALENCE AND COST, re-measured 2026-08-23 on a retired universe's panel
-            # (month 2026-01, 257,973 training rows, 10 seeds, Mac Mini M4,
-            # 10 cores = 4 performance + 6 efficiency):
-            #
             #   this path, 10 procs x 1 thread .............  5.90s
             #   sequential, 10 fits x n_jobs=10 ............ 23.90s   4.05x slower
             #   4 procs x 1 thread (P-cores only) ..........  8.72s   1.48x slower
@@ -181,10 +175,8 @@ def score_monthly(raw, seeds, purge_mode="trading", through=None):
             # 17 features and 48 leaves, so n_jobs=10 buys synchronisation overhead;
             # training 10 independent models has none of that.
             #
-            # (This note replaces a reference to verify_parallel_scoring.py, which
-            # established the same equivalence and was deleted in the 2026-08
-            # cleanup. The numbers above are the re-measurement, kept here so the
-            # claim travels with the code rather than with a file that can vanish.)
+            # The numbers above are the re-measurement, kept here so the claim
+            # travels with the code rather than with a file that can vanish.)
             pr = Parallel(n_jobs=min(len(seeds), os.cpu_count() or 1),
                           backend="loky")(delayed(_fit_seed)(sd, Xtr, ytr, Xte)
                                           for sd in seeds)
@@ -199,26 +191,10 @@ def score_monthly(raw, seeds, purge_mode="trading", through=None):
 
 
 # ======================================================================================
-# THE SCORE BUILD STEP. From build_scores_step.py (moved 2026-11-27).
+# THE SCORE BUILD STEP.
 # ======================================================================================
 # build_scores_step -- the raw panel and monthly score panel, once, for any universe.
 # ======================================================================================
-#
-# WHAT THIS REPLACES
-#     Four files carried the same body: two retired-universe scripts (deleted 2026-09-11),
-#     build_scores_mid.py and build_scores_n100.py. Each said in its own docstring that
-#     it was a copy of the one before it -- a chain of copies, each one universe
-#     further from the original.
-#
-#     Every difference between them is a universe property settings.py
-#     records:
-#
-#         data directory   u.prepare_data_dir()
-#         raw panel out    u.raw_cache
-#         score panel out  u.score_cache
-#         purge mode       u.purge_mode        <- see below, this one is load-bearing
-#         index exclusion  u.index_name
-#         symbol check     u.symbols()
 #
 # THE PURGE MODE IS A PROPERTY OF THE UNIVERSE, NOT OF THIS FILE
 #     The two deleted retired universes were scored with purge_mode="calendar", which
@@ -258,11 +234,10 @@ def run(u):
     decision not to rebuild it.
 
     REUSE IS DECIDED BY CONTENT. Both panels are reused only when their sidecars
-    carry the source key of the constituent farm as it is now -- every CSV name
-    and the sha256 of its bytes (model.cache_staleness). Adding, removing or
-    editing a CSV is a miss; the line printed says which names moved and the
-    panels are rebuilt. Until 2026-09-23 the check was the source directory's
-    name, and removing SUZLON.csv left the midcap50 panel in use with SUZLON in it.
+    carry the source key of the constituent farm as it is now -- every CSV name and
+    the sha256 of its bytes (model.cache_staleness). Adding, removing or editing a
+    CSV is a miss; the line printed says which names moved and the panels are
+    rebuilt.
 
     --fresh deletes the selected universes' panels before the loop, so this
     finds none and builds.
@@ -325,19 +300,13 @@ def run(u):
 
 
 # ======================================================================================
-# SCORE-CACHE KEYS AND STALENESS. From config.py (moved 2026-11-27).
+# SCORE-CACHE KEYS AND STALENESS.
 # ======================================================================================
 
 # ---------------------------------------------------------------------------
 # CACHE RESOLUTION -- one place, so a stale or missing cache fails loudly
 # ---------------------------------------------------------------------------
 # A PANEL'S IDENTITY IS THE CONTENT OF THE CSVs IT WAS BUILT FROM.
-#
-# Until 2026-09-18 it was the path alone, and a repointed universe went on
-# reading the old vendor's 217 MB panel. From 2026-09-18 to 2026-09-23 it was
-# the path plus the source DIRECTORY, which caught a repoint and nothing else:
-# removing SUZLON.csv from midcap50's source left the directory unchanged, the
-# cached panel passed, and the run exited 0 still trading SUZLON 38 times.
 #
 # SO THE SIDECAR RECORDS model.source_key() OVER THE CONSTITUENT FARM:
 # every CSV name and the sha256 of its bytes. The farm is what build_panel
@@ -400,23 +369,19 @@ def _data_lines(path):
 def panel_code_key():
     """sha256 over everything besides the source CSVs that determines a panel.
 
-    COMMENTS ARE NOT PART OF THE KEY SINCE 2026-09-25. The functions below are
-    hashed as token streams without comment tokens (_code_tokens), and the
-    calendar without its `#` header (_data_lines), so rewording a comment does
-    not force a rebuild. Docstrings and error strings are code tokens and are
-    still covered. Changing this function changed every key once; all eight
-    panels were rebuilt on 2026-09-25 and were byte-identical to the panels the
-    previous key described.
+    The functions below are hashed as token streams without comment tokens
+    (_code_tokens), and the calendar without its `#` header (_data_lines), so
+    rewording a comment does not force a rebuild. Docstrings and error strings
+    are code tokens and are still covered.
 
-    ADDED 2026-09-24. The key recorded only the source data, so a change to the
-    feature code left every cached panel "current": a panel built by the old
-    code would have been read as the output of the new. Covered: the functions
-    that build and score the panel, the feature functions and their constants,
-    market_data.py, the seed list, HORIZON and the purge constants, the
-    scoring floor (start_axis.score_floor), the trading calendar and the LightGBM
-    version. Nothing else, so an edit to the
-    backtest code does not force a 75-minute rebuild. results/ratio_clean.py was
-    covered from 2026-09-27 until it was removed on 2026-10-22.
+    The key recorded only the source data, so a change to the feature code left
+    every cached panel "current": a panel built by the old code would have been
+    read as the output of the new. Covered: the functions that build and score
+    the panel, the feature functions and their constants, market_data.py, the
+    seed list, HORIZON and the purge constants, the scoring floor
+    (start_axis.score_floor), the trading calendar and the LightGBM version.
+    Nothing else, so an edit to the backtest code does not force a 75-minute
+    rebuild.
     """
     import hashlib
     import inspect
@@ -428,8 +393,7 @@ def panel_code_key():
                md.add_stock_features, md.add_market_relative_features,
                md.cross_sectional_normalize):
         h.update(_code_tokens(inspect.getsource(fn)).encode())
-    # The variance functions, token by token in file order. Until 2026-11-27 this
-    # hashed the whole of market_data.py, which no longer exists as a file.
+    # The variance functions, token by token in file order.
     for fn in (md._rolling_var_1d, md.rolling_var, md.rolling_std, md.group_mean_std):
         h.update(_code_tokens(inspect.getsource(fn)).encode())
     h.update(_data_lines(md.TRADING_CALENDAR))
@@ -439,28 +403,13 @@ def panel_code_key():
     return "sha256:" + h.hexdigest()
 
 
-# THE KEY A NOISE DRAW RECORDS, 2026-09-27. A draw is a rebuild of u's panel
-# from a perturbed copy of u's farm, so it is fully determined by the code that
-# builds panels (panel_code_key) and the unperturbed farm's bytes (source_key_for),
-# plus the draw's own sigma and seed, which the record already carries. Every
-# draw file and runs-CSV row stores both; a harness reuses a record only when both
-# equal the current values, and reports and re-runs any record that does not.
+# A draw is a rebuild of u's panel from a perturbed copy of u's farm, so it is
+# fully determined by the code that builds panels (panel_code_key) and the
+# unperturbed farm's bytes (source_key_for), plus the draw's own sigma and seed,
+# which the record already carries. Every draw file and runs-CSV row stores both; a
+# harness reuses a record only when both equal the current values, and reports and
+# re-runs any record that does not.
 RUN_KEY_FIELDS = ("panel_code", "source_digest")
-
-
-def run_key(u):
-    """{"panel_code": ..., "source_digest": ...} for universe u as it is now."""
-    return {"panel_code": panel_code_key(),
-            "source_digest": source_key_for(u)["digest"]}
-
-
-def run_key_matches(rec, key):
-    """True only if record `rec` (a dict or a row) carries exactly `key`.
-
-    A record written before these fields existed has none of them and does not
-    match: it is stale, not current by default.
-    """
-    return all(str(rec.get(k, "")) == key[k] for k in RUN_KEY_FIELDS)
 
 
 def write_cache_source(cache_path, u, key):
@@ -568,12 +517,9 @@ def _verified(cache_path, what):
 # raw_cache, score_tmp and raw_tmp, so a daily_trades or a v34_params -- the files
 # people read and quote -- is covered by nothing.
 #
-# MEASURED 2026-09-20, WHICH IS WHY THIS EXISTS. midcap150's two tradeable
-# artefacts were written 2026-09-17 against data/raw/MidCap150/clean. The universe
-# was repointed at Final_Without_Survivorship_Data on 2026-09-18. Neither artefact
-# said which source it came from, no gate compared one against the other, and the
-# only reason it surfaced at all was someone reconstructing a median by hand. All
-# seven gates were green throughout.
+# Neither artefact said which source it came from, no gate compared one against
+# the other, and the only reason it surfaced at all was someone reconstructing a
+# median by hand. All seven gates were green throughout.
 #
 # WHOLE FILE, NOT A ROW COUNT. A row count catches a truncated or extended
 # history and nothing else. The participation cap eats the VOLUME column, and a
@@ -608,8 +554,7 @@ def data_fingerprint(data_dir, raw_data_dir):
     import os
     d = Path(data_dir)
     files = list_dir(d, "*.csv")
-    # WHERE THE FARM'S FILES COME FROM. Until 2026-09-24 the farm held symlinks
-    # and this followed them. It now holds hard links or copies (see
+    # WHERE THE FARM'S FILES COME FROM. It now holds hard links or copies (see
     # Universe.prepare_data_dir), so each entry is checked against the file of
     # the same name in raw_data_dir: the same file, or a copy with the same size
     # and mtime. The recorded value is unchanged for a farm built from
@@ -632,10 +577,10 @@ def data_fingerprint(data_dir, raw_data_dir):
     else:
         target = f"MIXED: {sum(not _from_raw(f) for f in files)} entries not from raw_data_dir"
     key = source_key(files)
-    # PATHS ARE RECORDED RELATIVE TO THE PROJECT ROOT, 2026-09-23. They were
-    # absolute, so the same data in a second checkout wrote a different
-    # v34_params*.json. GATE 8 compares through root_relative() on both sides,
-    # so artefacts written with absolute paths before this still compare.
+    # They were absolute, so the same data in a second checkout wrote a
+    # different v34_params*.json. GATE 8 compares through root_relative() on
+    # both sides, so artefacts written with absolute paths before this still
+    # compare.
     return {
         "link_dir": root_relative(d),
         "link_target_dir": root_relative(target) if target and not target.startswith("MIXED") else target,
@@ -650,10 +595,10 @@ def data_fingerprint(data_dir, raw_data_dir):
 def require_cache(path, what="score panel"):
     """Return `path` if it exists and is current, or raise with the remedy.
 
-    ONE LOCATION PER PANEL SINCE 2026-09-23. There used to be a working copy in
-    /tmp and a permanent copy under results*/metrics/, and this took both. /tmp
-    is shared by every checkout on a machine, so a second checkout read the
-    first one's panel. Both copies are now one file under cache/<tag>/.
+    There used to be a working copy in /tmp and a permanent copy under
+    results*/metrics/, and this took both. /tmp is shared by every checkout on
+    a machine, so a second checkout read the first one's panel. Both copies are
+    now one file under cache/<tag>/.
     """
     p = Path(path)
     if p.exists():
@@ -668,7 +613,7 @@ def require_cache(path, what="score panel"):
 
 
 # ======================================================================================
-# FIT-CACHE AND SOURCE-DATA KEYS. From seed_cache_key.py (moved 2026-11-27).
+# FIT-CACHE AND SOURCE-DATA KEYS.
 # ======================================================================================
 # seed_cache_key -- the keys for cached model fits and cached panels, in one place.
 #
@@ -683,8 +628,8 @@ def require_cache(path, what="score panel"):
 # change. A cache written by any earlier engine against any earlier panel landed on
 # the path a later run reads and was read back as current, with no warning.
 #
-#     validate_sizing  /tmp/VALSIZE_{universe}_seed{i}.csv     found 2026-09-22
-#     validate_engine  /tmp/V2VAL_{tag}_seed{i}.csv            found 2026-09-22
+#     validate_sizing  /tmp/VALSIZE_{universe}_seed{i}.csv
+#     validate_engine  /tmp/V2VAL_{tag}_seed{i}.csv
 #
 # Both now carry the key in the name: /tmp/VALSIZE_{universe}_seed{i}_{key}.csv and
 # /tmp/V2VAL_{tag}_seed{i}_{key}.csv.
@@ -748,10 +693,9 @@ def seed_cache_key(code_files, panel_path, parts, length=16):
 # THE SOURCE-DATA KEY. Same rule as the fit key above -- content, never a path or
 # an mtime -- applied to the directory of price CSVs a panel is built from.
 # ---------------------------------------------------------------------------
-# Until 2026-09-23 a score panel's sidecar recorded only the DIRECTORY it was
-# built from. Removing SUZLON.csv from midcap50's source left the directory name
-# unchanged, the cached panel passed its check, and the run exited 0 trading
-# SUZLON 38 times under a header that said "48 constituents".
+# Removing SUZLON.csv from midcap50's source left the directory name unchanged,
+# the cached panel passed its check, and the run exited 0 trading SUZLON 38
+# times under a header that said "48 constituents".
 #
 # THE ALGORITHM IS model.data_fingerprint's, MOVED HERE, NOT A SECOND ONE. For
 # each file in name order: the stem, then the sha256 of its bytes. Every

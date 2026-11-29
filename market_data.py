@@ -28,7 +28,7 @@ from settings import PROJECT_ROOT, list_dir
 
 
 # ======================================================================================
-# READING PRICE AND PANEL FILES. From config.py (moved 2026-11-27).
+# READING PRICE AND PANEL FILES.
 # ======================================================================================
 
 # ============================================================================
@@ -82,7 +82,6 @@ def smart_parse_dates(s, source=""):
 # ---------------------------------------------------------------------------
 # THE ONE READER FOR TABULAR DATA, AND THE ONE WRITER FOR PANELS
 # ---------------------------------------------------------------------------
-# MEASURED 2026-09-24 ON macOS arm64, Linux arm64 AND Linux amd64, same pandas
 # 2.3.3: pandas' default read_csv float parser returns different last bits for
 # the SAME bytes on macOS and on Linux (over a million cells of midcap50's raw
 # panel), and on either platform it does not return the values the file was
@@ -118,8 +117,7 @@ def read_table(path, **kw):
 
 
 def write_panel(df, path):
-    """Write a score or raw panel as parquet. Integer columns are written as
-    int64, the dtype the CSV panels were read back as before 2026-09-24."""
+    """Write a score or raw panel as parquet."""
     df = df.copy()
     for c in df.columns:
         if pd.api.types.is_integer_dtype(df[c]) and df[c].dtype != "int64":
@@ -137,13 +135,12 @@ def read_price_csv(path, date_col="date", **kw):
 
 
 # ======================================================================================
-# PLATFORM-IDENTICAL VARIANCE. From numerics.py (moved 2026-11-27).
+# PLATFORM-IDENTICAL VARIANCE.
 # ======================================================================================
 # numerics -- variance and standard deviation that give the same bits on every
 # platform this project is run on.
 #
-# WHY THIS EXISTS. Measured 2026-09-24 on macOS arm64, Linux arm64 and Linux
-# amd64 with the same numpy 2.2.6 and pandas 2.3.3, on identical input:
+# WHY THIS EXISTS.
 #
 #     pandas Series/DataFrame.rolling(w).std() and .var()   differ on amd64
 #     pandas groupby(...).transform("var") and ("std")      differ on macOS
@@ -156,9 +153,6 @@ def read_price_csv(path, date_col="date", **kw):
 # the builds, which is the likely cause (not proven). numpy's nanvar and the
 # function below compute the mean, then the deviations, then the sum of their
 # squares, as separate array operations, and no fusion can happen across them.
-#
-# Before 2026-09-24 the feature builder and the engines used the pandas methods,
-# and a Linux run gave CAGR 21.58% where macOS gave 21.41% on midcap50 v2.
 #
 # SEMANTICS MATCH pandas' defaults: sample variance (ddof=1), NaN ignored inside
 # a window, NaN where fewer than max(min_periods, 2) values are present,
@@ -242,13 +236,12 @@ def group_mean_std(values, groups):
 
 
 # ======================================================================================
-# FEATURES. From features_v2.py (moved 2026-11-27).
+# FEATURES.
 # ======================================================================================
 # features_v2 -- Feature set v2: breaking the dependence on momentum
 # =====================================================================
-# Problem (identified by diagnose_alpha.py): around 10 of the previous 16 features
-# were momentum. The model rested on a single factor, and when momentum broke down
-# in 2022 and 2025 the IC went negative and the strategy died with it.
+# The model rested on a single factor, and when momentum broke down in 2022 and
+# 2025 the IC went negative and the strategy died with it.
 #
 # Fix: five distinct factor families. Each measures something different, so when one
 # family fails the others can carry the signal.
@@ -464,7 +457,7 @@ def cross_sectional_normalize(panel, feats):
 
 
 # ======================================================================================
-# PRICES, TRADING CALENDAR AND THE PANEL. From engine_core.py (moved 2026-11-27).
+# PRICES, TRADING CALENDAR AND THE PANEL.
 # ======================================================================================
 
 # ---------------------------------------------------------------------------
@@ -640,9 +633,7 @@ def _check_calendar(cal, panel, tag=""):
 
 # THE OTHER DIRECTION, REPORTED AND NEVER ACTED ON. _check_calendar asks whether
 # the calendar removes a session the data has. This asks whether the data lacks a
-# session the calendar has. The 2026-10-10 delivery has no row for 2020-01-07 in
-# any file, so the panel skips that session and every later rebalance lands one
-# session later (KNOWN_ISSUES.md). Nothing here changes a panel or a result.
+# session the calendar has. Nothing here changes a panel or a result.
 THIN_SESSION_SHARE = 0.5
 
 
@@ -805,11 +796,8 @@ def build_panel(horizon, data_dir, pin_scorable=None):
     #                buy&hold.
     scorable = p[FEATS_V2].notna().all(axis=1)
 
-    # MEASUREMENT HOOK, INERT BY DEFAULT. `pin_scorable` is a set of
-    # (date, symbol) pairs; when given, a row is scorable only if it is ALSO in
-    # that set. It exists for the pinned-mask counterfactual in
-    # results/pinned_mask_test.py, which asks whether the price-perturbation
-    # displacement is carried by rows that perturbation ADMITS to the scorable
+    # MEASUREMENT HOOK, INERT BY DEFAULT. `pin_scorable` is a set of (date,
+    # symbol) pairs; when given, a row is scorable only if it is ALSO in that
     # set.
     #
     # IT IS APPLIED HERE, BEFORE THE Z-SCORE, AND THAT IS THE WHOLE REASON IT IS
@@ -868,121 +856,35 @@ def precompute(px, vol_win=VOL_WIN):
 
 
 # ======================================================================================
-# POINT-IN-TIME MEMBERSHIP. From survivorship.py and engine_core.py (moved 2026-11-27).
+# POINT-IN-TIME MEMBERSHIP.
 # ======================================================================================
-# survivorship -- point-in-time index membership, behind a switch.
+# Static runs use today's index members backfilled over the window (survivorship
+# bias: names dropped or delisted during the window are absent). Pit runs use the
+# membership in force on each date, from the supplier's membership files.
 #
-# WHY THIS EXISTS
-#     Every universe in this project is built from a list of TODAY'S index members,
-#     backfilled to the start of the backtest. That is survivorship bias: a name only
-#     appears in the list because it survived and performed well enough to still be in
-#     the index now. Companies that were in the index and were later dropped or
-#     delisted are absent entirely, so the strategy is choosing from a set it could not
-#     have known in advance.
+# SURVIVORSHIP_MODE  "static" (default) or "pit"; set per run with set_mode().
 #
-#     This module removes that bias when a valid membership file is available, and
-#     leaves the existing behaviour untouched when it is not. Nothing else changes.
+# load() validates the file and raises on failure rather than warning: anchors such
+# as RELIANCE must be present and inclusions/exclusions must agree with the symbols
+# lists. Pit runs are the exception, by the owner's decision: every supplier file
+# fails validate(), so run.py --survivorship pit loads them with allow_invalid=True
+# and writes the verdict, the residual-survivorship warning and LOOKAHEAD_NOTE into
+# every pit run's log, RUN.txt and params JSON (pit_record). Quote a pit figure with
+# that verdict.
 #
-# THE SWITCH
-#     SURVIVORSHIP_MODE = "static"  -- today's members, backfilled. The existing
-#                                      behaviour. This is the default.
-#     SURVIVORSHIP_MODE = "pit"     -- point-in-time. At every rebalance the eligible
-#                                      set is the membership in force on that date.
+# A name leaving the index is sold at the open of the first session on or after the
+# effective date of the first row that does not list it (EXIT_POLICY "forced", the
+# default; "buffer" leaves it to the normal buffer rule, for comparison only).
 #
-#     Set it in config, or per-run:
+# File format, one row per reconstitution date:
 #
-#         import survivorship as sv
-#         sv.set_mode("pit")
+#     effective_date,symbols,inclusions,exclusions
+#     2019-03-29,"RELIANCE,TCS,INFY,...","ABC,DEF","XYZ"
 #
-# WHY THERE IS A VALIDATION GATE, AND WHY IT REFUSES RATHER THAN WARNS
-#     The first membership file supplied to this project was broken in a way that
-#     looked fine at a glance: 76 dated rows, 100 symbols each, inclusions and
-#     exclusions columns, and price data for 203 names including many that had been
-#     dropped. It parsed cleanly.
-#
-#     It also contained no RELIANCE. Nor INFY, ITC, SBIN, ICICIBANK, HDFCBANK,
-#     KOTAKBANK or SUNPHARMA -- eight of the largest companies in the Indian market,
-#     absent from all 76 lists, in an index they have been in continuously. And
-#     list[t] = list[t-1] + inclusions - exclusions failed on 20 of 75 transitions,
-#     so the columns disagreed with each other.
-#
-#     A backtest run on that file would have produced a survivorship-free-looking
-#     number from a strategy that could never buy Reliance, compared against an index
-#     largely made of Reliance. It would have looked like the answer and been the least
-#     trustworthy figure in the project.
-#
-#     So load() raises. It does not warn and continue. A caveat gets dropped when
-#     a number is copied into a slide; a raised exception does not.
-#
-#     PIT RUNS ARE THE ONE EXCEPTION, BY THE OWNER'S DECISION OF 2026-10-10. Every
-#     supplier membership file in data/raw/Survivorship_Bias fails validate(), and
-#     the owner ruled them final as delivered. run.py --survivorship pit loads them
-#     with allow_invalid=True and writes the verdict, the residual-survivorship
-#     warning and LOOKAHEAD_NOTE into every pit run's log, RUN.txt and params JSON
-#     (pit_record). A pit figure must be quoted with that verdict.
-#
-# HOW A NAME LEAVING THE INDEX IS HANDLED
-#     Forced exit on the exclusion date, not a buffer exit at the next rebalance.
-#     The shipping engine (portfolio.py, beside touch point 4) sells a
-#     held name at the open of the first session on or after the effective date of
-#     the first row that does not list it. Index changes are announced weeks ahead,
-#     so that order could be placed in time.
-#
-#     The point of a point-in-time universe is that the portfolio never holds what it
-#     could not have held. Letting the buffer carry a name past its exclusion date
-#     reintroduces exactly the bias this module exists to remove. The cost is extra
-#     turnover on the reconstitution dates, which is the correct price to pay -- and a
-#     real index-tracking mandate pays it too.
-#
-#     EXIT_POLICY = "forced"  -- sell on the first session on or after exclusion (default)
-#     EXIT_POLICY = "buffer"  -- let the normal buffer rule handle it
-#
-#     "buffer" exists so the two can be measured against each other. It is not the
-#     honest default.
-#
-# EXPECTED FILE FORMAT
-#     A CSV with one row per reconstitution date:
-#
-#         effective_date,symbols,inclusions,exclusions
-#         2019-03-29,"RELIANCE,TCS,INFY,...","ABC,DEF","XYZ"
-#
-#     effective_date : the date the change takes effect
-#     symbols        : comma-separated full membership list in force from that date
-#     inclusions     : comma-separated names added on that date (optional)
-#     exclusions     : comma-separated names removed on that date (optional)
-#
-#     Only effective_date and symbols are required. If inclusions/exclusions are
-#     present they are cross-checked against symbols, and a disagreement is an error,
-#     because it means the file has no single coherent membership series.
-#
-#     MEMBERSHIP IS BUILT FROM THE symbols COLUMN ONLY: the row's list is the
-#     membership from its effective_date until the next row. inclusions and
-#     exclusions are read by validate() and nowhere else (owner's decision,
-#     2026-10-10).
-#
-# USAGE
-#
-#     import survivorship as sv
-#
-#     # 1. Check a file before trusting it. Run this first, always.
-#     print(sv.validation_report("data/raw/index_membership_nifty100.csv",
-#                                price_dir="data/raw/Final_Without_Survivorship_Data/Final_NIFTY100_EoD_Data"))
-#
-#     # 2. Load it. Raises if it does not validate.
-#     m = sv.load("data/raw/index_membership_nifty100.csv")
-#
-#     # 3. Ask what was eligible on a date.
-#     m.members_on("2021-06-15")            # -> set of symbols
-#
-#     # 4. Filter a panel to point-in-time membership.
-#     panel = sv.apply_to_panel(panel, m)   # no-op when mode is "static"
-#
-#     # 5. Names to force out at a rebalance, given what is held.
-#     m.forced_exits(held_symbols, decision_date)
-#
-# COMMAND LINE: removed 2026-11-27 with market_data.py. validate(),
-# Membership.members_on() and residual_survivorship() are the same calls from Python,
-# and checks.py test_survivorship exercises them.
+# Only effective_date and symbols are required. Membership is built from the symbols
+# column only, in force from its effective_date until the next row; inclusions and
+# exclusions are only cross-checked by validate(). checks.py test_survivorship
+# exercises validate(), Membership.members_on() and residual_survivorship().
 
 # ---------------------------------------------------------------------------
 # switches
@@ -994,11 +896,8 @@ SURVIVORSHIP_MODE = "static"     # "static" | "pit"
 EXIT_POLICY = "forced"           # "forced" | "buffer"
 
 
-# THE 15 RENAMES READ AGAINST THEIR NSE CIRCULARS (diagnostics/membership/STATUS.md),
-# old symbol -> the symbol the price files use. The other 176 rows of
-# data/reference/nse_symbol_renames.csv are unchecked and are not used. Applied by
-# load() to the membership lists it returns, never to the file and never inside
-# validate(), so the validator's checks see the file exactly as delivered.
+# Applied by load() to the membership lists it returns, never to the file and never
+# inside validate(), so the validator's checks see the file exactly as delivered.
 RENAMES = {
     "RNAM": "NAM-INDIA", "TATAGLOBAL": "TATACONSUM", "NIITTECH": "COFORGE",
     "INFRATEL": "INDUSTOWER", "ADANIGAS": "ATGL", "CADILAHC": "ZYDUSLIFE",
@@ -1350,12 +1249,6 @@ def validate(path, index_name: str = "nifty100", price_dir=None,
     return res
 
 
-def validation_report(path, index_name="nifty100", price_dir=None,
-                      expected_size=None) -> str:
-    """Human-readable validation output. Run this before trusting a file."""
-    return str(validate(path, index_name, price_dir, expected_size))
-
-
 # ---------------------------------------------------------------------------
 # the membership object
 # ---------------------------------------------------------------------------
@@ -1443,9 +1336,7 @@ def load(path, index_name="nifty100", price_dir=None,
          expected_size=None, allow_invalid=False) -> Membership:
     """Load and validate a membership file.
 
-    Raises MembershipError if validation fails. allow_invalid=True bypasses that.
-    PIT RUNS USE IT: every supplier membership file fails validation, and the owner
-    decided on 2026-10-10 that pit runs go ahead on those files as delivered. A
+    Raises MembershipError if validation fails. allow_invalid=True bypasses that. A
     figure computed under allow_invalid must be quoted with the validator's verdict,
     which pit_record() puts into every pit run's log, RUN.txt and params JSON.
 
@@ -1528,10 +1419,7 @@ def member_mask(panel, membership, date_col="date", symbol_col="symbol"):
 
 
 def buyhold_columns(columns, first_date, membership):
-    """The names the buy & hold holds: all of `columns`, or in pit mode the
-    members on `first_date`, the first pit rebalance (owner's decision 2026-10-10).
-
-    Static mode returns `columns` itself, so a static buy & hold is computed from
+    """Static mode returns `columns` itself, so a static buy & hold is computed from
     the same object it always was.
     """
     if not is_pit() or membership is None:
@@ -1654,7 +1542,7 @@ def membership_for(u):
 
 
 # ======================================================================================
-# TRADABILITY: A NAME TRADES ONLY ON A SESSION WITH A ROW. From tradability.py and engine_core.py (moved 2026-11-27).
+# TRADABILITY: A NAME TRADES ONLY ON A SESSION WITH A ROW.
 # ======================================================================================
 # tradability -- which (symbol, date) pairs the backtest may transact on.
 #
@@ -1688,7 +1576,6 @@ def membership_for(u):
 #     +24,772.7% PATANJALI figure came from. Widening scorable would re-introduce
 #     exactly that. This is a third flag and it gates TRANSACTING, not ranking.
 #
-# THE RULE THE ENGINE APPLIES, SINCE 2026-10-16: sessions_with_row()
 #     A name is traded only on a session that has a row for it: a valid open and
 #     close, on the trading calendar. On any other session nothing in it is bought or
 #     sold. A held name keeps its position, valued at its last close, and a sale due
@@ -1696,25 +1583,15 @@ def membership_for(u):
 #     open. market_data.tradeable_on(symbol, dt) asks only whether `dt` itself has a
 #     row, so no decision reads a row dated after it.
 #
-#     UNTIL 2026-10-16 THE ENGINE USED untradeable() BELOW, AND IT LOOKED AHEAD. It
-#     blocked a gap only when two or more sessions were missing, a length known only
-#     from the date of the next row, and test_exposure sold a holding at the open of
-#     the last session before the gap because the next session had no row. Both read
-#     rows dated after the decision day. untradeable(), gaps() and
-#     resumption_report() were deleted on 2026-10-22; nothing called them.
-#
 # READ-ONLY AGAINST THE RAW DATA. Nothing here changes a price.
 
 
 def sessions_with_row(data_dir, cal):
     """{symbol: frozenset(sessions on which the symbol has a row)}.
 
-    A row is a calendar session with an open and a close above zero: the rows
-    market_data.build_panel keeps as prices, measured equal to the panel's own
-    (date, symbol) pairs on 2026-10-16. A symbol is tradeable on `dt` only if `dt`
-    is in its set. The set is built once from the whole file, but the only
-    question asked of it is about one date at a time, so no answer depends on a
-    later row.
+    A symbol is tradeable on `dt` only if `dt` is in its set. The set is built
+    once from the whole file, but the only question asked of it is about one date
+    at a time, so no answer depends on a later row.
     """
     out = {}
     for f in list_dir(data_dir, "*.csv"):
@@ -1738,10 +1615,8 @@ def median_volume(data_dir, cal, lo=None, hi=None, win=20):
     up by occasional 300,000-share days against a median of 1,272.
 
     THE `win` SESSIONS BEFORE `lo` ARE READ, and the result is then cut to `lo`
-    onwards. Until 2026-10-14 the data was cut at `lo` before the rolling median,
-    so no symbol had a median in the window's first `win` sessions and every
-    first-rebalance buy went uncapped. The extra rows are all before the date they
-    serve, so the shift still keeps the day's own volume out.
+    onwards. The extra rows are all before the date they serve, so the shift still
+    keeps the day's own volume out.
     """
     import pandas as pd
     out = {}
@@ -1763,14 +1638,11 @@ def median_volume(data_dir, cal, lo=None, hi=None, win=20):
 
 
 # ---------------------------------------------------------------------------
-# STUCK POSITIONS. Was results/stuck_positions.py until 2026-10-18 (last at aebf1da).
+# STUCK POSITIONS.
 # ---------------------------------------------------------------------------
-# stuck_positions.py -- holdings whose price file ends before the window does.
 #
-# Under the row rule (market_data.py) a name is sold only on a session with
-# a row. A sale owed on a name whose file has ended never fills, so the name is held
-# to the window's end, valued at its last close (owner's decision, 2026-10-16). That
-# value is an assumption: the repository does not record why such a file ends.
+# Under the row rule (market_data.py) a name is sold only on a session with a row.
+# That value is an assumption: the repository does not record why such a file ends.
 #
 # For every cell that still holds such a name on its last session, this reports the
 # shares and the value they are held at, and the end equity, CAGR and maximum
@@ -1798,12 +1670,9 @@ def last_rows(u):
 # change. Threading a parameter through 25 sites is how a rule ends up applied in
 # four places and absent in twenty-one.
 #
-# THE RULE, SINCE 2026-10-16 (market_data.py). A name is traded only on a
-# session with a row for it. tradeable_on(symbol, dt) answers that for `dt` alone,
-# so no decision on day i reads a row dated after day i. Until 2026-10-16 this held
-# a map of blocked sessions built from gaps of two or more sessions, whose length
-# is known only from the next row, and test_exposure sold a holding the session
-# before such a gap. tradability_causality_test.py fails on that code.
+# A name is traded only on a session with a row for it. tradeable_on(symbol, dt)
+# answers that for `dt` alone, so no decision on day i reads a row dated after day
+# i.
 #
 # THE LEAK THIS GUARDS AGAINST. module_state.py records the hazard: a module global
 # set by one in-process step and never restored silently changes every later step.

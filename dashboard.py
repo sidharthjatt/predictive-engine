@@ -22,28 +22,19 @@ HERE = Path(__file__).resolve().parent / "dashboard"
 
 
 # ======================================================================================
-# EXPORT THE DASHBOARD DATA. From dashboard/export_dashboard_data.py (moved 2026-11-27).
+# EXPORT THE DASHBOARD DATA.
 # ======================================================================================
-# export_dashboard_data -- collect every finished run's results into dashboard_data.json.
+# Writes dashboard/dashboard_data.json (gitignored) from what is already on disk; runs
+# nothing. Every figure is read from a run's own files or computed the way the
+# repository's code computes it.
 #
-#     ./venv/bin/python dashboard.py export      (from the repository root)
+# A run is a directory runs/<timestamp>_<selection>/runs/<universe>/<seg>/ holding
+# params.json and comparison.csv, in a run folder whose RUN.txt has a "finished" line.
 #
-# Writes dashboard/dashboard_data.json, which .gitignore excludes. Reads only what is
-# already on disk in the repository and runs nothing. Every figure is either read from
-# a run's own files or computed the way the repository's own code computes it; the
-# source of each is named next to it below.
-#
-# What counts as a run: every directory runs/<timestamp>_<selection>/runs/<universe>/<seg>/
-# that holds params.json and comparison.csv, inside a run folder whose RUN.txt has a
-# "finished" line. One run is one universe and one arm under one setting of every
-# axis.
-#
-# PUBLISHED OR AD HOC. dashboard/PUBLISHED_RUNS.txt names the run folders behind the
-# published figures, and the earlier runs of those combinations that they superseded.
-# A run from a published folder goes in "runs": it is the one run shown for its
-# combination, and only these runs feed check f and the ladder. A superseded folder is
-# not shown. A run from any other folder goes in "ad_hoc": it is shown apart, labelled
-# ad hoc, and never replaces a published cell, even when it holds the same combination.
+# dashboard/PUBLISHED_RUNS.txt lists the published run folders and the ones they
+# superseded. Published runs go in "runs" and alone feed check f and the ladder;
+# superseded folders are skipped; any other folder goes in "ad_hoc" and never replaces
+# a published cell.
 
 DEFAULT_REPO = HERE.parent
 PUBLISHED_LIST = HERE / "PUBLISHED_RUNS.txt"
@@ -143,7 +134,7 @@ def years_between(d0, d1):
 
 
 def cagr_pct(s):
-    """reports.py cagr() and reports.py cagr()."""
+    """reports.py cagr()."""
     y = years_between(s.index[0], s.index[-1])
     return ((s.iloc[-1] / s.iloc[0]) ** (1 / y) - 1) * 100
 
@@ -164,9 +155,8 @@ def yearly_pct(s):
 
 
 def deepest_episode(eq):
-    """Peak and trough dates of the deepest drawdown, by the episode walk in
-    results/drawdown_stop_judge.py: the trough is the lowest point before the curve
-    makes a new high, the peak is the high it fell from."""
+    """Peak and trough dates of the deepest drawdown: the trough is the lowest point
+    before the curve makes a new high, the peak is the high it fell from."""
     peak_v, peak_d, low_v, low_d = eq.iloc[0], eq.index[0], eq.iloc[0], eq.index[0]
     best = (0.0, None, None)
     for d, v in eq.items():
@@ -182,7 +172,7 @@ def deepest_episode(eq):
 
 
 # ---------------------------------------------------------------------------
-# nt_verify coverage, read from checks.py's gate list.
+# nt_verify coverage.
 # ---------------------------------------------------------------------------
 def nt_verify_cells(repo):
     """(gated cells, ungated cells) as named in checks.py. The gate runs
@@ -210,10 +200,7 @@ def published_check_f(repo):
     (the canonical output; the README does not print that basket).
 
     A missing table or comparison file leaves that figure out, and check f then
-    reports the cell as FAIL with "published None". Until 2026-11-26 a missing
-    file stopped the whole export: results_nifty200/metrics and
-    results_midcap100/metrics were emptied on 2026-10-22, and from then on every
-    dashboard refresh failed here."""
+    reports the cell as FAIL with "published None"."""
     lines = (repo / "README.md").read_text().splitlines()
     out = {}
     if "**pit, tradeable profile**" in lines:
@@ -283,15 +270,15 @@ def run_axes(params, run_txt, seg):
         "pcap": "none" if pc is None else fmt(pc),
         "fixed": "on" if params.get("fixed_capital") or "@fixed" in seg else "off",
         "start": _start_of(params, seg),
-        # Absent from every params file written before 2026-10-27, when every short
-        # buy was refused; those runs carry no @refuse segment.
+        # Absent from older params files; those runs refused every short buy and
+        # carry no @refuse segment.
         "buy_shortfall": params.get("buy_shortfall", "refuse"),
     }
 
 
 def _start_of(params, seg):
     """The run's backtest start as YYYY-MM-DD: params bt_start, else the @s segment,
-    else the default. Every run before 2026-10-22 started at the default."""
+    else the default."""
     if params.get("bt_start"):
         return str(params["bt_start"])
     m = re.search(r"@s(\d{4})(\d{2})(\d{2})", seg)
@@ -300,8 +287,8 @@ def _start_of(params, seg):
 
 def expected_segment(ax, refuse_named=True):
     """The arm directory name settings.path_tail would give these axes.
-    refuse_named=False for a run from before 2026-10-27: it refused short buys
-    and its name has no @refuse."""
+    refuse_named=False for an older run that refused short buys without an @refuse
+    segment in its name."""
     s = ax["arm"]
     if ax["cadence"] != "20":
         s += f"@r{ax['cadence']}"
@@ -578,7 +565,7 @@ def build_run(repo, folder, udir, seg, run_txt, index_files, checks):
         "equity": equity,
         "fixed": fixed,
         "capacity": capacity,
-        # THE BIAS LABEL of a static-only universe (registry Universe.bias_note), or None.
+        # THE BIAS LABEL of a static-only universe (settings Universe.bias_note), or None.
         "bias_note": getattr(REGISTRY_ROWS.get(u), "bias_note", None),
         "fixed_twin": None,  # filled by the caller: the same run with fixed capital flipped
         "nt_verify": None,  # filled by the caller
@@ -590,8 +577,7 @@ def build_run(repo, folder, udir, seg, run_txt, index_files, checks):
 # Known issues and the ladder.
 # ---------------------------------------------------------------------------
 def known_issues(repo):
-    """Every ### entry of KNOWN_ISSUES.md as written, and the text above the first
-    entry under the file's own title. Section headings (##) open no entry."""
+    """Section headings (##) open no entry."""
     out, title, buf = [], None, []
     lines = (repo / "KNOWN_ISSUES.md").read_text().splitlines()
     for line in lines:
@@ -711,7 +697,7 @@ def export_dashboard_data():
     from settings import survivorship_axis as _sva
     panel_dates = set()
     for tag, u in REGISTRY.items():
-        # A static-only universe has no pit panel (registry.has_pit).
+        # A static-only universe has no pit panel.
         for v in ((u, pit_variant(u)) if has_pit(u) else (u,)):
             f = Path(v.score_cache)
             if f.exists():
@@ -1109,19 +1095,12 @@ def export_dashboard_data():
 
 
 # ======================================================================================
-# BUILD THE DASHBOARD PAGE. From dashboard/build_dashboard.py (moved 2026-11-27).
+# BUILD THE DASHBOARD PAGE.
 # ======================================================================================
-# build_dashboard -- check dashboard_data.json and write dashboard.html with it embedded.
-#
-#     python3 dashboard.py build      (from the repository root)
-#
-# Reads dashboard/dashboard_data.json and dashboard/dashboard_template.html, writes
-# dashboard/dashboard.html. Both generated files are excluded by .gitignore.
-#
-# Stops with a list of problems if the JSON does not match the pe-dashboard/1 format.
-# The page is one file: inline CSS and JavaScript, no network access of any kind.
-# Every number on it comes from the embedded JSON or from a file opened in the page.
-# The page runs the same format check on a file opened with "Open another file".
+# Embeds dashboard/dashboard_data.json in dashboard/dashboard_template.html and writes
+# dashboard/dashboard.html (gitignored). Stops with a list of problems if the JSON does
+# not match the pe-dashboard/1 format. The page is one file with no network access; the
+# page runs the same format check on a file opened with "Open another file".
 
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TOP = ("schema", "generated_at", "repo", "data_end", "command_template", "axes", "runs",

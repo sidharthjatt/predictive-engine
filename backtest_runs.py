@@ -62,8 +62,7 @@ from settings import REGISTRY
 
 
 # ======================================================================================
-# METRICS: CAGR, Sharpe, Sortino, max drawdown, Calmar. From results/engine_core.py
-# (moved 2026-11-27).
+# METRICS: CAGR, Sharpe, Sortino, max drawdown, Calmar.
 # ======================================================================================
 def metrics(eq, label, tc=0, ntr=0):
     r = eq.pct_change().dropna()
@@ -80,7 +79,7 @@ def metrics(eq, label, tc=0, ntr=0):
 
 
 # ======================================================================================
-# THE PIPELINE: STEP TABLE, INPUT GUARD, NAMING GATE. From run_all.py (moved 2026-11-27).
+# THE PIPELINE: STEP TABLE, INPUT GUARD, NAMING GATE.
 # ======================================================================================
 # run_all -- the complete pipeline (every universe + benchmark), from scratch, in one command.
 # =================================================================================
@@ -96,14 +95,6 @@ def metrics(eq, label, tc=0, ntr=0):
 #     second chance. It was true when steps were subprocesses too, because the
 #     subprocess was spawned with sys.executable and inherited the same wrong
 #     interpreter thirty-one times; it is if anything more direct now.
-#
-#     Corrected 2026-09-02. This docstring previously said `python3 run_all.py`.
-#     On the machine the published numbers were produced on, `python3` resolves to
-#     Python 3.11 with no lightgbm, so that command died at STEP 1 with
-#     ModuleNotFoundError -- and 3.11 is also BELOW nautilus_trader's 3.12 floor,
-#     which requirements.txt warns about. Both failures had the same cause.
-#     See KNOWN_ISSUES.md, "The documented commands are not verified against the
-#     machine they run on".
 #
 # This rebuilds both universes, the benchmark comparison, and every chart and CSV.
 #
@@ -124,10 +115,7 @@ def metrics(eq, label, tc=0, ntr=0):
 #   16.  nt_export_scores        -> Nautilus score parquets
 #   17.  nt_execute              -> the execution engine, per (universe, arm)
 #
-# STEPS 0-9 AND 11-14 ARE GONE, not renumbered. They belonged to two retired
-# universes, deleted on 2026-09-11; the surviving numbering is left as it was so
-# a step's name means the same thing it did in every log and every document
-# written before that date. See git history (git show 50562ed:RETIRED_UNIVERSES.md).
+# STEPS 0-9 AND 11-14 ARE GONE, not renumbered.
 #
 # ORDERING IS LOAD-BEARING. A consumer must never be listed before its producer.
 # backtest_runs.py enforces the non-obvious cases itself -- see REQUIRED_INPUTS below,
@@ -141,8 +129,7 @@ R = ROOT / "results"
 # WHERE EACH STEP LIVES. A PIPELINE_ORDER row names a step; this table names the
 # file and the function that runs it. The function takes a universe when the row
 # names one, and nothing when the row names None; run.py checks the two against
-# each other at plan time (run._resolve_arity). The two Nautilus steps keep their
-# own files and main() until batch 8 moves them into nautilus_port.py.
+# each other at plan time (run._resolve_arity).
 STEP_HOME = {
     "build_scores":            ("backtest_runs.py", "build_scores"),
     "engine_v2_final":         ("backtest_runs.py", "engine_v2_final"),
@@ -186,90 +173,24 @@ def step_function(step):
 # step with main(). Steps 10a/10e are skipped at runtime when their panel is
 # cached; that does not change the ORDER, which is what the checker reasons about.
 #
-# THIRD FIELD: THE UNIVERSE THIS ROW IS FOR, or None for a whole-run step.
-# Added 2026-09-15 with the invocation contract, and it REPLACES run.py's
-# STEP_UNIVERSES rather than joining it. The difference that matters: STEP_UNIVERSES
-# was a second table, keyed by filename, that had to be kept in step with this one
-# by hand -- and it is the shape this project has now been bitten by on the cadence,
-# arm and profile axes in turn. The universe is not separate knowledge about a step;
-# it is part of the invocation, so it belongs in the row that declares the
-# invocation.
+# Field 3, INVOCATION: the universe the row runs for, or None for a whole-run step.
+# A tag means the step's main(u) takes a universe, None means main() takes nothing;
+# run.py checks the two against each other and refuses a mismatch (_resolve_arity).
 #
-# A ROW WITH A UNIVERSE NAMES A STEP WHOSE main() TAKES ONE (arity 1). A row with
-# None names a step whose main() takes nothing and which decides from the selection
-# what to do. run.py checks the two against each other and REFUSES on a mismatch
-# rather than defaulting; see _resolve_arity there.
+# Field 4, SPAN: whose metrics directories the step touches, read by the pipeline
+# order checker to resolve producer edges. It differs from field 3 for an N-way step
+# such as make_combined_universes, which runs once for no universe and touches all.
 #
-# IT KEEPS 13 ROWS AFTER THE COLLAPSE COLLAPSES THE FILES 8 -> 4. Each row is still
-# one invocation, so each keeps its own label, and STEP 10a..10h all survive the
-# collapse meaning exactly what they meant in every log written before it -- the
-# same identity-over-compaction rule the 2026-09-11 retirement set when it left
-# STEPS 0-9 and 11-14 as gaps rather than renumbering.
-# ---------------------------------------------------------------------------
-# THE FOURTH FIELD: SPAN. WHOSE DIRECTORIES A STEP TOUCHES.
-# ---------------------------------------------------------------------------
-# ONE FIELD CANNOT ANSWER TWO QUESTIONS, AND THE THIRD FIELD WAS ANSWERING TWO.
-#
-#   field 3, INVOCATION -- "which universe is this step invoked for". run.py reads
-#           it against the step's main() arity: a tag demands main(u), None demands
-#           main(). run.py:126-130, "Nothing defaults."
-#   field 4, SPAN -- "whose metrics directories does this step's source touch".
-#           check_pipeline_order reads it to resolve producer edges.
-#
-# THEY COINCIDE FOR A PER-UNIVERSE STEP, which is why the scanner could co-opt
-# field 3 and nobody noticed. THEY DIVERGE FOR AN N-WAY STEP: STEP 12b
-# make_combined_universes is invoked ONCE for NO universe -- main() takes zero
-# arguments and None is correct -- while touching EVERY universe's directory.
-# Widening field 3 to carry both would make run.py refuse to start, because a
-# non-None field 3 demands main(u).
-#
-# SPANS_REGISTRY IS RESOLVED LIVE, NOT SNAPSHOTTED, AND THAT IS THE WHOLE POINT.
-# It means "this step is GENERIC OVER THE REGISTRY" -- its source loops over the
-# registered tags rather than naming any -- so the correct span is whatever is
-# registered when the scanner runs. A snapshot tuple would be a second copy of the
-# registry that goes stale the day a ninth universe lands, and it would go stale
-# SILENTLY: the scanner would simply resolve fewer edges, and `unresolved` would
-# not grow to say so.
-#
-# IT IS A CLAIM ABOUT THE CODE, NOT ABOUT TESTING. A step may only use this
-# sentinel if its source really is generic. A step that handles SOME universes and
-# not others must NOT use it -- it lists its subset as an explicit literal tuple,
-# e.g. ("midcap150", "nifty100"), which is checked against the registry and is exactly the
-# spelling that says "these, and not whatever arrives later".
-#
-#   None              touches no universe metrics directory (the default, and what
-#                     every per-universe row uses -- field 3 already names it)
+#   None              touches no universe metrics directory (the default; every
+#                     per-universe row uses it, since field 3 already names it)
 #   ("midcap150", "nifty100")
 #                     touches exactly these, and does not follow the registry
 #   SPANS_REGISTRY    generic over the registry, resolved live at scan time
 #
-# SPANS_REGISTRY IS LOAD-BEARING ON THE AUTHOR BEING HONEST, AND NOTHING CHECKS IT.
-# STATED HERE, AT THE POINT OF USE, RATHER THAN LEFT FOR WHOEVER TRUSTS IT.
-#
-# The sentinel is a claim ABOUT THE SOURCE: that the step's paths are built from a
-# loop over the registered tags, so every registered directory really is touched.
-# If that claim is false -- paths built inside an `if t == "midcap150":` branch, say --
-# check_pipeline_order will credit the step with EVERY registered directory and
-# resolve producer edges the code never produces.
-#
-# THAT IS A FALSE RESOLUTION, AND `unresolved` CANNOT CATCH IT. `unresolved` grows
-# when something fails to resolve; it never grows when something resolves WRONGLY.
-# The failure is therefore silent in the same way the four incidents recorded in
-# check_pipeline_order.py's own comments were silent -- and it is worse, because
-# those left an edge missing while this one invents an edge that passes.
-#
-# IT IS NOT STATICALLY DETECTABLE IN GENERAL. Deciding which loop iterations reach
-# which path expression is path-sensitive analysis, and the scanner is regexes over
-# source text. A heuristic is possible -- refuse the sentinel in a file that
-# compares a loop variable against a registered tag literal -- but it is defeatable
-# and is NOT implemented here; a check that catches the careless case and misses
-# the subtle one would be read as coverage.
-#
-# WHAT WOULD ACTUALLY CHECK IT is a RUN-TIME comparison: after a step executes,
-# compare its declared span against the directories it actually wrote. That is a
-# different mechanism from this table and is not built. Until it is, a row
-# declaring SPANS_REGISTRY is an assertion by its author, and the reviewer of that
-# row is the only thing standing behind it.
+# SPANS_REGISTRY is a claim about the source: its paths are built from a loop over
+# the registered tags. Nothing checks that claim. If it is false, the checker credits
+# the step with every registered directory and resolves edges the code never
+# produces, and `unresolved` does not grow to say so.
 SPANS_REGISTRY = "__spans_registry__"
 
 
@@ -327,37 +248,28 @@ PIPELINE_ORDER = [
     ("STEP 10f", "engine_v2_final",         "nifty100"),
     ("STEP 10g", "audit_step",              "nifty100"),
     ("STEP 10h", "make_chart",              "nifty100"),
-    # nifty50, ADDED 2026-09-18. NEW LABELS, NOT 10i-10l. 10i meant
-    # reports.py until it moved to STEP 12b, and reusing any of
-    # that block would make every log written before the move ambiguous -- the
-    # same identity-over-compaction rule the 2026-09-11 retirement followed when
-    # it left STEPS 0-9 and 11-14 as gaps rather than renumbering.
+    # NEW LABELS, NOT 10i-10l.
     ("STEP 10m", "build_scores",            "nifty50"),
     ("STEP 10n", "engine_v2_final",         "nifty50"),
     ("STEP 10o", "audit_step",              "nifty50"),
     ("STEP 10p", "make_chart",              "nifty50"),
-    # midcap50, ADDED 2026-09-18. NEW LABELS AGAIN, 10q-10t, and not 10i-10l
-    # for the reason the nifty50 block states: a reused label makes every log
-    # written before the reuse ambiguous.
+    # NEW LABELS AGAIN, 10q-10t, and not 10i-10l for the reason the nifty50
+    # block states: a reused label makes every log written before the reuse
+    # ambiguous.
     ("STEP 10q", "build_scores",            "midcap50"),
     ("STEP 10r", "engine_v2_final",         "midcap50"),
     ("STEP 10s", "audit_step",              "midcap50"),
     ("STEP 10t", "make_chart",              "midcap50"),
-    # midcap100, ADDED 2026-09-19. NEW LABELS AGAIN, 10u-10x, same rule: a
-    # reused label makes every log written before the reuse ambiguous.
+    # NEW LABELS AGAIN, 10u-10x, same rule: a reused label makes every log
+    # written before the reuse ambiguous.
     ("STEP 10u", "build_scores",            "midcap100"),
     ("STEP 10v", "engine_v2_final",         "midcap100"),
     ("STEP 10w", "audit_step",              "midcap100"),
     ("STEP 10x", "make_chart",              "midcap100"),
-    # nifty200, ADDED 2026-09-19, AND THE 10-SERIES IS NOW EXHAUSTED.
-    #
-    # 10y and 10z are the last single-letter suffixes, and a universe needs
-    # FOUR. 10i-10l are burnt -- they were make_combined_universes' labels
-    # before it moved to STEP 12b, and the nifty50 block above states why a reused
-    # label makes every log written before the reuse ambiguous. 11-14 are the
-    # deliberate gap left by the 2026-09-11 retirement, left so a step's name
-    # still means what it meant in every older log; repopulating that gap would
-    # spend the record it exists to keep.
+    # 10y and 10z are the last single-letter suffixes, and a universe needs FOUR.
+    # 10i-10l are burnt -- they were make_combined_universes' labels before it
+    # moved to STEP 12b, and the nifty50 block above states why a reused label
+    # makes every log written before the reuse ambiguous.
     #
     # SO THE LAST TWO CARRY A SECOND CHARACTER, WHICH SORTS CORRECTLY:
     # "10y" < "10z" < "10za" < "10zb" < "12b" lexicographically, so no label
@@ -369,10 +281,6 @@ PIPELINE_ORDER = [
     ("STEP 10za", "audit_step",             "nifty200"),
     ("STEP 10zb", "make_chart",             "nifty200"),
     # ---------------------------------------------------------------------
-    # FROM HERE THE LABELS ARE NUMERIC: STEP 10.01, 10.02, ... Adopted
-    # 2026-09-19, NEW UNIVERSES ONLY. The map is in PANEL_MIGRATION.md
-    # section 7, beside the tag map, because this repository now holds two
-    # pairs of naming worlds and they belong in one document.
     #
     # NOTHING ABOVE IS RENAMED, INCLUDING nifty200's four. Renaming those to
     # save two awkward labels would create a THIRD naming world.
@@ -386,23 +294,21 @@ PIPELINE_ORDER = [
     # not have to sort, and commit 615e257 was wrong to present that as a
     # requirement rather than as the convention it is.
     # ---------------------------------------------------------------------
-    # smallcap250, ADDED 2026-09-19 -- THE FIRST UNIVERSE ON THE NEW SCHEME.
     ("STEP 10.01", "build_scores",           "smallcap250"),
     ("STEP 10.02", "engine_v2_final",        "smallcap250"),
     ("STEP 10.03", "audit_step",             "smallcap250"),
     ("STEP 10.04", "make_chart",             "smallcap250"),
-    # nifty500, ADDED 2026-09-19. THE EIGHTH AND LAST SUPPLIER FOLDER.
+    # THE EIGHTH AND LAST SUPPLIER FOLDER.
     ("STEP 10.05", "build_scores",           "nifty500"),
     ("STEP 10.06", "engine_v2_final",        "nifty500"),
     ("STEP 10.07", "audit_step",             "nifty500"),
     ("STEP 10.08", "make_chart",             "nifty500"),
-    # microcap250, ADDED 2026-10-10 with the supplier's ninth folder.
     ("STEP 10.09", "build_scores",           "microcap250"),
     ("STEP 10.10", "engine_v2_final",        "microcap250"),
     ("STEP 10.11", "audit_step",             "microcap250"),
     ("STEP 10.12", "make_chart",             "microcap250"),
-    # THE THREE MARKET-CAP BUCKETS, ADDED 2026-10-16. Static only: the supplier
-    # delivered no membership files for them (settings.py).
+    # Static only: the supplier delivered no membership files for them
+    # (settings.py).
     ("STEP 10.13", "build_scores",           "mcap1500to5000"),
     ("STEP 10.14", "engine_v2_final",        "mcap1500to5000"),
     ("STEP 10.15", "audit_step",             "mcap1500to5000"),
@@ -415,20 +321,17 @@ PIPELINE_ORDER = [
     ("STEP 10.22", "engine_v2_final",        "mcapover10000"),
     ("STEP 10.23", "audit_step",             "mcapover10000"),
     ("STEP 10.24", "make_chart",             "mcapover10000"),
-    # MOVED FROM STEP 10i, and the move is load-bearing rather than cosmetic.
-    # The combined chart is generic over the selection, so it needed per-trade
-    # logs from two retired universes (deleted 2026-09-11), written by their
-    # STEP 12, which ran after 10i. At 10i those logs did not exist, which is why
-    # the old step could only ever combine midcap150 and nifty100. Its midcap150
-    # and nifty100 inputs are written at 10c and 10g, so
-    # they are still upstream; nothing consumes the chart, so nothing downstream
-    # moved. Output verified byte-identical across the move.
-    # FIELD 4: this step is generic over the registry -- it loops the selected
-    # tags rather than naming any. Field 3 stays None: main() takes no universe.
+    # MOVED FROM STEP 10i, and the move is load-bearing rather than cosmetic. At
+    # 10i those logs did not exist, which is why the old step could only ever
+    # combine midcap150 and nifty100. Its midcap150 and nifty100 inputs are
+    # written at 10c and 10g, so they are still upstream; nothing consumes the
+    # chart, so nothing downstream moved. Output verified byte-identical across
+    # the move. FIELD 4: this step is generic over the registry -- it loops the
+    # selected tags rather than naming any. Field 3 stays None: main() takes no
+    # universe.
     ("STEP 12b", "make_combined_universes", None, SPANS_REGISTRY),
     ("STEP 15", "make_daily_log",           None),
-    # STEP 15b (save_caches_step.py) IS GONE, 2026-09-23, NOT RENUMBERED. It
-    # copied the /tmp panels to results*/metrics/; there is one panel per
+    # It copied the /tmp panels to results*/metrics/; there is one panel per
     # universe now, written by build_scores where STEP 16 reads it.
     ("STEP 16", "nt_export_scores",         None),
     # STEP 17 IS THE EXECUTION HALF OF THE NAUTILUS STORY. STEP 16 exports the
@@ -441,23 +344,18 @@ PIPELINE_ORDER = [
     # HOLDING_PERIOD_LOTS each carry the tag in their name and hold one
     # universe's lots, so main() takes a universe (arity 1).
     #
-    # NEW LABELS, NOT 10i. That label meant reports.py until it
-    # moved to STEP 12b, and reusing it would make every log written before the
-    # move ambiguous -- the same identity-over-compaction rule the 2026-09-11
-    # retirement followed when it left STEPS 0-9 and 11-14 as gaps.
+    # NEW LABELS, NOT 10i.
     #
     # AT THE END, BECAUSE THE ONLY INPUT IS THE SCORE PANEL, which build_scores
     # writes. Nothing consumes what this writes, so nothing downstream
     # constrains it either.
     #
-    # THE ROWS ARE UNCONDITIONAL AND THE STEP RETURNS EARLY AT tax=off. The
-    # plan is therefore IDENTICAL under --tax on and --tax off, which is what
-    # lets the plan check reason about one order instead of two. See
-    # reports.tax_report().
-    # bh_lots_after_tax, ADDED 2026-09-19, AND IT IS A ROW RATHER THAN AN IMPORT
-    # ON PURPOSE. STEP 18 composes TAX_TURNOVER from its own FY_EQUITY and this
-    # step's BH_LOTS file, so the dependency is REAL; hiding it inside a
-    # tax_report import would make it invisible to the plan check, which walks
+    # THE ROWS ARE UNCONDITIONAL AND THE STEP RETURNS EARLY AT tax=off. The plan
+    # is therefore IDENTICAL under --tax on and --tax off, which is what lets
+    # the plan check reason about one order instead of two. See
+    # reports.tax_report(). STEP 18 composes TAX_TURNOVER from its own FY_EQUITY
+    # and this step's BH_LOTS file, so the dependency is REAL; hiding it inside
+    # a tax_report import would make it invisible to the plan check, which walks
     # the resolved plan and asks whether each declared input's writer comes
     # earlier in that same plan. It returns early at tax=off, like STEP 18.
     #
@@ -497,11 +395,9 @@ PIPELINE_ORDER = [
 # Every entry is: consumer script -> [(file it reads, the step that writes it,
 # the axis qualifier)].
 #
-# WHY THIS EXISTS. make_final_chart_fair.py read a retired universe's
-# daily_trades file, which was produced two steps LATER. The pipeline appeared to work for months because the
-# file survived in metrics/ from the previous run; the first run against a truly
-# empty metrics/ died with a bare FileNotFoundError raised inside pandas, naming
-# a path but not the step that owed it.
+# WHY THIS EXISTS. The pipeline appeared to work for months because the file survived in metrics/ from the
+# previous run; the first run against a truly empty metrics/ died with a bare FileNotFoundError raised inside
+# pandas, naming a path but not the step that owed it.
 #
 # ONLY NON-OBVIOUS DEPENDENCIES ARE LISTED -- the ones a reader would not catch
 # by grepping, because the filename and the read() are in different places
@@ -517,9 +413,7 @@ PIPELINE_ORDER = [
 # ---------------------------------------------------------------------------
 # This was ten hand-written tuples, five per universe, and every one of them was
 # `<that universe's metrics_dir> / <filename carrying its tag>` -- knowledge the
-# registry already holds. Adding a universe meant finding all five; four of them
-# outlived the retired universes they served by five days and were deleted in
-# 6d618ac.
+# registry already holds.
 #
 # THE PATHS COME FROM settings.py, NOT FROM A FORMAT STRING WRITTEN HERE.
 # settings.tagged_artefact(u, "daily_trades") is the existing definition of the
@@ -528,13 +422,9 @@ PIPELINE_ORDER = [
 # can disagree with the first. Same for nautilus_scores() and score_cache().
 #
 # THE STEP LABEL IS LOOKED UP FROM PIPELINE_ORDER BY (script, universe), NEVER
-# RESTATED. The third element of each tuple used to read "STEP 10c make_audit.py"
-# for midcap150 and "STEP 10g make_audit.py" for nifty100 -- those are PIPELINE_ORDER
-# labels, and a copy of them here would be the seventh hardcoded list in this
-# repository, going stale against the rows above exactly as STEP_UNIVERSES and
-# SCORE_BUILD_STEPS did. _step_label raises rather than guessing: a label that
-# cannot be resolved means the producing step is not in PIPELINE_ORDER at all,
-# which is a defect in the pipeline and not a formatting problem here.
+# RESTATED. _step_label raises rather than guessing: a label that cannot be resolved
+# means the producing step is not in PIPELINE_ORDER at all, which is a defect in the
+# pipeline and not a formatting problem here.
 #
 # THIS TABLE IS NOT READ BY check_pipeline_order, AND THE COMMENT THAT SAID IT
 # WAS HAS BEEN REMOVED. check_inputs' docstring claimed "check_pipeline_order
@@ -628,17 +518,14 @@ def _required_inputs():
         out["make_chart"].append(
             (settings.tagged_artefact(u, "daily_trades_v1"),
              _step_label("engine_v2_final", u.tag), f"u:{u.tag},v1", RUN_AXES))
-        # THE COMBINED STEP READS EVERY SELECTED UNIVERSE'S TRADE LOG. It is
-        # qualified by ARM only: the universe is carried by the path, and this
-        # step runs once for whatever the selection holds. That is why it moved
-        # from STEP 10i to STEP 12b -- at 10i the logs did not exist yet.
-        # THE UNIVERSE IS NAMED HERE TOO, AND IT WAS NOT. This entry carried "v2"
-        # alone -- the arm, and nothing about whose file it is -- so it was demanded
-        # whatever the selection was. `--universe nifty100` therefore required midcap150's
-        # trade log, which that plan never writes, while the step itself reads only
-        # selected_tags() (reports.py). Latent since step 6 and
-        # invisible because midcap150's file was always on disk; found by
-        # the plan check (check_pipeline_order.py --plan) on its first run.
+        # THE COMBINED STEP READS EVERY SELECTED UNIVERSE'S TRADE LOG. It is qualified by
+        # ARM only: the universe is carried by the path, and this step runs once for
+        # whatever the selection holds. That is why it moved from STEP 10i to STEP 12b --
+        # at 10i the logs did not exist yet. THE UNIVERSE IS NAMED HERE TOO, AND IT WAS
+        # NOT. This entry carried "v2" alone -- the arm, and nothing about whose file it
+        # is -- so it was demanded whatever the selection was. `--universe nifty100`
+        # therefore required midcap150's trade log, which that plan never writes, while
+        # the step itself reads only selected_tags() (reports.py).
         #
         # STEP 12b IS STILL A WHOLE-RUN STEP. Its invocation carries tag=None, so
         # entry_applies() resolves `u:` against the run's selection -- the correct
@@ -725,12 +612,10 @@ def entry_applies(e, tag, usel, asel, label="", script=""):
     STEP 10d (midcap150's chart) demanded nifty100's trade logs, which STEP 10f and 10g write
     afterwards. Unsatisfiable on a cold tree, and invisible on a warm one.
 
-    THE LIST FORM ARRIVED WITH STEP 6. Before the collapse, a chart's inputs were
-    keyed by a per-universe FILENAME -- make_mid_chart.py -- so the file identity
-    supplied the universe and the third field only had to name the arm. One merged
-    reports.py serves both universes from one key, so a `--universe midcap150` run
-    would have been made to demand nifty100's trade logs. The universe is now written
-    down beside the arm instead of being implied by which file the entry sits under.
+    THE LIST FORM ARRIVED WITH STEP 6. One merged reports.py serves both universes
+    from one key, so a `--universe midcap150` run would have been made to demand
+    nifty100's trade logs. The universe is now written down beside the arm instead of
+    being implied by which file the entry sits under.
     """
     # ----------------------------------------------------------------------
     # DECLARE OR FAIL. A per-universe invocation reaching an entry that does not
@@ -744,11 +629,9 @@ def entry_applies(e, tag, usel, asel, label="", script=""):
     # because the entry does not contain the information needed to choose -- so the
     # entry is the thing to fix.
     #
-    # THIS IS WHAT COVERS THE KEYS THAT HAVE NO ENTRIES YET. make_audit.py and
-    # backtest_runs.py are per-universe steps (main() arity 1) with no
-    # REQUIRED_INPUTS entries at all, so there is nothing to mis-scope today. They
-    # acquire this defect the moment someone adds their first entry without a `u:`,
-    # and this is the line that stops them.
+    # THIS IS WHAT COVERS THE KEYS THAT HAVE NO ENTRIES YET. They acquire this
+    # defect the moment someone adds their first entry without a `u:`, and this is
+    # the line that stops them.
     #
     # NO "APPLIES TO EVERY UNIVERSE" MARKER WAS ADDED, and that is a decision
     # rather than an omission. _required_inputs() emits every entry inside
@@ -862,10 +745,10 @@ def check_inputs(label, script, tag):
     def _present(f, axes):
         """EXACTLY the name this run's axes produce, or the run does not start.
 
-        STOPGAP, 2026-09-12. This is not the fix. The fix is a single naming
-        authority that every writer, reader and guard calls; this closes the
-        dangerous half of the bug until that lands, and it closes it by refusing
-        rather than by guessing.
+        This is not the fix. The fix is a single naming authority that every
+        writer, reader and guard calls; this closes the dangerous half of the
+        bug until that lands, and it closes it by refusing rather than by
+        guessing.
 
         WHAT IT USED TO DO AND WHY THAT WAS WORSE THAN BLOCKING. It accepted the
         canonical name OR its cadence sibling. Both branches could be satisfied by
@@ -882,11 +765,9 @@ def check_inputs(label, script, tag):
         strictly better, because the alternative is a cross-profile number
         published with nothing saying so.
 
-        THE CONDITIONS FOR IT CAME INTO EXISTENCE ON 2026-09-12, when the engines
-        and charts became profile-aware (f6b970b) while this guard did not. Before
-        that a tradeable run wrote the canonical name, so branch 1 matched the file
-        that run had itself just written -- wrong for a different reason, but not a
-        misattribution.
+        Before that a tradeable run wrote the canonical name, so branch 1 matched
+        the file that run had itself just written -- wrong for a different reason,
+        but not a misattribution.
 
         THE CADENCE PROBLEM THE FALLBACK EXISTED FOR IS REAL AND IS NOT
         REINTRODUCED. Under --rebal 40 the producers write
@@ -964,52 +845,12 @@ def check_inputs(label, script, tag):
 # than kept as unreachable code that reads like it is still protecting something.
 
 
-def naming_gate():
-    """Run naming_declare_check in gated-declared-only mode. Non-zero stops the run.
-
-    WHY THIS GATES AT ALL WHEN 117 CALLS ARE STILL UNDECLARED. Two options were
-    rejected. Running it non-blocking would put a third checker in the pipeline
-    that prints a banner and gets treated as coverage. Keeping it out until the
-    count reaches zero would leave the whole backlog unenforced -- and during that
-    window nothing stops a NEW writer landing undeclared, which is exactly how this
-    bug class reached three axes in the first place.
-
-    So it gates the DECLARED SET and only that. A site enters the set the moment
-    someone declares it and cannot leave; inside the set, an undeclared sibling
-    write blocks. Gate 2 and any DEFECT declaration block everywhere,
-    unconditionally. Undeclared calls in sites nobody has touched yet are reported
-    and do not block. The gated set is green today, so this is enforcing at zero
-    from the first run rather than waiting for a backlog to clear.
-
-    THE RATCHET IS NOT WIRED IN HERE. It needs a base revision to diff against,
-    which a pipeline run does not have and a review does:
-
-        ./venv/bin/python checks.py naming_declare_check --gate-declared-only --ratchet origin/main
-
-    That is the call that closes the new-writer hole, and it belongs wherever
-    changes are reviewed, not in the thing that runs the backtest.
-    """
-    import subprocess
-    r = subprocess.run(
-        [sys.executable, str(Path(__file__).resolve().parent / "checks.py"),
-         "naming_declare_check", "--gate-declared-only"],
-        cwd=Path(__file__).resolve().parent)
-    if r.returncode != 0:
-        print("\nNAMING GATE FAILED -- the run has not started.")
-        print("An artefact would be written under a name that cannot say what")
-        print("produced it. Fix the declaration or the composer, then re-run.")
-    return r.returncode
-
-
 # ======================================================================================
-# STEP: BUILD THE SCORE PANEL. From results/build_scores.py (moved 2026-11-27).
+# STEP: BUILD THE SCORE PANEL.
 # ======================================================================================
 # build_scores -- one universe's raw panel and monthly scores
 #
-# THE PER-UNIVERSE ENTRY POINT, for every universe. Merged 2026-09-15 from
-# build_scores_mid.py and build_scores_n100.py, which differed in nothing but the
-# registry key they passed and the filenames their docstrings quoted. Step 3 of the
-# collapse; the contract that made it possible is 5c636cf.
+# THE PER-UNIVERSE ENTRY POINT, for every universe.
 #
 # The body lives once in model.py, which took over from the four
 # copies the two merged files used to be among; every difference between those was a
@@ -1025,40 +866,32 @@ def naming_gate():
 # source key and the code key. NO FILENAME IS WRITTEN HERE; they are registry attributes, which is
 # why adding a universe costs no edit to this file.
 #
-# INVOKED TWICE PER FULL RUN, once per universe, from two PIPELINE_ORDER rows that
-# keep their own labels -- STEP 10a for midcap150, STEP 10e for nifty100. The labels are not
-# renumbered by the merge: a step's name means what it meant in every log written
-# before it, the same rule the 2026-09-11 retirement set when it left STEPS 0-9 and
-# 11-14 as gaps.
+# INVOKED TWICE PER FULL RUN, once per universe, from two PIPELINE_ORDER rows that keep
+# their own labels -- STEP 10a for midcap150, STEP 10e for nifty100.
 
 def build_scores(u):
     """The step, as a function, so run.py can call it in process.
 
-    NO TRANSITIONAL ASSERT AND NO REGISTRY SUBSCRIPT. It takes the universe and
-    uses it, which is what steps 3-7 exist to produce and what
-    transitional_asserts_check.py is watching for.
+    NO TRANSITIONAL ASSERT AND NO REGISTRY SUBSCRIPT.
     """
     model.run(u)
 
 
 # ======================================================================================
-# STEP: THE ENGINE RUN PER UNIVERSE (v1, v2, buy-and-hold). From results/engine_v2_final.py (moved 2026-11-27).
+# STEP: THE ENGINE RUN PER UNIVERSE (v1, v2, buy-and-hold).
 # ======================================================================================
 # engine_v2_final -- FINAL v2 STRATEGY (breadth-scaled), for one universe
 #
-# THE PER-UNIVERSE ENTRY POINT, for every universe. Merged 2026-09-15 from
-# engine_v2_final_mid.py and engine_v2_final_n100.py. Step 5 of the collapse, and
-# the largest of the eight: unlike the step 3 and step 4 pairs, which differed only
-# in the tag, these two had diverged in 95 lines of code after universe names were
+# THE PER-UNIVERSE ENTRY POINT, for every universe. Step 5 of the collapse, and the
+# largest of the eight: unlike the step 3 and step 4 pairs, which differed only in
+# the tag, these two had diverged in 95 lines of code after universe names were
 # normalised, and some of that divergence REACHED PUBLISHED ARTEFACTS.
 #
-# EVERYTHING THAT DIVERGED IS NOW REGISTRY DATA, NOT CODE. settings.py
-# carries, per universe: validation_status, engine_params_keys (the exact ordered
-# key list for v2FINAL_params.json), engine_params_static, and engine_text (the
-# panel description, the buy&hold label, and whether the index-absent assertion
-# applies). The banner, chart title, verdict and selectivity note are built from
-# the label and the run since 2026-09-30. The merge is therefore artefact-neutral by construction, and
-# the gate proves it rather than the author asserting it.
+# EVERYTHING THAT DIVERGED IS NOW REGISTRY DATA, NOT CODE. settings.py carries, per universe:
+# validation_status, engine_params_keys (the exact ordered key list for v2FINAL_params.json),
+# engine_params_static, and engine_text (the panel description, the buy&hold label, and whether the
+# index-absent assertion applies). The merge is therefore artefact-neutral by construction, and the
+# gate proves it rather than the author asserting it.
 #
 # NOTHING HERE IS UNIFIED. midcap150's params carry "validated" and "rejected" and no
 # "universe"/"n_symbols"; nifty100's carry the opposite. midcap150's chart title is two lines
@@ -1075,25 +908,18 @@ def build_scores(u):
 # universe differs.
 
 warnings.filterwarnings("ignore")
-# SURVIVORSHIP REPORTING, BACK-PORTED FROM engine_v2_final_n100.py 2026-09-13.
 # midcap150 has run under the SAME static-membership bias as nifty100 since it existed --
-# 148 of TODAY'S index members backfilled to 2019 -- and said nothing about it in
-# any output it wrote. nifty100's engine has reported it all along. The bias was never
+# 148 of TODAY'S index members backfilled to 2019 -- and said nothing about it in any
+# output it wrote. nifty100's engine has reported it all along. The bias was never
 # universe-specific; only the disclosure was.
 
 REBAL, VOL_WIN = 20, 60
-# REBAL ABOVE IS THE DEFAULT AND STAYS 20. The cadence this RUN selected is read
-# from cadence.selected() at call time and passed to backtest_exposure as an
-# argument; the module constant is never reassigned, because a reassigned global
-# leaks into the next step (module_state.py names the case).
-# SELECTION -- imported from settings.py, the single definition.
+# REBAL ABOVE IS THE DEFAULT AND STAYS 20.
 TOP_N, BUFFER = settings.TOP_N, settings.BUFFER
 # THE DEFAULT, defined once in settings.capital_axis. A run's capital is
 # capital_axis.selected(); this name stays for callers that want the default.
 START_CAPITAL = _capital_axis.DEFAULT
-# BACKTEST WINDOW -- imported from settings.py, the single definition.
-# Date-based and inclusive. The old year cut (BT_START, BT_END = 2019, 2026)
-# ran to 2026-06-08, six trading days beyond this window.
+# Date-based and inclusive.
 
 
 # THE PATHS THIS RUN COMPOSED, IN THE ORDER IT WROTE THEM. Filled by _c() and read
@@ -1122,21 +948,17 @@ def _c(path):
     At the default cadence this returns the path unchanged, so every published
     filename is exactly what it has always been. A non-default cadence gets
     v2FINAL_equity_r40.csv beside it and never replaces the published file.
-    
+
     THE PROFILE IS PART OF THIS NAME. `tradeable` caps fills at the symbol's
     prior-20-session median volume, which changes every number this step writes.
-    Until 2026-09-12 only backtest_runs.py consulted the profile,
-    so the pipeline half wrote CAPPED numbers into the CANONICAL filenames -- the
-    same defect the cadence suffix was introduced to fix, on a third axis, and
-    silent rather than fatal. See KNOWN_ISSUES.md.
     """
     import settings
     from settings import tax as _tax
-    # THE TAX AXIS IS PART OF THIS NAME TOO (2026-09-17). tax=on deducts a
-    # lump sum from cash on a payment date, which changes the cash path, the
-    # integer share counts sized from it and therefore every number this step
-    # writes -- exactly the way `tradeable` does. Writing those into the
-    # canonical filenames would be the same defect on a fourth axis.
+    # tax=on deducts a lump sum from cash on a payment date, which changes
+    # the cash path, the integer share counts sized from it and therefore
+    # every number this step writes -- exactly the way `tradeable` does.
+    # Writing those into the canonical filenames would be the same defect on
+    # a fourth axis.
     from settings import survivorship_axis as _sva
     from settings import dd_axis as _dda
     from settings import capital_axis as _capa
@@ -1190,11 +1012,9 @@ def engine_v2_final(u):
     print("=" * 100)
     print(f"  SURVIVORSHIP: {market_data.describe_state()}")
 
-    # UNLISTED FIX 2026-08-28: this read /tmp/v_midcap150_expanding.csv directly and
-    # raised FileNotFoundError whenever /tmp had been cleared. nifty100's engine has
-    # always used model.require_cache with the permanent copy as the fallback;
-    # this now matches it. Pre-existing bug, not introduced by the V34 work.
-    # Guard loaded per universe -- see market_data.set_tradeability.
+    # nifty100's engine has always used model.require_cache with the permanent copy
+    # as the fallback; this now matches it. Pre-existing bug, not introduced by the
+    # V34 work. Guard loaded per universe -- see market_data.set_tradeability.
     market_data.set_tradeability(u)
     src = model.require_cache(u.score_cache, what=_T["panel_what"])
     p = read_table(src, parse_dates=["date"])
@@ -1214,14 +1034,13 @@ def engine_v2_final(u):
     pc = precompute(px)
     mom20 = px / px.shift(20) - 1
 
-    # baseline (inv-vol, always invested) and final (breadth-scaled)
-    # The baseline's per-trade log is captured and persisted below. v1 rebalances
+    # baseline (inv-vol, always invested) and final (breadth-scaled) The
+    # baseline's per-trade log is captured and persisted below. v1 rebalances
     # every 20 days and pays real costs -- more than v2 does, because it is always
     # 100% invested and so trades in larger size -- but only its TOTALS used to
-    # survive, in v2FINAL_comparison.csv. A total cannot support a per-date
-    # analysis, which left make_final_chart_fair.py treating v1 as costless.
-    # `audit` only appends to lists; it changes no arithmetic, and the equity
-    # curve is asserted identical to the un-audited baseline below.
+    # survive, in v2FINAL_comparison.csv. `audit` only appends to lists; it
+    # changes no arithmetic, and the equity curve is asserted identical to the
+    # un-audited baseline below.
     base_audit = {k: [] for k in
                   ("holdings", "summary", "trades", "ranking", "decisions", "skipped")}
     # THE RUN'S CADENCE, PASSED AS AN ARGUMENT. `_reb` is 20 by default, which is
@@ -1234,19 +1053,15 @@ def engine_v2_final(u):
     # and participation_cap), so it stays one; what was missing was any caller on
     # the PUBLISHED path passing it.
     #
-    # UNTIL 2026-09-18 NO SUCH CALLER EXISTED. tax_enabled defaulted to False at
-    # every one of the 31 call sites except reports.py's and
-    # backtest_runs.py's, so `--tax on` moved filenames and nothing else: 36
-    # of 40 suffixed artefacts were BYTE-IDENTICAL to their untaxed twins and the
-    # other 4 differed only in a header label. The axis renamed; it did not charge.
+    # tax_enabled defaulted to False at every one of the 31 call sites except
+    # reports.py's and backtest_runs.py's, so `--tax on` moved filenames and
+    # nothing else: 36 of 40 suffixed artefacts were BYTE-IDENTICAL to their
+    # untaxed twins and the other 4 differed only in a header label. The axis
+    # renamed; it did not charge.
     from settings import tax as _tax_axis
     _taxon = _tax_axis.selected()
-    # THE PROFILE'S CAP, RESOLVED ONCE AND PASSED AS AN ARGUMENT.
-    # costs.py records why this is not a global on test_exposure: settings.cadence
-    # documents rebal_cadence_sweep.py setting test_exposure.REBAL and never
-    # restoring it, so every later in-process step silently used the wrong cadence.
-    # None under profile="research", so `q` is untouched and the published history
-    # is exact.
+    # THE PROFILE'S CAP, RESOLVED ONCE AND PASSED AS AN ARGUMENT. None under
+    # profile="research", so `q` is untouched and the published history is exact.
     import costs
     import settings
     _capkw = costs.cap_kwargs(u)
@@ -1256,8 +1071,6 @@ def engine_v2_final(u):
     fin_eq, tcf, nf, expo = backtest_exposure(px, op, sc, bd, pc, mom20, mode="breadth", drawdown_stop=None,
                                               rebal=_reb, tax_enabled=_taxon,
                                               **_capkw)
-    # THE BUY & HOLD BASKET: every name in static mode; in pit mode the members on
-    # the first pit rebalance, bd[0] (owner's decision, 2026-10-10).
     bh = _capital_axis.selected() * (1 + market_data.buyhold_prices(px, bd[0], market_data.MEMBERSHIP)
                           .pct_change().loc[bd].mean(axis=1).fillna(0)).cumprod()
 
@@ -1302,25 +1115,16 @@ def engine_v2_final(u):
                   "buyhold": bh.values}).to_csv(_c(M / "v2FINAL_equity.csv"), index=False)
 
     # v1 baseline's per-trade log, written the same way daily_trades_<tag>.csv is.
-    # Consumers (make_final_chart_fair.py) read the costs from the engine that
-    # produced the equity curve, rather than re-running the baseline to recover
-    # them. The count is asserted against what the engine itself reported.
+    # The count is asserted against what the engine itself reported.
     bt = pd.DataFrame(base_audit["trades"])
     # Only a trimmed buy has wanted_qty; written as a whole number, blank elsewhere.
     if "wanted_qty" in bt.columns:
         bt["wanted_qty"] = bt["wanted_qty"].astype("Int64")
     assert len(bt) == nb, f"v1 trade log {len(bt)} rows vs engine count {nb}"
-    # WRITTEN UNCONDITIONALLY, AND THAT IS A KNOWN LEAK, RECORDED NOT HIDDEN.
-    # `--arm v2` still produces daily_trades_v1_<tag>.csv -- a file named for an
-    # arm the run did not select. Gating it was TRIED and reverted: STEP 10d
-    # make_mid_chart.py declares this file in backtest_runs.REQUIRED_INPUTS as a hard
-    # edge, so a gated write makes `--arm v2` die at check_inputs with a missing
-    # file. Removing that edge would weaken the static contract and cost the
-    # checker a resolved dependency, which experiments/ARM_SUBSET_SPEC.txt's G6
-    # forbids. Closing this properly means making make_mid_chart.py arm-aware
-    # too; see KNOWN_ISSUES.md.
-    # GATED ON v1 BEING SELECTED. `--arm v2` no longer produces a file named for
-    # an arm the run did not select.
+    # WRITTEN UNCONDITIONALLY, AND THAT IS A KNOWN LEAK, RECORDED NOT HIDDEN. `--arm
+    # v2` still produces daily_trades_v1_<tag>.csv -- a file named for an arm the run
+    # did not select. GATED ON v1 BEING SELECTED. `--arm v2` no longer produces a
+    # file named for an arm the run did not select.
     #
     # THIS ONLY BECAME POSSIBLE ONCE make_mid_chart.py WENT ARM-AWARE. The first
     # attempt gated the write while STEP 10d still demanded the file
@@ -1408,9 +1212,9 @@ def engine_v2_final(u):
     ax[0].axhline(0, color="k", lw=.7, alpha=.5)
     ax[0].set_ylabel("Cumulative return (%)")
     ax[0].yaxis.set_major_formatter(PercentFormatter(decimals=0))
-    # ONE TITLE FOR EVERY UNIVERSE, since 2026-09-30. It was registry text, and
-    # midcap150's carried a fixed performance claim ("~half the drawdown,
-    # higher Sharpe") that no longer matched its own numbers.
+    # It was registry text, and midcap150's carried a fixed performance claim
+    # ("~half the drawdown, higher Sharpe") that no longer matched its own
+    # numbers.
     ax[0].set_title(settings.run_label(u.label, ["v1", "v2"]) + "\n"
                     + f"{u.label} -- ranking + inverse-vol + breadth-scaled exposure\n"
                     + market_data.describe_state(), fontsize=10)
@@ -1430,11 +1234,11 @@ def engine_v2_final(u):
     print(f"\n  saved -> {_WROTE[-1].name}")
 
     # ------------------------------------------------------------------ V3/V4
-    # Four-arm pro-vol measurement, per experiments/V34_SPEC.txt. v1 and v2 above
-    # are passed in rather than recomputed, so the arms in v34_comparison.csv are
-    # the same curves that wrote v2FINAL_equity.csv. Same process, same panel,
-    # same dates, same seeds -- which is what the spec requires.
-    # Nothing above this line is altered; v2FINAL_* keeps its names and columns.
+    # v1 and v2 above are passed in rather than recomputed, so the arms in
+    # v34_comparison.csv are the same curves that wrote v2FINAL_equity.csv. Same
+    # process, same panel, same dates, same seeds -- which is what the spec
+    # requires. Nothing above this line is altered; v2FINAL_* keeps its names and
+    # columns.
     _arm_audits = {}
     v34_comp, v34_subs, _ = run_v34(
         M, u.label, tag, px, op, sc, bd, pc, mom20,
@@ -1460,7 +1264,6 @@ def engine_v2_final(u):
     # step's output was how the wrong five names came to be printed.
 
     # THE VERDICT AND THE SELECTIVITY NOTE ARE COMPUTED FROM THIS RUN. Until
-    # 2026-09-30 both carried fixed text: "no capital gains tax is modelled" on
     # every run, tax on included; nifty100's before- and after-tax edge (+0.46,
     # -1.59) in every universe's verdict; and a TOP_N comparison against two
     # retired universes of 58 and 74 names. Every figure below now comes from
@@ -1578,7 +1381,7 @@ def engine_v2_final(u):
 
 
 # ======================================================================================
-# THE ARM RUNNER: run_arm, run_v34 AND THE v34 WRITERS. From results/v34_common.py (moved 2026-11-27).
+# THE ARM RUNNER: run_arm, run_v34 AND THE v34 WRITERS.
 # ======================================================================================
 # v34_common -- the four-arm pro-vol measurement, shared by both live engines.
 #
@@ -1587,7 +1390,7 @@ def engine_v2_final(u):
 #     four-arm block. Pasting it into each is how the engine and the Nautilus port
 #     drifted apart before. One implementation, imported twice, cannot drift.
 #
-#     The spec (experiments/V34_SPEC.txt) requires the four arms to run in the SAME
+#     The four arms must run in the SAME
 #     process on the SAME panel, dates and seeds. That is satisfied because each
 #     engine builds its panel once and hands the already-built objects to run_v34();
 #     nothing is re-read or re-derived here.
@@ -1631,20 +1434,18 @@ def _dd_params():
             | ({} if _pca.is_default() else {"participation_cap": _pca.selected()})
             | ({} if _fxa.is_default() else {"fixed_capital": True})
             | ({} if _sta.is_default() else {"bt_start": str(_sta.selected().date())})
-            # Written for every run: the default itself changed on 2026-10-27, so
-            # a params file without it is from a run that refused short buys.
             | {"buy_shortfall": settings.shortfall_axis.selected()})
 
 
 def _window_label(eq=None):
     """One line naming the window every figure on the chart belongs to.
 
-    ADDED 2026-09-02. Three different trade counts on three different windows
-    once appeared on one chart with none of them labelled: 981 research fills on
-    the 1,836-day window, 978 port fills on the same window, and 997 fills from a
-    depth study on the retired 1,842-day window. A trade count without its window
-    is not checkable, and a CAGR without its window has already been quoted
-    against the wrong one in this project.
+    Three different trade counts on three different windows once appeared on one
+    chart with none of them labelled: 981 research fills on the 1,836-day window,
+    978 port fills on the same window, and 997 fills from a depth study on the
+    retired 1,842-day window. A trade count without its window is not checkable,
+    and a CAGR without its window has already been quoted against the wrong one
+    in this project.
     """
     import settings
     n = f", {len(eq):,} trading days" if eq is not None else ""
@@ -1680,7 +1481,7 @@ def held_and_skips(audit, halves=None):
     combined target exceeds available cash the tail of the score-descending buy
     loop is skipped. Pro-vol hits that more often than inverse-vol. Without these
     columns a reader of v34_comparison.csv would assume v1 and v3 held the same
-    names. They did not. See KNOWN_ISSUES.md.
+    names. They did not.
 
     halves=None gives the full period; otherwise (y0, y1) restricts to one half.
     """
@@ -1801,24 +1602,18 @@ def _write_core(M, SFX, comp, subs, ARM_ON, bd, bh, curves, universe_label,
         "arms": {n: f"{arm_reg.ARMS[n].sizing} + mode={arm_reg.ARMS[n].mode}"
                  for n, _, _, _, _, _, _, _ in ARM_ON},
         "reference": "equal-weight buy & hold of the same universe, same panel",
-        # REBAL IS THE CADENCE THIS RUN USED. `consts` comes from the engine,
-        # which passes its module constant; a cadence-3 run recorded "REBAL": 20
-        # until 2026-09-23. At the default the value, and so the file, is unchanged.
+        # REBAL IS THE CADENCE THIS RUN USED. At the default the value, and so the
+        # file, is unchanged.
         "constants": {**consts, "REBAL": _reb},
         "git_state": _git_state(),
-        # WHICH PRICE DATA THIS RUN READ. git_state pins the CODE and already
-        # says when it cannot ("working_tree_dirty"); nothing pinned the DATA
-        # until 2026-09-20, and that is the half that moved: midcap150's two
-        # tradeable artefacts were built on data/raw/MidCap150/clean, the
-        # universe was repointed a day later, and no artefact and no gate could
-        # say so. GATE 8 in checks.py reads this field back and refuses a
-        # mismatch. See model.data_fingerprint for what the digest covers and
-        # why it is the whole file rather than a row count.
+        # WHICH PRICE DATA THIS RUN READ. GATE 8 in checks.py reads this field
+        # back and refuses a mismatch. See model.data_fingerprint for what the
+        # digest covers and why it is the whole file rather than a row count.
         "data_source": model.data_fingerprint(
             settings.REGISTRY[universe_tag].prepare_data_dir(),
             settings.REGISTRY[universe_tag].raw_data_dir),
         "run_date": str(pd.Timestamp.today().date()),
-        "spec": "experiments/V34_SPEC.txt",
+        "spec": "README.md",
         # THE CAVEAT TRAVELS WITH THE NUMBERS. Present only when the profile is
         # not `research`, so every research artefact is byte-for-byte what it was
         # -- which the standing gate proves rather than this comment asserting.
@@ -1968,7 +1763,7 @@ def _write_stop(M, stop_rows, stop_curves, stop_audits, bd, bh, halves,
             settings.REGISTRY[universe_tag].prepare_data_dir(),
             settings.REGISTRY[universe_tag].raw_data_dir),
         "run_date": str(pd.Timestamp.today().date()),
-        "spec": "experiments/DRAWDOWN_STOP_PREREG.txt",
+        "spec": "README.md",
         **({"gate_status": costs.gate_status()}
            if costs.gate_status() else {}),
         # PIT RUNS ONLY: the validator verdict, residual survivorship and the
@@ -2013,19 +1808,15 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
     # and participation_cap), so it stays one; what was missing was any caller on
     # the PUBLISHED path passing it.
     #
-    # UNTIL 2026-09-18 NO SUCH CALLER EXISTED. tax_enabled defaulted to False at
-    # every one of the 31 call sites except reports.py's and
-    # backtest_runs.py's, so `--tax on` moved filenames and nothing else: 36
-    # of 40 suffixed artefacts were BYTE-IDENTICAL to their untaxed twins and the
-    # other 4 differed only in a header label. The axis renamed; it did not charge.
+    # tax_enabled defaulted to False at every one of the 31 call sites except
+    # reports.py's and backtest_runs.py's, so `--tax on` moved filenames and
+    # nothing else: 36 of 40 suffixed artefacts were BYTE-IDENTICAL to their
+    # untaxed twins and the other 4 differed only in a header label. The axis
+    # renamed; it did not charge.
     from settings import tax as _tax_axis
     _taxon = _tax_axis.selected()
-    # THE PROFILE'S CAP, RESOLVED ONCE AND PASSED AS AN ARGUMENT.
-    # costs.py records why this is not a global on test_exposure: settings.cadence
-    # documents rebal_cadence_sweep.py setting test_exposure.REBAL and never
-    # restoring it, so every later in-process step silently used the wrong cadence.
-    # None under profile="research", so `q` is untouched and the published history
-    # is exact.
+    # THE PROFILE'S CAP, RESOLVED ONCE AND PASSED AS AN ARGUMENT. None under
+    # profile="research", so `q` is untouched and the published history is exact.
     import costs
     import settings
     from settings import REGISTRY as _REG
@@ -2060,8 +1851,6 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
                                                         drawdown_stop=None,
                                                         audit=a4, rebal=_reb,
                                                         tax_enabled=_taxon, **_capkw)
-    # THE BUY & HOLD BASKET: every name in static mode; in pit mode the members on
-    # the first pit rebalance, bd[0] (owner's decision, 2026-10-10).
     bh = start_capital * (1 + market_data.buyhold_prices(px, bd[0], market_data.MEMBERSHIP)
                           .pct_change().loc[bd].mean(axis=1).fillna(0)).cumprod()
 
@@ -2129,14 +1918,11 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
     # those gates read untouched and puts both profiles one directory listing apart.
     # Empty for profile="research", so the published names are unchanged.
     from settings import tax as _tax
-    # THE TAX AXIS JOINS THE NAME (2026-09-17), on the same default-is-unsuffixed
-    # rule as the three before it: empty at tax=off, so every published
-    # v34_* filename is byte-identical to what it has always been, and a tax run
-    # writes a companion rather than overwriting the gated file. Measured, not
-    # assumed -- settings.CARRIES records what this expression was probed to carry.
-    # THE CORE PART OF THE SELECTION NAMES THE CORE FILES. A stop arm never enters
-    # v34_comparison.csv: it is written to the companion v34_stop_* files below, so
-    # a run of v1..v4 plus v5 still writes the canonical files with v1..v4 only.
+    # Measured, not assumed -- settings.CARRIES records what this expression was
+    # probed to carry. THE CORE PART OF THE SELECTION NAMES THE CORE FILES. A stop
+    # arm never enters v34_comparison.csv: it is written to the companion
+    # v34_stop_* files below, so a run of v1..v4 plus v5 still writes the canonical
+    # files with v1..v4 only.
     from settings import survivorship_axis as _sva
     from settings import dd_axis as _dda
     from settings import capital_axis as _capa
@@ -2257,12 +2043,8 @@ def run_arm(u, arm, rebal=None, out_dir=None):
     pc = precompute(px)
     mom20 = px / px.shift(20) - 1
 
-    # THE PROFILE'S CAP, RESOLVED ONCE AND PASSED AS AN ARGUMENT.
-    # costs.py records why this is not a global on test_exposure: settings.cadence
-    # documents rebal_cadence_sweep.py setting test_exposure.REBAL and never
-    # restoring it, so every later in-process step silently used the wrong cadence.
-    # None under profile="research", so `q` is untouched and the published history
-    # is exact.
+    # THE PROFILE'S CAP, RESOLVED ONCE AND PASSED AS AN ARGUMENT. None under
+    # profile="research", so `q` is untouched and the published history is exact.
     import costs
     import settings
     _capkw = costs.cap_kwargs(u)
@@ -2279,8 +2061,6 @@ def run_arm(u, arm, rebal=None, out_dir=None):
         # correction were two retired universes, and they are gone.
         rebal=rebal, **_capkw)
 
-    # THE BUY & HOLD BASKET: every name in static mode; in pit mode the members on
-    # the first pit rebalance, bd[0] (owner's decision, 2026-10-10).
     from settings import capital_axis as _capital_axis
     bh = _capital_axis.selected() * (1 + market_data.buyhold_prices(px, bd[0], market_data.MEMBERSHIP)
                           .pct_change().loc[bd].mean(axis=1).fillna(0)).cumprod()
@@ -2299,14 +2079,12 @@ def run_arm(u, arm, rebal=None, out_dir=None):
     _bs = audit["buy_shortfall"]
     print(f"  buy_shortfall {_bs['rule']}: {arm.label}: {_bs['trimmed']} buys trimmed, "
           f"{_bs['refused']} buys refused")
-    # UNDER tax=on, THREE MORE ROWS, AFTER THE TWO THAT HAVE ALWAYS BEEN HERE
-    # (2026-09-25). Row 0 is the headline: nothing sold at the end, the last
-    # partial financial year settled on realised gains. Row 1 is the untaxed
-    # daily-rebalanced buy & hold, the reference. Then the same arm with every
-    # holding sold on the last day, the investable held-lots buy & hold after tax
-    # (held to the end, so nothing realised and nil tax), and that basket sold on
-    # the last day with sell charges and tax. tax=off writes exactly the two rows
-    # it always wrote.
+    # Row 0 is the headline: nothing sold at the end, the last partial financial
+    # year settled on realised gains. Row 1 is the untaxed daily-rebalanced buy &
+    # hold, the reference. Then the same arm with every holding sold on the last
+    # day, the investable held-lots buy & hold after tax (held to the end, so
+    # nothing realised and nil tax), and that basket sold on the last day with
+    # sell charges and tax. tax=off writes exactly the two rows it always wrote.
     if _tax_axis.selected():
         eq_l, tc_l, ntr_l, _ = backtest_exposure(
             px, op, sc, bd, pc, mom20, audit=None, **arm.kwargs,
@@ -2397,7 +2175,7 @@ def run_arm(u, arm, rebal=None, out_dir=None):
     ax[1].yaxis.set_major_formatter(PercentFormatter(decimals=0))
     ax[1].legend(loc="lower left", fontsize=8); ax[1].grid(alpha=.3)
     # THE RUN LABEL TRAVELS IN THE PNG'S Title METADATA, so a script can check
-    # which run drew a chart without reading pixels. 2026-09-23.
+    # which run drew a chart without reading pixels.
     # naming: delegated -- out is settings.run_dir(u, arm, rebal), named by settings.path_tail; run.py passes no out_dir
     plt.tight_layout(); plt.savefig(out / "chart.png", dpi=140, bbox_inches="tight", metadata={"Title": ax[0].get_title().split("\n")[0]})
     plt.close()
@@ -2405,7 +2183,7 @@ def run_arm(u, arm, rebal=None, out_dir=None):
 
 
 # ======================================================================================
-# FIXED-CAPITAL FIGURES. From results/fixed_capital.py (moved 2026-11-27).
+# FIXED-CAPITAL FIGURES.
 # ======================================================================================
 # fixed_capital -- the figures of a fixed-capital run (settings.fixed_axis), and its
 # basket and index under the same rule.
@@ -2609,7 +2387,7 @@ NOTES = (
 
 
 # ======================================================================================
-# BUY-AND-HOLD HOLDINGS. From results/bh_held.py (moved 2026-11-27).
+# BUY-AND-HOLD HOLDINGS.
 # ======================================================================================
 # bh_held -- the investable buy & hold: equal-rupee lots bought once, never rebalanced.
 #
@@ -2619,8 +2397,8 @@ NOTES = (
 #     headline      the lots are held to the end and marked to market. Nothing is
 #                   sold, so no gain is realised, no capital-gains tax is due and no
 #                   sell charge is paid. This is the taxed buy & hold's headline
-#                   figure (owner's decision, 2026-09-25: no forced sale at the end,
-#                   for the strategy or for buy & hold).
+#                   figure (owner's decision: no forced sale at the end, for the
+#                   strategy or for buy & hold).
 #     last_day      "sold on the last day": every lot is sold at the last session's
 #                   open (its close where the open is missing) less slippage, the
 #                   same calc_tc sell charge the strategy pays is deducted, and the
@@ -2638,8 +2416,6 @@ def held_lots(px, op, bd):
     """-> dict(eq_headline, eq_last_day, detail) for the equal-rupee held basket."""
     d0, dN = bd[0], bd[-1]
     o0 = op.loc[d0]
-    # THE BASKET: every name in static mode; in pit mode the members on d0, the
-    # first pit rebalance (owner's decision, 2026-10-10).
     import market_data
     syms = [s for s in market_data.buyhold_columns(list(o0.index), d0, market_data.MEMBERSHIP)
             if not np.isnan(o0[s]) and o0[s] > 0]
@@ -2693,7 +2469,7 @@ def held_lots(px, op, bd):
 
 
 # ======================================================================================
-# STEP: THE DAILY AUDIT TRAIL. From results/audit_step.py (moved 2026-11-27).
+# STEP: THE DAILY AUDIT TRAIL.
 # ======================================================================================
 # audit_step -- the daily audit trail, once, for any universe.
 # ==============================================================
@@ -2717,17 +2493,15 @@ def held_lots(px, op, bd):
 #         filename tag    u.tag
 #
 # SIZING IS AT THE DECISION CLOSE, WITH NO OPT-OUT
-#     Since 2026-10-28 the engine sizes every buy from the book and the closes of the
-#     decision session; it takes no switch for it. Before that it valued the book at
-#     the fill session's open (value_at_open, removed), and the two deleted retired
-#     universes once passed value_at_open=False.
+#     The engine sizes every buy from the book and the closes of the decision
+#     session; it takes no switch for it.
 #
 #     That pin must stay in lockstep with engine_v2_final_*.py, because the SAFETY
 #     check below compares this curve against v2FINAL_equity.csv and would fail if
 #     only one side moved.
 #
 # THE ENTRY POINTS STAY SEPARATE, DELIBERATELY
-#     main(u) below (results/make_audit.py until 2026-10-18) is the entry point, invoked once per universe by
+#     main(u) below is the entry point, invoked once per universe by
 #     its own PIPELINE_ORDER row, rather than one call covering every universe. check_pipeline_order.analyse keys its ordering dicts BY
 #     SCRIPT NAME (`order = {scr: i ...}`), so three entries sharing one name collapse
 #     to a single position and the 10c-before-10d ordering it exists to enforce becomes
@@ -2740,9 +2514,7 @@ warnings.filterwarnings("ignore")
 def panel_path(u):
     """The score panel, through model.require_cache.
 
-    Until 2026-09-23 this returned whichever copy existed WITHOUT checking what it
-    was built from, so the audit was the one reader a stale panel passed
-    silently. It now goes through the same content-key check as every other.
+    It now goes through the same content-key check as every other.
     """
     return model.require_cache(u.score_cache, what=f"{u.tag} score panel")
 
@@ -2854,15 +2626,10 @@ def _reference_curve(M, arm_name):
     # class of mispairing as the cadence one above, with the same failure mode.
     import costs
     import settings
-    # THE TAX SUFFIX JOINS THE OTHER TWO, 2026-09-18, and it is the same hazard a
-    # third time. This expression was written 2026-09-10 (0ce8ed5) and the tax
-    # axis landed 2026-09-17 (7846f67), so for as long as the axis has existed
-    # this resolved to the UNSUFFIXED curve on a taxed run -- v2FINAL_equity.csv
-    # rather than v2FINAL_equity_tax.csv. The comments above record the identical
-    # mispairing being fixed for cadence and then for profile; nobody added the
-    # fourth axis, and the reconciliation below therefore compared an untaxed
-    # re-run against an untaxed curve left on disk by an EARLIER, DIFFERENT run
-    # and reported MATCH. It could not fail.
+    # The comments above record the identical mispairing being fixed for cadence
+    # and then for profile; nobody added the fourth axis, and the reconciliation
+    # below therefore compared an untaxed re-run against an untaxed curve left on
+    # disk by an EARLIER, DIFFERENT run and reported MATCH. It could not fail.
     from settings import tax as _tax_axis
     from settings import survivorship_axis as _sva
     from settings import dd_axis as _dda
@@ -2944,22 +2711,19 @@ def run(u, arm=None):
              # THE COST TRAIL for reports.py: every fill and every
              # day's cash at full precision. Recording only; the curve is unchanged.
              "costs": {"fills": [], "days": []}}
-    # THE CAP AND THE DATA IT NEEDS, TOGETHER. This step passed
-    # participation_cap() alone until 2026-09-15. backtest_exposure applies the cap
-    # only where vol20 supplies a prior-20-session median, so a tradeable audit
-    # replayed the RESEARCH strategy and reconciled it against the TRADEABLE curve:
-    # "v1 MISMATCH Rs 3,851,027.09" on midcap150, which is the cap's whole effect to the
-    # paisa. The trail was then refused -- correctly, for the wrong reason -- and
-    # midcap150, the only universe where the cap binds, has never had a tradeable audit.
+    # THE CAP AND THE DATA IT NEEDS, TOGETHER. backtest_exposure applies the cap only
+    # where vol20 supplies a prior-20-session median, so a tradeable audit replayed the
+    # RESEARCH strategy and reconciled it against the TRADEABLE curve: "v1 MISMATCH Rs
+    # 3,851,027.09" on midcap150, which is the cap's whole effect to the paisa. The
+    # trail was then refused -- correctly, for the wrong reason -- and midcap150, the
+    # only universe where the cap binds, has never had a tradeable audit.
     #
     # THE SAME EXPRESSION THE ENGINES USE, deliberately. engine_v2_final_*.py and
     # backtest_runs.py build vol20 exactly this way; the audit must replay what the
     # engine ran, so it reads the volume from the same place by the same call
     # rather than by an equivalent-looking one.
     _capkw = costs.cap_kwargs(u)
-    # THE RUN'S TAX SELECTION. The audit must replay what the engine ran, and
-    # after 21c6624 the engine charges tax; an untaxed re-run would now differ
-    # from the taxed curve by the whole tax effect and refuse to write the trail.
+    # THE RUN'S TAX SELECTION.
     from settings import tax as _tax_axis
     eq, tc, ntr, expo = backtest_exposure(
         px, op, sc, bd, pc, mom20, audit=audit, **_arm.kwargs,
@@ -3073,15 +2837,10 @@ def run(u, arm=None):
 
 
 # ---------------------------------------------------------------------------
-# THE PIPELINE STEP. Was results/make_audit.py until 2026-10-18 (last at aebf1da); this
-# file is now the step itself, invoked once per universe by its PIPELINE_ORDER rows.
+# THE PIPELINE STEP.
 # ---------------------------------------------------------------------------
-# make_audit.py -- the daily audit trail for one universe.
 #
-# THE PER-UNIVERSE ENTRY POINT, for every universe. Merged 2026-09-15 from
-# make_mid_audit.py and make_n100_audit.py, which differed in nothing but the
-# registry key they passed and the filenames their docstrings quoted. Step 4 of the
-# collapse; the contract that made it possible is 5c636cf.
+# THE PER-UNIVERSE ENTRY POINT, for every universe.
 #
 # The body lives once in backtest_runs.py, which took over from the three
 # near-identical copies the merged files used to be among; every difference between
@@ -3111,23 +2870,20 @@ def run(u, arm=None):
 # AND THIS DOCSTRING MUST NOT SPELL THAT SUBSCRIPT OUT. check_pipeline_order scans
 # SOURCE TEXT, comments and docstrings included, so writing the literal here bound a
 # phantom tag to BOTH pipeline rows: STEP 10g then saw two candidate directories,
-# could not choose, and dropped nifty100's edges to unresolved. Prose about a name is
-# indistinguishable from the name to a text scanner -- the same trap
-# transitional_asserts_check.py hit when its own marker comment matched its regex.
+# could not choose, and dropped nifty100's edges to unresolved.
 
 def audit_step(u):
     """The step, as a function, so run.py can call it in process."""
     # ONE TRAIL PER SELECTED ARM. This step wrote exactly one, v2's, because
     # audit_step hardcoded breadth+invvol.
     #
-    # A FROZEN UNIVERSE IS NOT REACHED FROM HERE. midcap150 and nifty100 are live; the retired
-    # universes went through frozen/make_daily_audit.py, deliberately left on v2 only.
+    # A FROZEN UNIVERSE IS NOT REACHED FROM HERE.
     for _a in arm_reg.selected():
         run(u, _a)
 
 
 # ======================================================================================
-# STEP: BUY-AND-HOLD LOTS AFTER TAX. From bh_lots_after_tax.py (moved 2026-11-27).
+# STEP: BUY-AND-HOLD LOTS AFTER TAX.
 # ======================================================================================
 # bh_lots_after_tax -- v2 after tax against a GENUINE buy & hold after tax.
 #
@@ -3171,12 +2927,9 @@ HALVES=[("2019-2022",2019,2022),("2023-2026",2023,2026)]
 # THE CONCENTRATION LIMIT, AND WHY IT IS 11.62% AND NOT A ROUND NUMBER
 # ---------------------------------------------------------------------------
 # A benchmark is an INSTRUMENT. It can only resolve an effect larger than its own
-# sensitivity to a single input. The effect this benchmark exists to measure is
-# the after-tax edge swing -- MEASURED at -2.05 CAGR points on nifty100 (3f0ef05):
-# v2 loses 3.77 points to tax, a held-lots buy & hold loses 1.72, and the 2.05
-# between them is the turnover cost. If dropping ONE NAME from the basket moves
-# the benchmark's CAGR by more than that, the instrument cannot see the effect,
-# and any edge printed against it is noise wearing a decimal point.
+# sensitivity to a single input. If dropping ONE NAME from the basket moves the
+# benchmark's CAGR by more than that, the instrument cannot see the effect, and
+# any edge printed against it is noise wearing a decimal point.
 #
 # So the limit is the top-name weight at which a single name's removal would move
 # the benchmark CAGR by exactly the effect size:
@@ -3214,24 +2967,19 @@ def cagr(s):
 def bh_lots(px,op,bd):
     """-> (headline equity, last-day tax row, detail). Thin wrapper over
     backtest_runs.held_lots, kept so the name and its callers survive.
-
-    SINCE 2026-09-25 the headline is held to the end and never sold, so it pays
-    no tax and no sell charge; the "sold on the last day" curve and its tax are
-    in detail["eq_last_day"] and the returned tax row."""
+    """
     r=held_lots(px,op,bd)
     globals()["_SH"]=r["shares"]
     det=dict(r["detail"]); det["eq_last_day"]=r["eq_last_day"]
     return r["eq_headline"],det.pop("tax_row"),det
 
 
-# EVERYTHING BELOW RAN AT IMPORT UNTIL 2026-09-18, AND THAT WAS A DEFECT RATHER
-# THAN A STYLE. This loop calls model.require_cache() on EVERY registered
-# universe, so the module could only be imported on a machine where every
-# universe had already been run. Registering midcap50 -- a universe this file has
-# nothing to say about, and which it would have reported on for the first time
-# only after a full run -- made `import bh_lots_after_tax` raise
-# FileNotFoundError, and checks.py GATE 1 went red on a wiring commit that had
-# not touched this file.
+# This loop calls model.require_cache() on EVERY registered universe, so the
+# module could only be imported on a machine where every universe had already
+# been run. Registering midcap50 -- a universe this file has nothing to say
+# about, and which it would have reported on for the first time only after a full
+# run -- made `import bh_lots_after_tax` raise FileNotFoundError, and checks.py
+# GATE 1 went red on a wiring commit that had not touched this file.
 #
 # A MODULE THAT READS CACHES AT IMPORT BREAKS EVERY TIME A UNIVERSE IS
 # REGISTERED. The failure is not about the new universe and cannot be fixed by
@@ -3240,17 +2988,11 @@ def bh_lots(px,op,bd):
 # run happens. Moving the work behind the guard is what stops it recurring, and
 # it is why this fires for the last time here.
 #
-# Nothing imports this module -- checked 2026-09-18 across the repository -- so
-# the move costs no caller. `run.py --steps pipeline` behaves
-# exactly as before.
+# `run.py --steps pipeline` behaves exactly as before.
 def bh_lots_after_tax(u):
     """One universe's after-tax comparison, and the artefact STEP 18 reads.
 
-    ARITY 1, LIKE tax_report's. This looped REGISTRY internally until 2026-09-19,
-    which was fine for a script run by hand and wrong for a PIPELINE_ORDER row:
-    a whole-run step would put run.py:_resolve_arity in the position of refusing a
-    None tag, and check_plan_order could not see that STEP 18 depends on THIS
-    universe's file rather than on the loop having happened.
+    ARITY 1, LIKE tax_report's.
 
     IT WRITES BH_LOTS_<tag>_tax.csv, which is the whole reason it is a step.
     tax_report composes TAX_TURNOVER from this plus its own FY_EQUITY, so the
@@ -3269,11 +3011,11 @@ def bh_lots_after_tax(u):
               f"(absent, not empty)")
         return
     tag = u.tag
-    # EVERY SELECTED ARM, SINCE 2026-09-26. This compared v2 alone. Each arm now
-    # gets the same three backtests and its own BH_LOTS_<artefact_tag>.csv; the
-    # buy & hold rows are the same basket in every arm's file. v2 keeps its row
-    # labels ("v2 after tax" and so on), which after_tax_noise.published and
-    # tax_report read by name; the other arms' rows carry their own name.
+    # This compared v2 alone. Each arm now gets the same three backtests and its
+    # own BH_LOTS_<artefact_tag>.csv; the buy & hold rows are the same basket in
+    # every arm's file. v2 keeps its row labels ("v2 after tax" and so on),
+    # which after_tax_noise.published and tax_report read by name; the other
+    # arms' rows carry their own name.
     import portfolio as arm_reg
     for arm in arm_reg.selected():
         an = arm.name
@@ -3304,11 +3046,11 @@ def bh_lots_after_tax(u):
         bh_pub=capital_axis.selected()*(1+market_data.buyhold_prices(px,bd[0],market_data.MEMBERSHIP)
                               .pct_change().loc[bd].mean(axis=1).fillna(0)).cumprod()
 
-        # SINCE 2026-09-25 NOTHING IS SETTLED HERE. The engine settles the last,
-        # partial financial year in-loop on the final session (costs.Ledger
-        # .due_on), so v2_on is already after all tax on what it realised. The
-        # headline sells nothing at the end, for either line; the "sold on the
-        # last day" lines sell everything, pay the sell charges and are taxed.
+        # The engine settles the last, partial financial year in-loop on the
+        # final session (costs.Ledger .due_on), so v2_on is already after all
+        # tax on what it realised. The headline sells nothing at the end, for
+        # either line; the "sold on the last day" lines sell everything, pay the
+        # sell charges and are taxed.
         v2_settled=v2_on
         bh_settled=bh_eq
 
@@ -3371,9 +3113,8 @@ def bh_lots_after_tax(u):
         _yrs=(bd[-1]-bd[0]).days/365.25
         _impact=(1+res[L_BH_PRE]/100)*((1-_w)**(1/_yrs)-1)*100
         # WHAT A NAME AT THE LIMIT WOULD MOVE THIS BASKET BY, the run's own yardstick.
-        # The withheld reason quoted a fixed "effect size of 2.05", nifty100's swing
-        # at 3f0ef05, on every universe and run. This run's own swing is the
-        # withheld TAX_COST_OF_TURNOVER, so it cannot be the yardstick either.
+        # This run's own swing is the withheld TAX_COST_OF_TURNOVER, so it cannot be
+        # the yardstick either.
         _lim_impact=(1+res[L_BH_PRE]/100)*((1-CONC_LIMIT)**(1/_yrs)-1)*100
         print(f"\n  bh_lots concentration: top name {_top[0][0]} = {_w*100:.1f}% of terminal "
               f"value, top 3 = {sum(v for _,v in _top[:3])/_t*100:.1f}%")

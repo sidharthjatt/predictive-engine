@@ -30,61 +30,26 @@ import pandas as pd
 from settings import profile_axis
 
 # ======================================================================================
-# SLIPPAGE AND MARKET IMPACT. From slippage.py (moved 2026-11-27).
+# SLIPPAGE AND MARKET IMPACT
 # ======================================================================================
-# slippage -- the execution slippage constant, in one place.
+# SLIPPAGE is a fraction of the fill price, symmetric and independent of order size:
+# a buy pays price * (1 + SLIPPAGE), a sale receives price * (1 - SLIPPAGE). The
+# engines are reconciled against each other, so every one must read this constant
+# rather than carry its own copy. The size-sensitive model (impact) is added on top
+# only under the `tradeable` profile.
 #
-# WHY THIS EXISTS. SLIPPAGE = 0.0015 was written out SEVEN times:
-#
-#     portfolio.py        checks.py (engine_core section)
-#     reports.py       checks.py check_b_exec_timing
-#     nautilus_port.py nt_run              checks.py nt_attribution
-#     nautilus_port.py depth_compare                (derived from nt_run, not a definition)
-#
-# nt_run's carried the comment "matches SLIPPAGE in portfolio.py",
-# which is a duplicate admitting it is one. This repository already records
-# VOL_WIN = 60 having sixteen independent definitions and no central home, and four
-# tables -- REQUIRED_INPUTS, PIPELINE_ORDER, REPORT_ORDER, FILES -- that each went
-# stale as copies. An execution constant is a bad candidate for the next one.
-#
-# WHY IT MATTERS MORE THAN AN ORDINARY DUPLICATE. These seven live in engines that
-# are CROSS-CHECKED AGAINST EACH OTHER. nt_verify reconciles the Nautilus port
-# against nt_attribution and against test_exposure's holdings; make_daily_log
-# reconciles a cash identity against the same fills; check_b_exec_timing asserts
-# fill prices. A value changed in one and not the others does not produce a wrong
-# number in that file -- it produces a reconciliation failure somewhere else, which
-# is the shape this repository has spent real time chasing.
-#
-# THIS MODULE CHANGES NO BEHAVIOUR. The value is 0.0015, exactly what all seven
-# carried. It is a move, not an edit. A size-sensitive model replacing the flat
-# rate is a SEPARATE change, scoped to the `tradeable` profile so `research` stays
-# byte-exact, and it belongs here once it exists.
-#
-# WHAT SLIPPAGE MEANS HERE. A fraction of the fill price, applied symmetrically and
-# independent of order size: a BUY pays price * (1 + SLIPPAGE), a SELL receives
-# price * (1 - SLIPPAGE). It does not vary with quantity, with the symbol's
-# liquidity, or with the participation cap. That flatness is a known limitation of
-# the execution model, not a property of the market.
-#
-# THE FILL PRICE IS ROUNDED TO THE PAISA by fill_price, the same rule as
-# ~/Downloads/predictive-backtest's engine.fill_price. It is not placed on NSE's
-# dated tick: the prices are split and bonus adjusted, so the tick and its price
-# band cannot be known without the later corporate action (KNOWN_ISSUES.md).
+# fill_price rounds to the paisa. It does not place the price on NSE's tick: the
+# prices are split and bonus adjusted, so the tick at the time cannot be known.
 
-# 0.0015 = 15 basis points each way. Unchanged from every site it replaces.
+# 15 basis points each way.
 SLIPPAGE = 0.0015
 
 
 class MissingVolume(Exception):
     """A size-sensitive fill had no prior-20-session median volume to size against.
 
-    RAISED, NOT SWALLOWED, AND THAT IS THE WHOLE POINT. The alternative is to fall
-    back to the flat rate for that fill, which produces a run whose output says
-    "tradeable" and whose fills are partly research arithmetic, with nothing in
-    the artefact saying which. This repository already has that defect recorded
-    twice -- the cap that was passed without vol20 and silently applied to
-    nothing, and the tradeable artefacts that were byte-identical to their
-    research twins under a tradeable filename. A third instance is not wanted.
+    Raised rather than falling back to the flat rate: a fallback would label a run
+    "tradeable" while some of its fills were priced with research arithmetic.
     """
 
 
@@ -94,22 +59,13 @@ def impact(qty, median_vol, k):
         impact = k * sqrt(qty / median_vol)
 
     `qty` is the order size in shares, `median_vol` the symbol's prior-20-session
-    MEDIAN volume -- prior so it never uses the day's own volume, median so a
-    single block trade does not licence a large fill. Both are the same inputs
-    the participation cap already uses, deliberately: two different notions of
-    "how big is this order relative to what trades" would be two things to keep
-    in step.
+    median volume (prior so the day's own volume is never used, median so one block
+    trade does not allow a large fill); the participation cap uses the same inputs.
+    k has no default because it is swept. Raises MissingVolume when `median_vol` is
+    absent or non-positive.
 
-    k IS NOT DEFAULTED HERE. It is swept, and a number nobody measured has no
-    business being a default in an execution model.
-
-    RAISES MissingVolume when `median_vol` is absent or non-positive. See above.
-
-    THE TOTAL RATE IS SLIPPAGE + impact: a fixed spread cost plus a size term
-    that vanishes for a small order. At k=0.002 an order at 10% of median volume
-    pays 0.002*sqrt(0.1) = 6.3 bp on top of the 15 bp base; one at 100% of median
-    pays 20 bp on top. That convexity is the point -- the flat rate charges the
-    same 15 bp either way.
+    At k=0.002 an order at 10% of median volume pays 6.3 bp on top of the 15 bp
+    base; one at 100% pays 20 bp on top.
     """
     if median_vol is None or median_vol != median_vol or median_vol <= 0:
         raise MissingVolume(
@@ -146,18 +102,11 @@ def sell_price(raw, qty, median_vol, k):
 def first_priced_date(vol20):
     """{symbol: earliest date at which it has a usable prior-20d median}.
 
-    THE EXEMPTION IS DEFINED BY THIS, NOT BY OBSERVING WHICH FILLS FAILED. A fill
-    before its symbol's first priced date has no denominator because the window
-    does not exist yet -- `median_volume` is rolling(win).median().shift(1). Since
-    2026-10-14 it reads the `win` sessions before the window start, so a symbol is
-    exempt only where its own price file has fewer than `win` sessions before the
-    fill (a late lister).
-
-    A SYMBOL WITH NO USABLE MEDIAN ANYWHERE IS ABSENT FROM THIS MAP, and a fill on
-    it therefore raises. That is the point of building the map rather than
-    catching a missing median wherever it appears: "the window has not started"
-    is a boundary, "this symbol has no volume data" is a defect, and a catch-all
-    would price both at the flat rate and report neither.
+    This map defines the flat-rate exemption. A fill before its symbol's first
+    priced date has no median because the rolling window has not filled yet (a
+    late lister with fewer than `win` sessions of history). A symbol with no usable
+    median anywhere is absent from the map, so a fill on it raises: missing volume
+    data is a defect, not a window boundary.
     """
     out = {}
     for sym, series in (vol20 or {}).items():
@@ -195,37 +144,24 @@ def resolve(sym, dt, vol20, first_priced):
 
 
 # ======================================================================================
-# TRANSACTION CHARGES (Zerodha, Dhan, Upstox; NSE and BSE). From qbeast_in_charges.py (moved 2026-11-27).
+# TRANSACTION CHARGES (Zerodha, Dhan, Upstox; NSE and BSE)
 # ======================================================================================
-# costs.py
-# ====================================================================================
-# QBEAST-AI.N | Indian broker transaction-charges engine (Dhan / Zerodha Kite / Upstox)
-# Segments : EQUITY (delivery, intraday, futures, options) | COMMODITY (futures, options)
-#            + CURRENCY (futures, options) bonus for Zerodha/Upstox
-# Framework: framework-agnostic core + thin NautilusTrader `FeeModel` adapter
+# Indian broker transaction charges
+# Segments: equity (delivery, intraday, futures, options), commodity (futures,
+# options), and currency (futures, options) for Zerodha and Upstox. The core is
+# framework-agnostic; NautilusFeeModel adapts it to NautilusTrader.
 #
-# ------------------------------------------------------------------------------------
-# RATE PROVENANCE  (SPEC_LOCK below — version-lock before consuming downstream)
-# ------------------------------------------------------------------------------------
-# All *regulatory* legs (STT/CTT, exchange transaction charges, SEBI turnover fee,
-# stamp duty, GST) are set by the exchange / government and are therefore IDENTICAL
-# across all three brokers. Only BROKERAGE and DP (depository) charges differ.
+# The regulatory legs (STT/CTT, exchange transaction charges, SEBI turnover fee,
+# stamp duty, GST) are the same for every broker. Only brokerage and DP charges
+# differ. Rates were checked against the brokers' published charge pages
+# (zerodha.com/charges, dhan.co/pricing, upstox.com/brokerage-charges) on the
+# SPEC_LOCK verified_on date.
 #
-# Rates verified June 2026 against the brokers' own published charge pages:
-#   - Zerodha : https://zerodha.com/charges/        (primary source for exchange legs)
-#   - Dhan    : https://dhan.co/pricing/
-#   - Upstox  : https://upstox.com/brokerage-charges/
+# F&O STT is the rate most likely to change at a budget: futures 0.05% and options
+# SPEC_LOCK and rerun the self-test.
 #
-# >>> POLICY-SENSITIVE CALLOUT (treat as a DECISION-V1-NNN trigger on any change) <<<
-#     Union Budget 2026-27 raised F&O STT effective 01-Apr-2026:
-#         Equity Futures STT  : 0.0125% -> 0.02% (Oct'24) -> 0.05%  (Apr'26)  [SELL]
-#         Equity Options STT  : 0.0625% -> 0.10% (Oct'24) -> 0.15%  (Apr'26)  [SELL, on premium]
-#     These two numbers are the most likely to move at the next budget. Re-pin the
-#     SPEC_LOCK hash and re-run the self-test (zero skips / zero xfails) when they do.
-#
-# NOTE on BSE equity transaction charges: BSE rates are scrip-GROUP dependent
-# (A/B vs X/Z etc.). The 0.00375% used here is the standard A/B-group flat rate.
-# Verify the group for illiquid scrips before trusting BSE equity cost figures.
+# BSE equity transaction charges depend on the scrip group. 0.00375% is the A/B-group
+# rate; check the group before trusting BSE figures for illiquid scrips.
 # ====================================================================================
 
 # ------------------------------------------------------------------ SPEC_LOCK ----
@@ -251,8 +187,8 @@ class Segment(str, Enum):
 
 
 class Product(str, Enum):
-    DELIVERY = "DELIVERY"     # EOD / CNC — equity only
-    INTRADAY = "INTRADAY"     # MIS — equity only
+    DELIVERY = "DELIVERY"     # CNC, equity only
+    INTRADAY = "INTRADAY"     # MIS, equity only
     FUTURES = "FUTURES"
     OPTIONS = "OPTIONS"
 
@@ -359,7 +295,7 @@ BROKERAGE: Dict[Broker, Dict[Tuple[Segment, Product], tuple]] = {
         (Segment.COMMODITY, Product.FUTURES): ("pct_cap", "0.0003", "20"),
         (Segment.COMMODITY, Product.OPTIONS): ("flat", "20"),
     },
-    Broker.UPSTOX: {  # NOTE: Upstox charges delivery brokerage (capped at Rs 20) — NOT free
+    Broker.UPSTOX: {  # Upstox charges delivery brokerage, capped at Rs 20
         (Segment.EQUITY, Product.DELIVERY): ("pct_cap", "0.025", "20"),   # SEBI cap 2.5%
         (Segment.EQUITY, Product.INTRADAY): ("pct_cap", "0.001", "20"),
         (Segment.EQUITY, Product.FUTURES):  ("pct_cap", "0.0005", "20"),
@@ -484,13 +420,13 @@ def compute_leg_charges(
     # 1) Brokerage (broker-specific)
     brokerage = _brokerage(broker, segment, product, notional, female)
 
-    # 2) STT / CTT — only on the applicable side(s)
+    # 2) STT / CTT, only on the applicable side(s)
     if side in card["stt_sides"]:
         stt = _r_rupee(notional * Decimal(card["stt_rate"]))
     else:
         stt = _ZERO
 
-    # 3) Exchange transaction charge — both sides
+    # 3) Exchange transaction charge, both sides
     txn_rates = card["txn"]
     if exchange not in txn_rates:
         raise ValueError(
@@ -499,20 +435,20 @@ def compute_leg_charges(
         )
     txn = _r_paisa(notional * Decimal(txn_rates[exchange]))
 
-    # 4) SEBI turnover fee — both sides (agri commodity uses Rs 1/crore)
+    # 4) SEBI turnover fee, both sides (agri commodity uses Rs 1/crore)
     sebi_rate = _SEBI_AGRI if (segment is Segment.COMMODITY and is_agri) else Decimal(card["sebi"])
     sebi = _r_paisa(notional * sebi_rate)
 
-    # 5) Stamp duty — BUY side only
+    # 5) Stamp duty, buy side only
     stamp = _r_rupee(notional * Decimal(card["stamp"])) if side is Side.BUY else _ZERO
 
-    # 6) IPFT (NSE) — optional, effectively negligible
+    # 6) IPFT (NSE), optional and negligible
     ipft = _r_paisa(notional * Decimal(ipft_rate)) if include_ipft else _ZERO
 
-    # 7) DP charge — equity delivery SELL only, per scrip (pre-GST base)
+    # 7) DP charge, equity delivery sell only, per scrip (pre-GST base)
     dp = Decimal(DP_BASE[broker]) if (card["dp"] and side is Side.SELL and include_dp) else _ZERO
 
-    # 8) GST — 18% on (brokerage + txn + SEBI + DP + IPFT)
+    # 8) GST, 18% on (brokerage + txn + SEBI + DP + IPFT)
     gst = _r_paisa((brokerage + txn + sebi + dp + ipft) * GST_RATE)
 
     total = brokerage + stt + txn + sebi + stamp + ipft + dp + gst
@@ -605,9 +541,7 @@ def _selftest() -> None:
 
 def calc_tc(price, qty, side):
     """Zerodha equity-delivery charges on NSE for one fill, in rupees, as a float.
-
-    The one copy. engine_core, test_exposure and nt_attribution each carried an
-    identical body until 2026-11-27."""
+    Every engine calls this one function."""
     if price <= 0 or qty <= 0:
         return 0.0
     bd = compute_leg_charges(Broker.ZERODHA, Segment.EQUITY, Product.DELIVERY,
@@ -618,173 +552,44 @@ def calc_tc(price, qty, side):
 
 
 # ======================================================================================
-# CAPITAL-GAINS TAX RULES AND THE TAX LEDGER. From tax_util.py (moved 2026-11-27).
+# CAPITAL-GAINS TAX RULES AND THE TAX LEDGER
 # ======================================================================================
-# tax_util -- Indian capital-gains tax on a realised trade log. THE RULES ONLY.
-# ===============================================================================
+# Indian capital-gains tax on a realised trade log. The axis is settings.tax; the
+# cash deduction is in portfolio.py. This section computes what is owed and when;
+# it never touches an equity curve. The rules follow section 3 of the tax
+# specification document, with the owner's departures listed below.
 #
-#     axis: settings.tax            engine hook: portfolio.py
-#     spec: the reference document's section 3, implemented verbatim
+# Strategy and buy&hold are taxed by the same rules (lot matching, holding-period
+# test, rates, regime split, annual exemption). The difference between their bills
+# is the tax cost of turnover. The published `bh` line is a daily-rebalanced
+# equal-weight index with no lots, so it cannot be taxed; a held buy&hold portfolio
+# is a different construction, reported beside it and never substituted for it.
 #
-# UNPARKED 2026-09-17, AND WHY
-#     Parked 2026-08-13 because the comparison it produced was asymmetric: tax was
-#     charged to the strategy lines and not to the buy&hold or index lines, which
-#     have entirely different tax treatment. A 20-day-churn strategy realises
-#     everything at the short-term rate; an equal-weight buy&hold realises once
-#     after seven years at the long-term rate. Charging one and not the other
-#     overstates the strategy's disadvantage by the whole gap between those
-#     regimes.
+# Holding period is computed per lot, never assumed: positions survive rebalances
+# through the rank buffer, so some lots do become long-term. max_holding_days lets
+# a check watch for it.
 #
-#     THAT IS RESOLVED BY APPLYING ONE RULE TO BOTH LINES, NOT BY WITHHOLDING IT
-#     FROM ONE. Strategy and buy&hold are taxed identically here: same lot
-#     matching, same holding-period test, same rates, same regime split at
-#     2024-07-23, same annual exemption per financial year.
+# Two separate keys, which must not be merged:
+#   rate       keyed on the SALE DATE: old before 2024-07-23, new on or after it.
+#   exemption  keyed on the FINANCIAL YEAR: Rs 1,00,000 for FY < 2024, Rs 1,25,000
+#              for FY >= 2024. A lot sold on 2024-05-30 gets the new exemption and
+#              the old rate.
 #
-#     THE TWO LINES THEN PAY VERY DIFFERENT AMOUNTS, AND THAT DIFFERENCE IS THE
-#     RESULT -- NOT A DEFECT IN THE COMPARISON. Buy&hold realises once, at the end
-#     of the window, so almost all of its gain is long-term and much of what
-#     remains is covered by one annual exemption. The strategy realises 505 lots
-#     over 7.4 years, none held longer than 326 days, so every rupee it makes is
-#     short-term and is taxed in the year it is earned. The gap between the two
-#     bills IS THE TAX COST OF TURNOVER, measured rather than asserted.
+# Every financial year gets the full annual exemption, including the partial first
+# and last years of the window; the document does not pro-rate. The last year,
+# which section 3(9) would assess after the window ends, is settled on the window's
+# last session after that day's fills (Ledger.due_on, liability_schedule). That
+# settlement date is the owner's decision; the document is silent on it.
 #
-#     The earlier note was right that charging one line and not the other is
-#     unfair. It was wrong to conclude the answer was to charge neither. The
-#     answer is to charge both and report the difference, which is the number a
-#     reader actually wants.
+# A taxed run pays less than its own untaxed trade log implies, because each
+# deduction shrinks later positions. Only the taxed run's figure may appear in
+# FY_TAX_STATEMENT; it is what the portfolio paid and it reconciles with FY_EQUITY.
 #
-#     TWO THINGS THIS DOES NOT RESOLVE, RECORDED RATHER THAN HIDDEN.
-#       1. The benchmark's single terminal realisation lands in the two-month
-#          FY2026-27 stub and consumes one full annual allowance for 7.4 years of
-#          accrued gain. See THE STUB YEARS below.
-#       2. The published `bh` line is a daily-rebalanced equal-weight INDEX, not a
-#          held portfolio -- backtest_runs.py builds it from
-#          px.pct_change().mean(axis=1). It has no lots to tax. Giving it lots is
-#          a DIFFERENT CONSTRUCTION with a different CAGR, reported beside the
-#          original and never substituted for it.
-#
-# WHY THIS IS A REWRITE AND NOT AN EXTENSION
-#     The parked file's single organising assumption -- one rate, applied to a
-#     running same-financial-year total -- was load-bearing in both of its public
-#     functions, and every one of the four things below had to displace it. What
-#     survives, deliberately and near-verbatim, is the shape that was right:
-#     log-driven rather than reconstructed, FIFO per symbol, None on a missing
-#     file, the Indian financial-year expression, and the no-refund clamp.
-#
-#     Four defects the parked version carried, all fixed here:
-#       1. STCG_RATE = 0.20 flat. No long-term rate, no exemption, and NO REGIME
-#          SPLIT -- every pre-2024-07-23 gain was taxed at the post-change rate.
-#       2. `gain - float(t["tc"])` deducted the SELL leg's charges only; the buy
-#          leg's were silently dropped. Section 3(C) deducts NEITHER (see below),
-#          so the subtraction is gone entirely rather than corrected.
-#       3. No holding-period computation at all. Short versus long was never
-#          asked; it rested on a docstring claim that is wrongly reasoned (below).
-#       4. after_tax() applied tax as a return-series drag while its docstring
-#          claimed a cash deduction. Section 3(9) requires the cash deduction, so
-#          the claim is now what the code does -- and the code lives in the
-#          engine, not here. This module computes WHAT is owed and WHEN; it never
-#          touches an equity curve.
-#
-# THE DOCSTRING CLAIM THAT WAS WRONG, AND WHY THE CONCLUSION SURVIVED ANYWAY
-#     The parked file said: "Every rebalance is 20 days. No position can reach the
-#     12-month threshold... That is a structural consequence of a 20-day
-#     rebalance, not a modelling assumption."
-#
-#     IT IS NOT STRUCTURAL. Positions survive rebalances through the BUFFER=16
-#     rank band, so the 20-day cadence caps holding period at nothing in
-#     particular. MEASURED over the shipped trade logs (FIFO, per symbol):
-#
-#         daily_trades_mid_tradeable.csv      505 lots   max hold 326 days
-#         daily_trades_n100.csv               478 lots   max hold 322 days
-#         daily_trades_mid_v1_tradeable.csv   426 lots   max hold 326 days
-#
-#     THOSE THREE LOGS ARE HISTORICAL -- retired universes, and on them zero lots
-#     exceeded 365 days. "100% short-term" was true there. IT IS NOT TRUE NOW: the
-#     2026-09-18 four-universe runs put four lots past the threshold, on nifty100
-#     and nifty50, and max_holding_days()' own docstring lists them. What was
-#     empirical stayed empirical and then changed, which is what empirical means.
-#
-#     So holding period is COMPUTED PER LOT and branched on, never hardcoded, and
-#     max_holding_days() exists so a check can fail loudly when a universe crosses
-#     365 rather than the long-term branch quietly beginning to fire.
-#
-# TWO KEYS, TWO DIFFERENT CONDITIONS, AND FY2024-25 EXERCISES BOTH AT ONCE
-#     THE RATE is keyed on the SALE DATE (section 3(8)): old before 2024-07-23,
-#     new on or after it.
-#     THE EXEMPTION is keyed on the FINANCIAL YEAR (section 3(5)/(6)): Rs 1,00,000
-#     for FY < 2024, Rs 1,25,000 for FY >= 2024.
-#
-#     These are NOT the same test and must not be collapsed into one. A lot sold
-#     on 2024-05-30 is inside FY2024-25 -- so it draws on the Rs 1,25,000
-#     exemption -- while its sale date is before the cutoff, so it is taxed at the
-#     OLD rate. The document's own worked table shows Rs 1,25,000 for FY2024-25,
-#     which is only consistent with the two being independent.
-#
-# THE STUB YEARS, DECIDED IN THE OPEN
-#     The window 2019-01-01 .. 2026-05-29 covers nine financial years, seven full
-#     and two stubs: FY2018-19 is Q4 only and FY2026-27 is two months.
-#
-#     EVERY FINANCIAL YEAR GETS THE FULL ANNUAL EXEMPTION, INCLUDING BOTH STUBS.
-#     The document is SILENT on stub years. Pro-rating is therefore not a rule
-#     taken from it -- it would be a modelling choice wearing a tax rule's
-#     clothes, and it is not invented here. An annual allowance is not earned by
-#     elapsed time in any statute.
-#
-#     THE CONSEQUENCE, STATED RATHER THAN BURIED: it is inert on the strategy,
-#     whose long-term bucket is empty in every year, and it is entirely live on
-#     the benchmark, whose single terminal realisation lands in the two-month
-#     FY2026-27 stub and takes one full year's allowance against 7.4 years of
-#     accrued gain. Pro-rating would not fix that; only a staged liquidation
-#     would, and that is a different benchmark.
-#
-#     THE LAST STUB IS SETTLED AT THE BACKTEST END, SINCE 2026-09-25. Section 3(9)
-#     assesses a financial year on the first trading day at or after 31 March. For
-#     FY2026-27 that date is in 2027, outside the backtest window, so until
-#     2026-09-25 its liability was computed and never deducted. By the owner's
-#     decision of 2026-09-25 it is now deducted from cash on the window's last
-#     session, after that day's fills, on the gains realised to that date, with the
-#     document's netting and exemption rules unchanged (Ledger.due_on,
-#     liability_schedule). The document says nothing about a window that ends
-#     mid-year; this settlement date is that decision, not a rule quoted from it.
-#     The FY2026-27 exemption is the full annual Rs 1,25,000, as for every other
-#     financial year: the document keys the exemption on the financial year and
-#     does not pro-rate, so neither does this.
-#
-# TAX PARTIALLY DAMPS ITSELF, AND THE TWO NUMBERS MUST NOT BE SWAPPED
-#     The deduction shrinks cash, cash sizes every order, smaller positions realise
-#     smaller gains, and a smaller gain is a smaller bill. So a taxed run pays LESS
-#     than its own untaxed trade log implies -- tax partially damps itself.
-#
-#     MEASURED ON midcap150, full window, v2 breadth arm:
-#
-#         Rs 833,105   implied by the UNTAXED run's trade log
-#         Rs 798,365   actually charged by the TAXED run        (-4.2%)
-#
-#     THE SECOND NUMBER IS THE ONLY ONE THAT MAY APPEAR IN FY_TAX_STATEMENT. It is
-#     what the portfolio paid, it reconciles with FY_EQUITY to the paisa, and the
-#     first describes a run that did not happen. The gap is an observation recorded
-#     here once, with both figures and which run produced each; it is not a
-#     statement column and no artefact carries it as a figure.
-#
-# WHAT IS NOT MODELLED -- section 3(D), carried over verbatim in substance
-#     Carry-forward of a net loss: a net-loss year pays nil and the loss is
-#     DISCARDED, not carried forward. The code floors at zero and resets each
-#     financial year. Also absent: surcharge and cess (understates tax by >= 4%),
-#     [SUPERSEDED 2026-10-14: losses are now carried forward and set off, and the
-#     4% cess is charged; see THE 2026-10-14 RULES below. The paragraph is kept as
-#     the record of what the figures before that date assumed.]
-#     s.112A grandfathering for pre-31-Jan-2018 acquisitions, and quarterly
-#     advance tax. The portfolio is treated as a standalone taxpayer, though the
-#     exemption is really per person across all holdings.
-#
-#     AND CHARGES ARE NOT DEDUCTED FROM THE GAIN AT ALL -- section 3(C),
-#     treatment (ii): gain is the price difference only. This OVERSTATES the gain
-#     and therefore the tax, because real brokerage and exchange charges would
-#     reduce a taxable gain. It is CONSERVATIVE in the direction that matters: it
-#     cannot make the strategy look better than it is. Our charge engine persists
-#     a per-fill `tc` and could support the statutory split, in which STT is not
-#     deductible while brokerage and exchange charges are; that is deliberately
-#     not done here, because the document's rule is the rule being implemented.
+# Charges are not deducted from the gain (section 3(C), treatment (ii)): the gain is
+# the price difference only. This overstates the tax, so it cannot flatter the
+# strategy. Not modelled: surcharge, s.112A grandfathering, the basic exemption
+# limit, advance-tax timing. The portfolio is treated as a standalone taxpayer,
+# though the exemption is really per person.
 
 # ---------------------------------------------------------------------------
 # SECTION 3, ITEMS 1-8. Every constant below is the document's, not a default.
@@ -792,8 +597,8 @@ def calc_tc(price, qty, side):
 CGT_REGIME_CHANGE = pd.Timestamp("2024-07-23")   # item 8, the transfer-date cut
 
 # ---------------------------------------------------------------------------
-# THE 2026-10-14 RULES, decided by the owner where the document departs from
-# the Income-tax Act for listed equity under s.111A/112A:
+# The owner's rules where the document departs from the Income-tax Act for listed
+# equity under s.111A/112A:
 #   holding period  long-term only when held MORE THAN TWELVE CALENDAR MONTHS
 #                   (sale date after the buy date plus 12 months), not a day
 #                   count; the document's `held_days >= 365` is retired.
@@ -805,7 +610,7 @@ CGT_REGIME_CHANGE = pd.Timestamp("2024-07-23")   # item 8, the transfer-date cut
 #   cess            4% health and education cess on the tax.
 # STILL LEFT OUT: surcharge (it depends on the person's total income), the basic
 # exemption limit, advance-tax instalment timing; the timely return filing that
-# carry-forward requires is assumed. See KNOWN_ISSUES.md.
+# carry-forward requires is assumed.
 # ---------------------------------------------------------------------------
 LTCG_HOLD_MONTHS = 12
 CARRY_FORWARD_YEARS = 8
@@ -824,8 +629,9 @@ BUCKETS = ("short_old", "short_new", "long_old", "long_new")
 
 
 def is_long_term(buy_date, sale_date):
-    """True when the lot was held MORE than twelve calendar months: sold after the
-    buy date plus 12 months. Bought 2023-01-31: 2024-01-31 is short, 2024-02-01 long."""
+    """True when the lot was held MORE than twelve calendar months: sold after the buy
+    date plus 12 months.
+    """
     return pd.Timestamp(sale_date) > (pd.Timestamp(buy_date)
                                       + pd.DateOffset(months=LTCG_HOLD_MONTHS))
 
@@ -878,11 +684,7 @@ class CarryForward:
 
 
 def financial_year(ts):
-    """The Indian financial year containing `ts`, as its START year.
-
-    1 April to 31 March, so 2024-05-30 and 2025-02-14 are both FY 2024.
-    The expression is the parked file's, which was correct.
-    """
+    """The Indian financial year containing `ts`, as its START year."""
     ts = pd.Timestamp(ts)
     return ts.year - (1 if ts.month < 4 else 0)
 
@@ -900,105 +702,18 @@ def regime_of(sale_date):
 def exemption_for_fy(fy):
     """The LTCG annual exemption for a financial year. Section 3(5)/(6).
 
-    KEYED ON THE FINANCIAL YEAR, NOT THE SALE DATE, and that is the whole reason
-    this is a function rather than a branch inside the rate lookup. FY2024-25
-    draws Rs 1,25,000 even for a lot sold in May 2024 at the OLD rate; the
-    document's worked table shows exactly that.
+    Keyed on the financial year, not the sale date: FY2024-25 draws Rs 1,25,000
+    even for a lot sold in May 2024 at the old rate.
     """
     return LTCG_EXEMPTION_NEW if fy >= LTCG_EXEMPTION_FY_CUT else LTCG_EXEMPTION_OLD
-
-
-def closed_lots(path):
-    """Every closed lot in a trade log, FIFO per symbol. None when absent.
-
-    Returns a frame with one row per SELL-matched parcel:
-        symbol, buy_date, sell_date, qty, buy_price, sell_price,
-        held_days, is_long, regime, fy, gain
-
-    READ FROM THE ENGINE'S OWN TRADE LOG, so tax is computed on the trades that
-    actually happened rather than on a reconstruction of them. None when the log
-    does not exist, so the caller reports the column as unavailable rather than
-    silently as zero -- the parked file's behaviour, which was right.
-
-    FIFO IS IMPLEMENTED AND CANNOT CURRENTLY BIND. The engine opens a position
-    only when the symbol is absent (portfolio.py) and always exits the
-    whole position (portfolio.py), so there is exactly one open lot per
-    symbol and FIFO, LIFO and average-cost are identical. The loop is kept
-    general because a future partial-exit rule would otherwise be silently
-    mismatched, and a wrong basis does not raise -- it just reports.
-
-    GAIN IS THE PRICE DIFFERENCE ONLY -- section 3(C), treatment (ii). Neither
-    leg's charges are deducted. See the module docstring on why that is
-    conservative.
-
-    THE PRICE IS THE PERSISTED FILL PRICE, which is post-slippage and rounded to
-    two decimals. That is the price the trade happened at and the price the cash
-    account moved by; our slippage is a price move, not a cost, so there is no
-    sense in which a clean price was ever paid.
-    """
-    from market_data import read_table  # lazy: this module is imported without the repo root on sys.path
-    if not Path(path).exists():
-        return None
-    tr = read_table(path, parse_dates=["date"]).sort_values("date")
-    lots, rows = {}, []
-    for _, t in tr.iterrows():
-        sym, q, px = t["symbol"], int(t["qty"]), float(t["price"])
-        if t["action"] == "BUY":
-            lots.setdefault(sym, []).append([q, px, t["date"]])
-            continue
-        need = q
-        while need > 0 and lots.get(sym):
-            lot = lots[sym][0]
-            take = min(need, lot[0])
-            held = (t["date"] - lot[2]).days
-            rows.append({
-                "symbol": sym,
-                "buy_date": lot[2], "sell_date": t["date"],
-                "qty": take, "buy_price": lot[1], "sell_price": px,
-                "held_days": held,
-                "is_long": is_long_term(lot[2], t["date"]),
-                "regime": regime_of(t["date"]),
-                "fy": financial_year(t["date"]),
-                "gain": take * (px - lot[1]),
-            })
-            lot[0] -= take
-            need -= take
-            if lot[0] == 0:
-                lots[sym].pop(0)
-    if not rows:
-        return pd.DataFrame(columns=[
-            "symbol", "buy_date", "sell_date", "qty", "buy_price", "sell_price",
-            "held_days", "is_long", "regime", "fy", "gain"])
-    return pd.DataFrame(rows)
 
 
 def max_holding_days(lots):
     """The longest holding period in a lot frame, or None when it is empty.
 
-    EXISTS SO A GATE CAN WATCH THE LTCG CEILING, AND THE CEILING HAS BEEN
-    CROSSED. This docstring used to say that every published figure in this
-    repository rests on the long-term branch never firing. That is FALSE as of
-    the four-universe runs of 2026-09-18, measured 2026-09-19:
-
-        nifty100   SOLARINDS   2022-07-20 -> 2023-10-06   443 days
-        nifty50    TATACONSUM  2019-05-30 -> 2020-08-17   445 days
-        nifty50    TRENT       2019-07-26 -> 2021-03-05   588 days
-        nifty50    TRENT       2022-08-19 -> 2023-09-06   383 days
-
-    Four lots over 365 days. All four routed to a `long_` bucket, all four taxed
-    at LTCG_RATE["old"] = 0.10 with the annual exemption applied ahead of them,
-    and FY_TAX_STATEMENT carries the resulting long_old amounts -- nifty100
-    FY2023-24 Rs 128,379.35, nifty50 FY2020-21 Rs 105,765.31 and FY2023-24
-    Rs 71,676.15. The routing was correct throughout; only the prose was wrong.
-
-    midcap150 (max 290) and midcap50 (max 322) are still entirely short-term,
-    and that is a property of those two windows, not of the pipeline.
-
-    THE FAILURE MODE THIS FUNCTION WAS WRITTEN AGAINST IS THE ONE THAT HAPPENED:
-    the branch began firing and nothing said so, because this function had no
-    caller for as long as it existed. It has one now -- checks.py's
-    LTCG-boundary condition. Do not leave it uncalled again; an uncalled guard
-    is prose with a def in front of it.
+    checks.py's LTCG-boundary condition calls this so a universe whose lots cross
+    the long-term threshold is reported, not silently routed to the long-term
+    buckets. Keep it called.
     """
     if lots is None or lots.empty:
         return None
@@ -1117,16 +832,10 @@ def assess_years(buckets_by_fy, fys=None):
 def assess_dates(fys, trading_days):
     """{fy: assessment date or None} -- section 3(9).
 
-    "Each financial year is assessed EXACTLY ONCE, on the first trading day at
-    or after 31 March, and the whole tax is deducted from cash as a SINGLE LUMP
-    SUM."
-
-    None means NO TRADING DAY IN THE WINDOW SATISFIES THAT RULE, which is not a
-    hypothetical: FY2026-27 is assessed on the first trading day at or after
-    31-Mar-2027 and the backtest ends 2026-05-29, so its liability is computed
-    and never deducted. Returning None rather than silently dropping the year is
-    the point -- a liability that vanishes without being reported flatters the
-    result, and the caller is expected to say so out loud.
+    Each financial year is assessed once, on the first trading day at or after
+    31 March, as a single lump sum. None means no trading day in the window
+    qualifies (the last year of the window); the caller must handle that year
+    rather than drop it.
     """
     days = pd.DatetimeIndex(sorted(pd.DatetimeIndex(trading_days)))
     out = {}
@@ -1144,10 +853,9 @@ def liability_schedule(lots, trading_days):
     deduction consumes: one entry per assessed financial year, keyed by the
     trading day the lump sum comes out of cash.
 
-    A YEAR SECTION 3(9) WOULD ASSESS AFTER THE WINDOW IS SETTLED ON ITS LAST
-    SESSION (since 2026-09-25, matching Ledger.due_on), so every year is in the
-    dict and `assessed_basis` says which rule dated it. Nothing here deducts
-    anything or touches an equity curve; portfolio.py moves the cash.
+    A year section 3(9) would assess after the window is settled on its last
+    session, matching Ledger.due_on, so every year is in the dict and
+    `assessed_basis` says which rule dated it. portfolio.py moves the cash.
     """
     buckets = realized_buckets(lots)
     rows = list(assess_years(buckets).values())
@@ -1155,8 +863,7 @@ def liability_schedule(lots, trading_days):
     last = pd.Timestamp(max(pd.DatetimeIndex(trading_days)))
     for r in rows:
         d = when[r["fy"]]
-        # THE NOTE IS A COLUMN, NOT A FOOTNOTE ON THE RENDERER, so a reader
-        # scanning FY_TAX_STATEMENT sees from the row itself which rule dated it.
+        # The note is a column so each FY_TAX_STATEMENT row says which rule dated it.
         if d is not None:
             r["assessed_on"] = d
             r["assessed"] = True
@@ -1180,25 +887,13 @@ def liability_schedule(lots, trading_days):
 
 
 # ---------------------------------------------------------------------------
-# THE IN-LOOP LEDGER -- because the liability and the trades are circular
+# THE IN-LOOP LEDGER
 # ---------------------------------------------------------------------------
-# TAX CANNOT BE COMPUTED FROM A FINISHED RUN AND THEN DEDUCTED FROM IT. The
-# deduction reduces cash; cash sizes every order through `int(... // pr)`; the
-# orders are what produce the gains; the gains are the liability. Running
-# untaxed, computing the bill from that log and charging it back is not a
-# conservative approximation -- it charges a bill the taxed portfolio would never
-# have incurred, because after the first deduction it is holding different names
-# in different sizes. A second pass does not converge to anything meaningful and
-# a fixed-point iteration would be a rule the document does not contain.
-#
-# SO THE LEDGER ACCRUES AS THE RUN GOES. Every SELL is bucketed the moment it
-# happens, from the position the engine is actually holding, and each financial
-# year's assessment reads only what had been realised by that date. One pass,
-# self-consistent, and it is what section 3(9)'s sentence describes: the bill
-# for a year reduces the capital available to trade the following one.
-#
-# THIS CLASS HOLDS NO CASH AND MOVES NONE. It is told about fills and asked what
-# is due; portfolio.py owns the cash and does the subtraction.
+# Tax cannot be computed from a finished untaxed run and charged back: each
+# deduction reduces cash, cash sizes the orders, and the orders produce the gains.
+# So the ledger accrues as the run goes. Every sell is bucketed from the position
+# actually held, and each year's assessment reads only what was realised by then.
+# The ledger holds no cash; portfolio.py does the subtraction.
 class Ledger:
     """Realised-gain accumulator with per-financial-year assessment.
 
@@ -1213,19 +908,15 @@ class Ledger:
         self.realized = {}
         self.assessed = set()
         self.rows = []
-        # WHEN EACH YEAR FALLS DUE, PRECOMPUTED FROM THE RUN'S OWN CALENDAR.
-        # Section 3(9): the first trading day at or after 31 March. A year whose
-        # date never arrives is simply absent here and is never assessed -- which
-        # is FY2026-27 on this window, and liability_schedule() is what reports
-        # that rather than this.
+        # When each year falls due under section 3(9), from the run's own calendar.
+        # A year whose date never arrives is absent here; it is settled at the end.
         d = pd.DatetimeIndex(sorted(pd.DatetimeIndex(dates)))
-        # THE LAST SESSION, on which every year still unassessed is settled
+        # The last session, on which every year still unassessed is settled
         # (due_on, after_fills=True). None for an empty calendar.
         self.end = d[-1] if len(d) else None
         self.settled_at_end = set()
-        # LOSSES BROUGHT FORWARD, one pool for the run. Years are assessed in
-        # ascending order (each on its own due date, the rest at the end), which
-        # CarryForward.start enforces.
+        # Losses brought forward, one pool for the run. CarryForward.start enforces
+        # ascending assessment order.
         self.cf = CarryForward()
         self.assess_on = {}
         for fy in sorted({financial_year(x) for x in d}):
@@ -1261,31 +952,14 @@ class Ledger:
         return gain
 
     def due_on(self, date, after_fills=False):
-        """Rupees due on `date`, or 0.0. Each financial year assessed ONCE.
+        """Rupees due on `date`, or 0.0. Each financial year is assessed once.
 
-        TWO PHASES, 2026-09-23. The engine calls this before the day's fills
-        (after_fills=False) and again after them (after_fills=True). A year whose
-        assessment day is still INSIDE that year -- 31 March falling on a trading
-        day -- is assessed in the second call, so a sell that day is taxed with
-        its own year. Every other year is assessed in the first call, as before.
-        The leak described below is therefore closed rather than detected: the
-        combination sweep hit it on all eight tax-on cells at cadence 1, where a
-        rebalance runs every day, and tax_report's reconciliation refused them.
-        No published cadence-20 run has a fill on those days, measured across
-        all eight universes, so no published number moves.
-
-        THE SAME-DAY LEAK IS DETECTED, NOT ASSUMED AWAY. Section 3(9) can put a
-        year's assessment on the last day of that same year -- FY2019-20 falls
-        due 2020-03-31, which is inside FY2019-20 -- and the deduction happens
-        before that day's fills. A sell later the same day lands in a year that
-        has already been assessed exactly once, so its gain is never taxed.
-
-        It does not happen on the current window: no sell falls on an assessment
-        date belonging to its own financial year (checked across both universes,
-        2026-09-17; the one sell that does land on an assessment date is
-        2024-04-01, which is FY2024-25 being assessed for FY2023-24). It is
-        calendar luck, not a property, so `leaked` records it instead of the run
-        losing a gain in silence.
+        The engine calls this before the day's fills (after_fills=False) and again
+        after them (after_fills=True). A year whose assessment day falls inside
+        that same year (31 March is a trading day) is assessed in the second call,
+        so a sale that day is taxed with its own year. Every other year is assessed
+        in the first call. On the last session, after its fills, every year not yet
+        assessed is settled on what was realised to that date.
         """
         fys = self.assess_on.get(pd.Timestamp(date), [])
         total = 0.0
@@ -1298,10 +972,8 @@ class Ledger:
             b = self.realized.get(fy)
             if b:
                 total += tax_for_fy(fy, b, self.cf)["total_tax"]
-        # SETTLEMENT AT THE BACKTEST END, 2026-09-25. On the last session, after
-        # its fills, every financial year with realised gains that section 3(9)
-        # would assess after the window is settled now, on what was realised by
-        # this date, with the same tax_for_fy. On this window that is FY2026-27.
+        # Settlement at the backtest end: years section 3(9) would assess after the
+        # window, on what was realised by this date, with the same tax_for_fy.
         if after_fills and self.end is not None and pd.Timestamp(date) == self.end:
             for fy in sorted(self.realized):
                 if fy in self.assessed:
@@ -1315,9 +987,8 @@ class Ledger:
         """Gains realised into a financial year that was already assessed.
 
         Empty is the expected answer. A non-empty list means a gain was realised
-        AFTER its own year's assessment and escaped tax entirely. A sale ON a
-        same-year assessment day is not one: that year is assessed after the
-        day's fills (due_on, 2026-09-23), so the sale is in its bill.
+        after its own year's assessment and escaped tax. A sale on a same-year
+        assessment day is not one: that year is assessed after the day's fills.
         """
         out = []
         for r in self.rows:
@@ -1329,96 +1000,31 @@ class Ledger:
 
 
 # ======================================================================================
-# PARTICIPATION CAP AND PROFILE NOTICES. From profiles.py (moved 2026-11-27).
+# PARTICIPATION CAP AND PROFILE NOTICES
 # ======================================================================================
-# profiles -- what the execution-realism profile does to a run: the
+# What the execution-realism profile (settings.profile_axis) does to a run: the
 # participation cap, the cap keywords for backtest_exposure, and the notices a
-# non-research run carries. The selection itself is settings.profile_axis
-# (research or tradeable).
+# non-research run carries.
 #
-# TWO PROFILES, NOT A BARE PARAMETER
-#     research   participation_cap = None   (the default)
+#     research   participation_cap = None   (the default; reproduces the published
+#                                            history and is what every gate compares)
 #     tradeable  participation_cap = 1.00
 #
-# WHY A PROFILE AND NOT A NUMBER
-#     A single default cannot serve both readers. `research` must reproduce the
-#     published history EXACTLY -- it is what every gate and every document compares
-#     against, and v34_comparison.csv is byte-identical under it. `tradeable` is the
-#     question "what does this return if I can actually transact", and it should be
-#     one flag rather than a number somebody has to remember to pass.
+# The cap is opt-in because it changes the strategy being measured, unlike the row
+# rule in reports.py, which removes fills at prices that did not trade. It is passed
+# to backtest_exposure as an argument, never set as a module global, so it cannot
+# leak into a later in-process step.
 #
-# WHY THIS IS SEPARATE FROM THE DATA GUARDS
-#     The row rule (reports.py) corrects something that is
-#     WRONG: a fill at a price that did not trade. There is no version of the
-#     strategy that wanted it, so it applies unconditionally.
+# A buy is capped at `participation_cap` x the symbol's prior-20-session median
+# volume. The remainder stays in cash: it is not reallocated to the next name (that
+# would change selection) and not carried to the next session (the engine has no
+# order state).
 #
-#     The participation cap is different in kind. Nothing in the data is wrong when
-#     AIIL fills at 2,131% of its median volume -- the price is real and the date is
-#     real. What is wrong is that the backtest was never told it could not transact
-#     that size. Capping makes the number more REALISTIC, but it also changes what
-#     strategy is being measured, so it is opt-in.
-#
-# WHY THIS IS NOT A MODULE GLOBAL ON test_exposure
-#     settings.cadence records the hazard by file and line: rebal_cadence_sweep.py set
-#     portfolio.REBAL and never restored it, so every later in-process step would
-#     have backtested the wrong cadence with nothing to say so. The cap is recorded
-#     here and handed to backtest_exposure as an ARGUMENT. A parameter cannot leak
-#     into the next step; a global can, and once did.
-#
-# WHAT THE CAP MEANS
-#     A BUY is capped at `participation_cap` x the symbol's prior-20-session MEDIAN
-#     volume. Prior, so the cap never uses the day's own volume. Median rather than
-#     mean, because a single block trade should not licence a large fill.
-#
-#     THE REMAINDER STAYS IN CASH. It is not reallocated to the next name -- that
-#     would change SELECTION and make the cap a strategy redesign rather than a
-#     realism constraint -- and it is not carried to the next session, which would
-#     need an order-state concept the engine does not have.
-#
-#     Measured consequence, and it is the opposite of the obvious guess: capping
-#     INCREASES the mean number of names held and REDUCES cash-short skips. On the
-#     2026-10-10 data, research against tradeable, tax off, in the four v1 and v3 cells
-#     of the eight universes where the cap changes either count: smallcap250 v1 7.84 ->
-#     7.86 names and 120 -> 119 skips, smallcap250 v3 7.89 -> 7.89 and 119 -> 118,
-#     nifty500 v1 7.76 -> 7.77 and 109 -> 108, nifty500 v3 7.82 -> 7.84 and 109 -> 108.
-#     The cap partially relieves the funding defect rather than compounding it.
-#
-#     THAT DIRECTION HAS TWO SOURCES, NOT ONE. CORRECTED 2026-09-23. This paragraph
-#     used to end "...because the buy loop runs in score-descending order and
-#     shrinking an early oversized name frees cash for the tail it used to drop",
-#     naming one channel as the whole explanation. It predicted the right direction
-#     from an incomplete mechanism, which is worse than saying nothing: a correct
-#     prediction reads as confirmation and nobody looks again.
-#
-#     CHANNEL 2 -- THE TAIL. The buy loop runs in score-descending order, so
-#     shrinking an early oversized name frees cash for names further down that the
-#     loop used to drop. This is the one this paragraph named.
-#
-#     CHANNEL 3 -- AFFORDABILITY. The shrink does not free money for a LATER name; it
-#     brings THIS name inside the budget. A capped order can cost less than the cash
-#     on hand when the uncapped order cost more, so an order the research run refused
-#     for cash executes under the cap.
-#
-#         nifty100 v1, 2019-01-30. Both runs intend 3,373 VBL shares against a
-#         2,312-share prior-20-session median, 145.9% of it.
-#           research:  needs Rs 158,161, has Rs 109,926 -> cash short, no fill.
-#           tradeable: capped to 2,312 sh = Rs 108,410  -> BUYS.
-#         The research run never holds VBL that day. The capped run does, and that
-#         cell finishes AHEAD of its twin: CAGR 25.77 -> 25.88.
-#
-#     SO THE TRADEABLE PROFILE IS NOT A COST-ONLY TRANSFORM OF THE RESEARCH RUN. It
-#     changes which trades happen, in both directions. Measured over the full
-#     universe x arm grid on 2026-09-23 from runs of 2026-09-22: of 32 cells, 7
-#     diverge from their research twin; 3 of those 7 contain at least one channel-3
-#     bind, and 4 of the 16 binds across them are channel 3. One of the 7 finishes
-#     ahead. Channel 3 does NOT imply a gain -- two of the three cells carrying it
-#     finish behind. Those are counts on one date at the backtest's Rs 10,00,000, not
-#     properties of the cap.
-#
-#     THE REMAINDER RULE (channel 1) IS UNCHANGED BY ANY OF THIS. Nothing is
-#     reallocated and nothing is carried forward; channels 2 and 3 are both about
-#     cash that was already there.
-#
+# The tradeable profile is not a cost-only transform of the research run; it changes
+# which trades happen. Shrinking an early oversized order frees cash for names
+# further down the score-ordered buy loop, and it can also bring an order the
+# research run refused for cash inside the budget. Capping can therefore raise the
+# number of names held and the return of a cell.
 
 def participation_cap():
     """The cap as a fraction of prior-20-session median volume, or None.
@@ -1435,26 +1041,17 @@ def participation_cap():
 def cap_kwargs(u, vol20=None):
     """The participation-cap keywords for backtest_exposure on universe `u`.
 
-    {"participation_cap": None} under research; the cap plus vol20 -- the
-    prior-20-session median volume from the universe's own farm -- otherwise.
-    ALWAYS CARRIES THE CAP, EVEN WHEN None: backtest_exposure refuses to guess
-    which profile a caller meant.
+    {"participation_cap": None} under research; otherwise the cap plus vol20, the
+    prior-20-session median volume from the universe's own farm. The cap key is
+    always present, even when None: backtest_exposure refuses to guess which
+    profile a caller meant. Every engine builds these keywords here so they all
+    read the volume the same way.
 
-    ONE DEFINITION, 2026-09-23. v34_common (twice), engine_v2_final and
-    audit_step each built this dict by hand, and bh_lots_after_tax built it
-    without vol20, so `--tax on --profile tradeable` died at STEP 17h on every
-    universe. The engines and the audit must read the volume from the same place
-    by the same call, which is now true by construction.
-
-    THE IMPACT MODEL RIDES HERE TOO (settings.impact_axis, 2026-10-15). It needs the
-    same vol20, so every caller that honours the cap honours --impact. The key is
-    added only when --impact is non-zero, so a default call is unchanged; under
+    impact_k (settings.impact_axis) is added only when --impact is non-zero; under
     research a non-zero k is refused rather than dropped.
 
     `vol20`, when given, is a series this function returned earlier for the same
-    universe; it is reused instead of reading every price file again. Only a
-    caller that runs many settings on one universe (reports.py)
-    passes it.
+    universe and is reused instead of reading every price file again.
     """
     from settings import impact_axis as _imp
     cap = participation_cap()
@@ -1477,24 +1074,11 @@ def research_only(caller):
     """Declare that `caller` measures the research profile, and REFUSE if the run
     selected another one. Returns the research cap, which is None.
 
-    WHY A DECLARATION AND NOT JUST `participation_cap=None`. Thirteen measurement
-    tools passed `participation_cap()` and never passed the `vol20` the cap needs,
-    so under `tradeable` they would have measured research and labelled it
-    tradeable. They never did, but only because the profile axis cannot reach them
-    today: none is in PIPELINE_ORDER, none accepts --profile, none calls
-    set_selection, and no load-bearing module imports them. Verified 2026-09-15,
-    all four routes.
-
-    THOSE ARE PROPERTIES OF TODAY'S TREE, AND THE TREE IS BEING REWRITTEN. Safe by
-    construction lasts until someone adds a flag; safe by declaration lasts. A tool
-    that says `research_only(__name__)` and is later handed `--profile tradeable`
-    STOPS, and the message names it. A tool that merely passes None goes on quietly
-    measuring research under a tradeable label -- which is the whole defect, moved
-    one file along.
-
-    Use this ONLY where research is the intended measurement. A caller that should
-    honour the selected profile passes participation_cap() and the vol20 that goes
-    with it; see backtest_exposure's refusal.
+    A tool that passes no vol20 cannot apply the cap, so under `tradeable` it would
+    measure research under a tradeable label. Declaring it research-only makes it
+    stop instead. Use this only where research is the intended measurement; a
+    caller that should honour the selected profile passes participation_cap() and
+    the vol20 that goes with it.
     """
     if profile_axis.selected() != profile_axis.DEFAULT:
         raise SystemExit(
@@ -1511,22 +1095,9 @@ def research_only(caller):
 # ---------------------------------------------------------------------------
 # A NON-RESEARCH PROFILE IS UNGATED, AND MUST SAY SO WHEREVER IT PUBLISHES
 # ---------------------------------------------------------------------------
-# `--profile tradeable` could not complete until 2026-09-16; the input guard
-# blocked STEP 16. It completes now. THAT IS NOT THE SAME AS BEING VERIFIED, and
-# the distance between the two is exactly the kind a reader closes by accident:
-# a run that finishes, writes every artefact and exits 0 looks like a run that was
-# checked.
-#
-# IT HAS NEVER BEEN CHECKED. checks.STANDING_GATE's two tradeable cells are
-# [PARTIAL] and stop at STEP 10d/12b/15b; STEP 16 and STEP 17 had never executed
-# under this profile before 2026-09-16, and no cell compares what they produce
-# against anything. Until a gate cell exists, every tradeable number is a number
-# nothing has replayed.
-#
-# SO THE STATEMENT TRAVELS WITH THE NUMBERS, not just with the run: run.py banners
-# it at the start and end of a non-default-profile run, and v34_common writes it
-# into v34_params{SFX}.json. One definition here so the two cannot drift, and so
-# deleting the caveat is one edit that shows up in a diff rather than three.
+# No gate cell covers the tradeable profile, so a tradeable run that completes has
+# not been verified. run.py banners this notice at the start and end of a
+# non-default-profile run and it is written into the run's params JSON.
 UNGATED_NOTICE = (
     "UNGATED: no gate cell covers this profile. It completes end to end, which is "
     "not the same as being verified -- STEP 16 and STEP 17 first ran under it on "
@@ -1534,77 +1105,10 @@ UNGATED_NOTICE = (
     "numbers as checked."
 )
 
-# A TRADEABLE FILENAME DOES NOT MEAN THE CAP CHANGED ANYTHING. Measured 2026-09-20
-# at commit 7dd37d6, and the wording is deliberate: this is what the cap did on
-# those runs, not a property of the cap or of the universe.
-#
-# On midcap150 the cap fired on NO fill in either arm. daily_skipped_midcap150_v1_
-# tradeable.csv and daily_skipped_midcap150_tradeable.csv carry zero rows with
-# reason "participation cap" (n=850 and n=1006 fills). The highest participation
-# any fill reached was 0.709 of its prior-20-session median on v1 and 0.345 on v2,
-# against a cap of 1.00. All eight of {trades, skipped, holdings, summary} x {v1,
-# v2} are BYTE-IDENTICAL to their unsuffixed research twins.
-#
-# nifty100 was already recorded as inert in KNOWN_ISSUES.md. So as of this commit
-# neither published universe has a run in which the cap bound.
-#
-# THIS IS A DATED MEASUREMENT AND IT WILL ROT. It depends on the capital, the
-# universe and the data, all of which move. Re-measure by counting "participation
-# cap" rows in the run's own daily_skipped artefact; do not carry this sentence
-# forward on trust.
-# RE-MEASURED 2026-09-22, WITH THE SELL SIDE NOW CAPPED TOO. The notice below was
-# written when only BUYs were capped. Both sides are capped as of 2026-09-22, and
-# at cap=1.00 the cap still binds on NO fill of either universe on either side --
-# nifty100 954 fills, midcap150 973, zero rows with reason "participation cap"
-# (re-measured 2026-10-10 on that day's data delivery; the cap 1.00, k none row of
-# each v2 sweep CSV).
-# So the inertness above survived the sell side being added, and the
-# research/tradeable byte-identity it describes is a property of THE CAP VALUE,
-# not of the cap.
-#
-# AT cap=0.10 THE IDENTITY ENDS, BY DESIGN AND MEASURED (re-measured 2026-10-10 on
-# that day's data delivery; the cap 0.10, k none row of each v2 sweep CSV):
-#
-#     nifty100    2 BUY + 1 SELL binds of 955 fills    CAGR 21.82 -> 21.65  (-0.17)
-#     midcap150  10 BUY + 5 SELL binds of 978 fills    CAGR 33.74 -> 33.10  (-0.64)
-#
-# A tradeable artefact that differs from its research twin is then the cap doing
-# its job, not a regression. Anything reading the notice below as "tradeable always
-# equals research" is reading a statement about 1.00.
-#
-# The full grid, with per-cell bind counts and the cap/slippage split, is
-# diagnostics/impact_sweep_{universe}_{arm}.csv from reports.py.
-# CAP_INERT_NOTICE WAS A STORED CLAIM AND IS GONE. SUPERSEDED 2026-09-22.
-#
-# IT READ, VERBATIM:
-#
-#     "CAP DID NOT BIND: measured 2026-09-20 at commit 7dd37d6, the participation
-#     cap fired on no fill of midcap150 v1 (n=850) or v2 (n=1006) -- zero rows with
-#     reason 'participation cap' in the run's daily_skipped artefact, highest
-#     participation 0.709 and 0.345 against a cap of 1.00 -- and every midcap150
-#     tradeable artefact is byte-identical to its research twin. nifty100 is
-#     recorded inert too. These are not capped results; they are research results
-#     under a tradeable filename. Count the 'participation cap' rows in THIS run's
-#     daily_skipped artefact before repeating that."
-#
-# WHY IT WAS REMOVED RATHER THAN EDITED. On 2026-09-22 six tradeable cells were
-# run in which the cap DID bind -- nifty500 v1 and v3, midcap100 v1 and v3,
-# smallcap250 v1 and v3 -- and this banner printed "CAP DID NOT BIND" over every
-# one of them. Its last sentence told the reader to count the rows themselves,
-# which is honest and is not what a reader takes from a headline in exclamation
-# marks.
-#
-# THIS IS THE STALE-ASSERTION CLASS, THIRD INSTANCE. gate_compare's register
-# described its cells as cap-binding after they stopped being so, and this notice
-# was itself written to correct that. A measurement about two universes, stored as
-# a sentence, printed over runs of universes it never measured, is the same defect
-# one turn later. The cure is not a better sentence: a banner that can be wrong
-# about the run it heads must not be a stored claim at all.
-#
-# WHAT REPLACED IT: cap_report() below, which reads THIS run's own daily_skipped
-# artefacts and reports what they contain. The one thing still stored is
-# UNGATED_NOTICE, which is a property of the tree -- no gate cell covers this
-# profile -- and not a measurement of any run.
+# Whether the cap bound on a run depends on the cap value, capital, universe and
+# data; at cap=1.00 it often binds on no fill, and the tradeable artefacts then equal
+# their research twins. Do not store a claim about it: cap_report counts it from
+# the run's own daily_skipped artefacts.
 
 
 def cap_report(cells):
@@ -1612,10 +1116,8 @@ def cap_report(cells):
 
     `cells` is an iterable of (universe_tag, arm_name). Returns a list of lines.
 
-    NOTHING HERE IS STORED. Every number is counted out of the
-    daily_skipped_<artefact_tag>.csv this run just wrote. A cell whose
-    artefact is absent is reported absent rather than assumed inert -- that is the
-    distinction the notice this replaces could not make.
+    Every number is counted from the daily_skipped_<artefact_tag>.csv this run
+    wrote. A cell whose artefact is absent is reported absent, not inert.
     """
     import csv
     from pathlib import Path
@@ -1624,12 +1126,8 @@ def cap_report(cells):
     if profile_axis.is_default():
         return []
     out, total, unread = [], 0, 0
-    # THE FILE IS NAMED BY THE WRITER'S RULE, backtest_runs.artefact_tag, since
-    # 2026-09-26. It was composed here from the profile alone, so a --tax on
-    # (or non-default cadence) run counted the tax-off, default-cadence file of
-    # an earlier run: on 2026-09-26 the tax-on tradeable banner reported
-    # smallcap250 v1 5 capped fills, read from a 2026-09-22 file, where the
-    # run's own file holds 4.
+    # The file name must come from the writer's rule, backtest_runs.artefact_tag,
+    # so every axis (tax, cadence, ...) is in it, not only the profile.
     import sys as _sys
     _res = str(Path(__file__).resolve().parent / "results")
     if _res not in _sys.path:
@@ -1670,13 +1168,12 @@ def gate_status():
 
 
 # ======================================================================================
-# CAPACITY. From capacity.py (moved 2026-11-27).
+# CAPACITY
 # ======================================================================================
-# capacity -- can the universe absorb the orders a run sent? One definition.
-#
-# Measured after a run from its own artefacts and the universe's raw price files; it
-# changes no results file. run.py prints it into run.log and RUN.txt, and
-# dashboard.py puts it in each run's "capacity" block.
+# Can the universe absorb the orders a run sent? Measured after a run from its own
+# artefacts and the universe's raw price files; it changes no results file. run.py
+# prints it into run.log and RUN.txt, and dashboard.py puts it in each run's
+# "capacity" block.
 #
 #     order % ADV   each buy fill's value (qty x fill price) as a percent of the
 #                   stock's average traded value (close x volume) over the 20
@@ -1690,11 +1187,9 @@ def gate_status():
 #                   daily_skipped, (wanted - capped) shares at that day's close, over
 #                   that plus every buy fill's value
 #
-# WHY NSE ROWS ONLY. The supplier's price files mix NSE and BSE rows day by day, and a
-# BSE row's volume is BSE's alone, a small fraction of NSE's for most names
-# (KNOWN_ISSUES.md, "The price files mix NSE and BSE rows"). The engine, the
-# participation cap and the model features still read every row; only this measure
-# leaves the BSE rows out.
+# NSE rows only because the supplier's price files mix NSE and BSE rows, and a BSE
+# row's volume is BSE's alone. The engine, the participation cap and the model
+# features still read every row.
 #
 # A WARNING is given when any threshold below is passed. They say when the run's
 # fills are large next to what the stock trades, which no profile prices in full: the

@@ -5,20 +5,16 @@ installed_versions.txt is its `pip freeze`). scipy==1.18.1 and
 nautilus_trader==1.229.0 have no release for 3.11, so on 3.11 pip installs
 nothing and the failure surfaces later as an unrelated ImportError.
 
-Call require() before any third-party import. This module imports only the
-standard library so that it runs on the interpreter it is meant to reject.
+Call require() and require_drive() before any third-party import. This module
+imports only the standard library so that it runs on the interpreter or
+environment it is meant to reject.
 
-THE DRIVE CHECK, require_drive(), was environment_check.py until 2026-10-18 (the
-file last exists at aebf1da; its require() is renamed so the two do not collide):
-
-    macOS writes a "._" AppleDouble file beside every file it copies to an exFAT or
-    FAT drive. Inside site-packages those files break installed packages, so a venv
-    there fails later with an unrelated import or decode error. The repository
-    itself may sit on such a drive: every directory listing in the code skips "._"
-    files (settings.list_dir), so that is reported as a note and the run continues.
-
-    Call require_drive() before any third-party import. Standard library only, so it
-    runs on an environment too broken to import pandas.
+require_drive(): macOS writes a "._" AppleDouble file beside every file it copies
+to an exFAT or FAT drive. Inside site-packages those files break installed
+packages, so a venv there fails later with an unrelated import or decode error.
+The repository itself may sit on such a drive, since every directory listing in
+the code skips "._" files (settings.list_dir); that case prints a note and the
+run continues.
 """
 import os
 import re

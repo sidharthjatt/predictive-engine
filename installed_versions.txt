@@ -2,7 +2,6 @@ click==8.5.0
 cloudpickle==3.1.2
 contourpy==1.4.0
 cycler==0.12.1
-et_xmlfile==2.0.0
 fonttools==4.65.0
 fsspec==2026.2.0
 joblib==1.6.0
@@ -13,7 +12,6 @@ msgspec==0.21.1
 narwhals==2.26.0
 nautilus_trader==1.229.0
 numpy==2.2.6
-openpyxl==3.1.5
 packaging==26.3
 pandas==2.3.3
 pillow==12.3.0

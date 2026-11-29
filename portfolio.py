@@ -25,55 +25,28 @@ import pandas as pd
 import costs        # the tax RULES; this file owns the cash
 import market_data
 import settings            # the run's execution-realism profile
-from costs import calc_tc  # the one copy; see costs.py
-# SLIPPAGE comes from costs.py, which is the only definition. It was
-# written out in seven files until 2026-09-22; these engines are
-# cross-checked against each other, so a value changed in one and not the
-# rest surfaces as a reconciliation failure elsewhere, not as a wrong
-# number here. Value unchanged at 0.0015.
+from costs import calc_tc
+# SLIPPAGE has one definition, in costs.py. Do not redefine it here: the engines
+# are cross-checked against each other, so a local copy that drifts shows up as a
+# reconciliation failure elsewhere, not as a wrong number here.
 from costs import SLIPPAGE
 from settings import capital_axis as _capital_axis
 
 
 # ======================================================================================
-# ARMS: WHAT AN ARM IS, THE DRAWDOWN-STOP SEAL, WHAT A RUN SELECTED. From arms/registry.py (moved 2026-11-27).
+# ARMS: WHAT AN ARM IS, THE DRAWDOWN-STOP SEAL, WHAT A RUN SELECTED.
 # ======================================================================================
-# arms registry -- the single definition of what an ARM is.
-# ============================================================
+# An arm is a pair of backtest_exposure keyword arguments (mode, sizing), named once
+# here so no caller invents its own spelling of v1..v4.
 #
-# WHY THIS IS SHORT, AND WHY IT STILL EARNS A FILE
-#     Unlike universes, the arms were never duplicated: they are two keyword
-#     arguments to `portfolio.backtest_exposure`, and backtest_runs.py already
-#     assembles the four named combinations in one place. There is no nineteen-way
-#     duplication to collapse here.
+# v5 and v6 are v1 and v3 plus the drawdown stop. They live in STOP_ARMS, not ARMS:
+# ARMS stays the core four that `--arm all`, the full-selection test and the
+# canonical v34_* files iterate. A stop arm is selected by name and writes
+# companion v34_stop_* files.
 #
-#     What IS scattered is the NAMING. "v1".."v4" appear as label strings in
-#     v34_common, as a list of pairs in verify_v34_arms, and as column names in
-#     v34_equity.csv -- and those three did not agree.
-#
-#     Until 2026-09-04 checks.ARMS listed only SIZING, pairing v1 with v2
-#     and v3 with v4, because the Nautilus port had no exposure mode at all and
-#     always ran at breadth: its "four arms" were two configurations run twice. The
-#     port now takes mode, so the four arms are four arms and this module is the one
-#     definition all of them read.
-#
-#     This module names the four arms once, in terms of the two parameters that
-#     actually produce them, so a caller cannot invent a fifth spelling.
-#
-# NOTHING HERE CHANGES BEHAVIOUR. The values are exactly those v34_common passes.
-#
-# THE STOP ARMS, v5 AND v6 (2026-10-02, experiments/DRAWDOWN_STOP_PREREG.txt).
-#     v5 is v1 plus the drawdown stop and v6 is v3 plus the stop. They live in
-#     STOP_ARMS, not in ARMS. ARMS stays the core four: everything that iterates it,
-#     `--arm all`, the full-selection test and the canonical v34_* files see exactly
-#     what they saw before. A stop arm is selected by name and writes companion
-#     v34_stop_* files. They join the core set only if the measurement accepts them.
-#
-#     THE STOP IS SEALED until the band file of the pre-registration is committed:
-#     Arm.kwargs raises for a stop arm, and portfolio.StopState refuses
-#     the registered threshold however it was passed, so no engine, port or audit
-#     can run one at that threshold before then. One thing passes the seal: the test
-#     fixture below, which replaces the threshold and is never a result.
+# THE STOP IS SEALED until the band file is committed: Arm.kwargs raises for a stop
+# arm and StopState refuses the registered threshold however it was passed. Only
+# the test fixture below passes the seal, and a fixture run is never a result.
 
 _ROOT = Path(__file__).resolve().parent
 
@@ -98,8 +71,8 @@ BAND_FILE = _ROOT / "experiments" / "DRAWDOWN_STOP_BAND.csv"
 
 # THE TEST FIXTURE. A threshold in (0, 1] given in this environment variable
 # replaces the registered one for every stop arm in the process and its children.
-# It exists for the gates of stage 3 (0.01 to force exits, 1.0 to force none) and
-# for nothing else: a run under it is a test of the wiring, never a result.
+# It is for wiring tests (0.01 forces exits, 1.0 forces none); a run under it is
+# never a result.
 FIXTURE_ENV = "DRAWDOWN_STOP_FIXTURE"
 
 
@@ -133,9 +106,9 @@ def stop_sealed():
 def require_unsealed(stop):
     """Refuse to run the registered stop while it is sealed.
 
-    Called by portfolio.StopState for every stop any loop runs -- the
-    engine, the reference copy and the port -- so the seal holds however the stop
-    was obtained, not only through Arm.kwargs. A fixture threshold passes; the
+    Called by StopState for every stop any loop runs (engine, reference copy,
+    port), so the seal holds however the stop was obtained, not only through
+    Arm.kwargs. A fixture threshold passes; the
     registered threshold passes only once BAND_FILE is tracked.
     """
     if stop.threshold != REGISTERED_STOP.threshold:
@@ -143,8 +116,7 @@ def require_unsealed(stop):
     if stop_sealed():
         raise StopSealed(
             "the drawdown stop is sealed: no run at the registered threshold before "
-            f"{BAND_FILE.relative_to(_ROOT)} is committed "
-            "(experiments/DRAWDOWN_STOP_PREREG.txt, SEALING)")
+            f"{BAND_FILE.relative_to(_ROOT)} is committed")
 
 
 def stop_in_force(stop):
@@ -156,8 +128,7 @@ def stop_in_force(stop):
     if stop_sealed():
         raise StopSealed(
             "the drawdown stop is sealed: no v5 or v6 run at the registered "
-            f"threshold before {BAND_FILE.relative_to(_ROOT)} is committed "
-            "(experiments/DRAWDOWN_STOP_PREREG.txt, SEALING). For a wiring test "
+            f"threshold before {BAND_FILE.relative_to(_ROOT)} is committed. For a wiring test "
             f"set {FIXTURE_ENV}=0.01; such a run is never a result.")
     return stop
 
@@ -166,9 +137,9 @@ def stop_in_force(stop):
 class Arm:
     """One arm = one (exposure mode, sizing rule) pair, optionally with the stop.
 
-    `mode` and `sizing` are passed straight to portfolio.backtest_exposure:
-        mode   -- "none" (always 100% invested) | "breadth" (scale by breadth)
-                  the function also accepts "const", which no named arm uses.
+    `mode` and `sizing` are passed straight to backtest_exposure:
+        mode   -- "none" (always 100% invested) | "breadth" (scale by breadth);
+                  "const" is also accepted but no named arm uses it.
         sizing -- "invvol" (w = 1/vol) | "provol" (w = vol) | "equal"
     `stop` is None for the core four. For v5 and v6 it is REGISTERED_STOP and
     `parent` names the core arm the stop is added to.
@@ -185,7 +156,7 @@ class Arm:
     def kwargs(self):
         """What to hand backtest_exposure for this arm.
 
-        The core four get exactly {"mode", "sizing"}, as before. A stop arm adds
+        The core four get exactly {"mode", "sizing"}. A stop arm adds
         drawdown_stop, resolved through the seal and the fixture.
         """
         kw = {"mode": self.mode, "sizing": self.sizing}
@@ -225,22 +196,13 @@ SHIPPING = [ARMS["v1"], ARMS["v2"]]
 # ---------------------------------------------------------------------------
 # WHAT THIS RUN SELECTED -- the same distinction settings.py draws.
 # ---------------------------------------------------------------------------
-# ARMS answers "which arms exist". A run answers "which arms did the caller ask
-# for". run_v34 conflated the two: it computed and wrote all four unconditionally,
-# so `--arm v1,v3` still produced a v34_comparison.csv with v2 and v4 rows in it.
+# ARMS answers "which arms exist"; the selection answers "which arms did the
+# caller ask for". The default is the core four.
 #
-# THE DEFAULT IS ALL FOUR, which is exactly what run_v34 saw before this existed,
-# so a full run and any standalone import behave as they always did.
-#
-# WHY THIS IS NOT THE WHOLE STORY, AND THAT IS DELIBERATE. v1 and v2 are not only
-# measurement arms: they are the SHIPPING strategy and its control, computed by
-# each engine and written as the `strategy` and `baseline_invvol` COLUMNS of
-# v2FINAL_equity.csv. The daily audit trail asserts against that file, and the
-# combined, fair-comparison and summary outputs read those two columns and know
-# nothing of v3/v4. Selection therefore reaches the v34 MEASUREMENT artefacts and
-# the per-arm run directories; making v2FINAL_* arm-aware means restructuring it
-# into per-arm columns and re-baselining the seven identity gates, which is its
-# own step. See KNOWN_ISSUES.md.
+# Selection reaches the v34 measurement artefacts and the per-arm run directories
+# only. v1 and v2 are also the shipping strategy and its control, written as the
+# `strategy` and `baseline_invvol` columns of v2FINAL_equity.csv, which the audit
+# trail and the combined outputs read regardless of selection.
 _SELECTED = None
 
 
@@ -273,11 +235,6 @@ def selected():
     return [ALL_ARMS[n] for n in selected_names()]
 
 
-def selected_core():
-    """The selected arms that are in the core set, as Arm objects."""
-    return [a for a in selected() if a.name in ARMS]
-
-
 def selected_stop():
     """The selected stop arms, as Arm objects."""
     return [a for a in selected() if a.name in STOP_ARMS]
@@ -296,12 +253,9 @@ def stop_selection_suffix(names=None):
 def is_full_selection(names=None):
     """True when every one of the four arms is in play.
 
-    THE CANONICAL v34_* ARTEFACTS ARE WRITTEN ONLY ON A FULL SELECTION, and this
-    is the predicate that decides it. v34_comparison.csv is the four-arm table
-    that seven identity gates read -- six of them assert on its v2 row -- so
-    overwriting it with a two-arm subset would leave those gates comparing against
-    a table that no longer contains their reference, and they would find out later
-    and elsewhere. A subset writes its own selection-named files instead.
+    The canonical v34_* artefacts are written only on a full selection, decided
+    here. v34_comparison.csv is the four-arm table the identity gates read, so a
+    subset must not overwrite it; a subset writes selection-named files instead.
     """
     n = selected_names() if names is None else [
         a.name if hasattr(a, "name") else a for a in names]
@@ -328,28 +282,18 @@ def get(name):
 # ---------------------------------------------------------------------------
 # READING AN ARM'S CURVE OUT OF v2FINAL_equity.csv
 # ---------------------------------------------------------------------------
-# That file was written with columns named for what a curve was FOR, not for
-# which arm it IS: `strategy` is v2 and `baseline_invvol` is v1. Nothing could
-# ask it for v3 or v4, because those names have no slot. The live engines now
-# also write the arm-keyed names (Arm.equity_column), and every reader goes
-# through equity_series() below.
-#
-# THE RETIRED UNIVERSES (deleted 2026-09-11) WROTE ONLY THE OLD NAMES: their
-# engines were those universes' provenance and were never modified. So the lookup
-# tries the arm-keyed name and falls back to the legacy one. That fallback is not
-# a transition shim to be deleted later -- it is how a frozen universe's file is
-# read, permanently.
+# The file carries arm-keyed columns (Arm.equity_column) and the legacy names
+# `strategy` (v2) and `baseline_invvol` (v1). Frozen universes wrote only the
+# legacy names, so equity_series() tries the arm-keyed name first and falls back.
+# The fallback is permanent, not a transition shim.
 LEGACY_EQUITY_COLUMN = {"v1": "baseline_invvol", "v2": "strategy"}
 
 
 def suffix(names):
     """"_v1_v3" for any set of arms, INCLUDING the full four.
 
-    NOT selection_suffix(). That one is empty for a full selection because it
-    names the CANONICAL v34 artefacts, which only a four-arm run may write. This
-    one always names what is on the figure, because a chart drawn over all four
-    arms is an additional file sitting beside the published two-arm one and needs
-    a name of its own.
+    Unlike selection_suffix(), which is empty for a full selection, this always
+    names the arms, so a four-arm chart gets a file name of its own.
     """
     n = {a.name if hasattr(a, "name") else a for a in names}
     return "_" + "_".join(x for x in ALL_ARMS if x in n)
@@ -358,10 +302,8 @@ def suffix(names):
 def equity_series(df, arm):
     """One arm's equity curve from a v2FINAL_equity.csv frame, or None.
 
-    None means "this file does not carry that arm" -- asking a frozen universe
-    for v3 is a legitimate question with the answer "there isn't one", and the
-    caller decides whether that is a skip or an error. Raising here would make
-    every caller wrap it in a try.
+    None means the file does not carry that arm (a frozen universe has no v3);
+    the caller decides whether that is a skip or an error.
     """
     name = arm.name if hasattr(arm, "name") else arm
     if name not in ALL_ARMS:
@@ -381,10 +323,8 @@ _STOP_BY_PARAMS = {(a.mode, a.sizing): a for a in STOP_ARMS.values()}
 def by_params(mode, sizing):
     """The named arm for a (mode, sizing) pair, or None if it is not one of the four.
 
-    backtest_exposure accepts a mode ("const") and a sizing
-    ("equal") that no named arm uses, so this is deliberately partial: a caller that
-    needs a name for an unnamed combination should say so in its own terms rather
-    than have one invented here. See path_segment().
+    Deliberately partial: backtest_exposure accepts "const" and "equal", which no
+    named arm uses. path_segment() names any combination.
     """
     return _BY_PARAMS.get((mode, sizing))
 
@@ -392,12 +332,8 @@ def by_params(mode, sizing):
 def path_segment(mode, sizing, drawdown_stop=None):
     """A filesystem-safe directory name identifying one (mode, sizing) combination.
 
-    A named arm gives its name -- "v3". Anything else gives "{mode}-{sizing}", which
-    is still unique and still readable, so an exploratory combination writes beside
-    the four named ones instead of into one of them. This is total by design: the
-    point of the segment is that two different configurations cannot land in the
-    same directory, and raising on the unnamed case would just push the collision
-    back to whichever caller shrugged and passed a constant.
+    A named arm gives its name ("v3"); anything else gives "{mode}-{sizing}", so
+    two different configurations never share a directory.
     """
     if drawdown_stop is not None:
         a = _STOP_BY_PARAMS.get((mode, sizing))
@@ -407,32 +343,24 @@ def path_segment(mode, sizing, drawdown_stop=None):
 
 
 # ======================================================================================
-# THE BUY-SHORTFALL RULE: TRIM OR REFUSE A BUY CASH CANNOT PAY FOR. From buy_shortfall.py (moved 2026-11-27).
+# THE BUY-SHORTFALL RULE: TRIM OR REFUSE A BUY CASH CANNOT PAY FOR.
 # ======================================================================================
-# buy_shortfall -- what a buy does when cash cannot pay for all of it.
-#
 #     trim    (default, settings.BUY_SHORTFALL) the buy is cut to the largest whole
 #             quantity q with q x fill price + charges(q) <= the cash the rule
 #             allows, and goes ahead only if q is at least MIN_FILL_PCT of the
 #             wanted quantity. Below that, or at q = 0, it is refused.
-#     refuse  the buy is refused whole, the rule before 2026-10-27.
+#     refuse  the buy is refused whole.
 #
-# Every buy that sizes against cash goes through trim() below: the engine
-# (portfolio.py), the reference copy nt_verify re-runs
-# (checks.py nt_attribution) and the Nautilus port (nautilus_port.py nt_strategy).
-# The drawdown-limit top-up keeps its own rule and does not use it.
+# Every buy that sizes against cash goes through trim(): the engine, the reference
+# copy in checks.nt_attribution and the Nautilus port. The drawdown-limit top-up
+# keeps its own rule.
 #
-# The selection (trim or refuse) is settings.shortfall_axis, the twelfth axis in
-# settings.AXES. The suffix is "" at the default trim, so the canonical names hold
-# trimmed runs; refuse is "_refuse" after every other suffix and "@refuse" in
-# directory segments.
+# The selection is settings.shortfall_axis. The suffix is "" at the default trim;
+# refuse is "_refuse" after every other suffix and "@refuse" in directory segments.
 
 # THE MINIMUM FILL, a fixed constant and not a run setting. A trimmed buy of
-# fewer than half the wanted shares is refused. Without it, trim left stubs of
-# one or a few shares that the rule against resizing held names then kept at
-# that size while the name stayed a target: on nifty100 tax off, 21 of v1's
-# and 21 of v3's 88 trimmed holdings were still held as a target at a later
-# rebalance, measured 2026-10-27.
+# fewer than half the wanted shares is refused. Without it, trim leaves stubs of
+# a few shares that the no-resize rule for held names then keeps at that size.
 MIN_FILL_PCT = 50
 
 # The reason a buy refused by the minimum is logged under.
@@ -468,16 +396,10 @@ def largest_fit(q_wanted, cash_allowed, price_at, charges):
     charges(price, q) is the rupee charge for that leg. A buy of q costs
     q x price_at(q) + charges(price_at(q), q).
 
-    That cost rises strictly with q: the price is non-decreasing in q, and every
-    charge component is a rounded (to the rupee or the paisa, half up) multiple
-    of the notional, so non-decreasing in it. So the largest q that fits is found
-    by starting at an upper bound and stepping down one share at a time until the
-    cost fits; the rounding of the charges decides the last step or two. The
-    bound is q_wanted, or one more than floor(cash_allowed / price_at(1)) if that
-    is smaller: no q above cash_allowed / price_at(1) can fit, since price_at(q)
-    >= price_at(1), and the one share more covers a floating-point floor that
-    lands one short (0.25 // 0.05 is 4.0, though five shares at Rs 0.05 cost
-    exactly Rs 0.25).
+    That cost rises strictly with q (price and rounded charges are both
+    non-decreasing), so the search steps down one share at a time from an upper
+    bound: q_wanted, or floor(cash_allowed / price_at(1)) + 1 if smaller. The +1
+    covers a floating-point floor that lands one short (0.25 // 0.05 is 4.0).
 
     Returns q = 0 (price and charges of the wanted quantity) when not even one
     share fits, or when cash_allowed is not positive.
@@ -497,9 +419,9 @@ def largest_fit(q_wanted, cash_allowed, price_at, charges):
 
 
 # ======================================================================================
-# THE DRAWDOWN-LIMIT OVERLAY. From results/drawdown_overlay.py (moved 2026-11-27).
+# THE DRAWDOWN-LIMIT OVERLAY.
 # ======================================================================================
-# drawdown_overlay -- the drawdown-limit axis (settings.dd_axis) as one state class.
+# The drawdown-limit axis (settings.dd_axis) as one state class.
 #
 # THE RULE. At each close, with W the close equity and M its all-time peak since
 # the start of the run (never reset):
@@ -519,29 +441,22 @@ def largest_fit(q_wanted, cash_allowed, price_at, charges):
 # the arm chose to hold (v2/v4 breadth, cash-short residuals). The trim flag clears
 # once the book is back within SNAP of the arm's own level, 0.98 A.
 #
-# TRADES. The order is placed at the close and filled at the next open. Each held
-# name is resized by the same ratio r = target / x: floor(shares * (1 - r)) sold,
-# or floor(shares * (r - 1)) bought. Quantities are fixed at the close; prices are
-# the next open's. The caller fills them after the arm's own orders that morning,
-# through its normal slippage, charges, participation cap and tax ledger, and skips
-# a name the arm or a forced exit has already sold. Entrants bought that morning
-# are sized at min(E, A) instead of A, so they are not bought full and trimmed the
-# same morning (entry_factor).
+# TRADES. Ordered at the close, filled at the next open after the arm's own orders,
+# through the caller's normal slippage, charges, participation cap and tax ledger.
+# Each held name is resized by r = target / x (floor(shares * |1 - r|) shares).
+# Entrants that morning are sized at min(E, A) so they are not bought full and
+# trimmed the same morning (entry_factor).
 #
-# NO MULTIPLIER IS CARRIED BETWEEN DAYS. The first version tracked a multiplier k of
-# the arm's book and inferred the arm's own exposure as x / k. Prices move the
-# invested fraction without a trade, so that inference drifted: on a synthetic
-# recovery k stayed at 0.79 with the book 99.9% invested. Every decision now reads
-# the actual book.
+# No multiplier is carried between days: prices move the invested fraction without
+# a trade, so every decision reads the actual book.
 #
-# ONE CLASS, THREE LOOPS: portfolio.backtest_exposure,
-# checks.nt_attribution_run and nautilus_port.PredictiveEngineStrategy.
-# This file decides; the callers own cash, holdings and fills.
+# Called by backtest_exposure, checks.nt_attribution_run and
+# nautilus_port.PredictiveEngineStrategy; the callers own cash, holdings and fills.
 #
 # Exploratory: no result with the axis on has been validated.
 
 SNAP = 0.01       # 1 point of the portfolio: the minimum move back to full once E is 1
-HAIRCUT = 0.98    # the arm's own haircut on invest_value (test_exposure, nt_strategy)
+HAIRCUT = 0.98    # the arm's own haircut on invest_value
 
 
 class OverlayState:
@@ -569,11 +484,9 @@ class OverlayState:
             return F
         C = W - (1.0 - L) * self.peak
         raw = m * C / W
-        # AT A PEAK m * C / W IS m * L, WHICH IS 1 AT THE DEFAULT m = 1 / L, but in
-        # floating point it lands a rounding error above or below 1 depending on W.
-        # The two sides of nt_verify carry W a few rupees apart, so one read E = 1
-        # (the snap back to full) and the other 0.9999999999 (the band), and their
-        # books parted on nifty50 v1 on 2019-03-14. Within 1e-9 of 1 is 1.
+        # At a peak m * C / W is 1 at the default m = 1 / L, but in floating point
+        # it lands just above or below 1. The two sides of nt_verify carry W a few
+        # rupees apart, so without this snap one reads E = 1 and the other the band.
         if abs(raw - 1.0) < 1e-9:
             raw = 1.0
         return max(F, min(1.0, raw))
@@ -622,7 +535,7 @@ class OverlayState:
         elif self.cut and x >= HAIRCUT * arm_expo - SNAP:
             # Restored to the arm's own level, not merely to the overlay's target:
             # right after a trim the book sits at its target, and clearing the flag
-            # there stopped every later top-up.
+            # there would stop every later top-up.
             self.cut = False
         if kind is None or last:
             return None
@@ -697,19 +610,14 @@ EVENT_COLUMNS = ["date", "event", "equity", "peak", "drawdown_pct", "limit_expos
 
 
 # ======================================================================================
-# THE DRAWDOWN STOP OF v5 AND v6. From results/drawdown_stop.py (moved 2026-11-27).
+# THE DRAWDOWN STOP OF v5 AND v6.
 # ======================================================================================
-# drawdown_stop -- the drawdown stop of v5 and v6, as one state machine.
-#
-# experiments/DRAWDOWN_STOP_PREREG.txt states the rule. This file is the only
-# implementation of it. Three loops call it, each at the same four points of its
-# trading day:
-#     portfolio.backtest_exposure   the engine every published arm runs
-#     checks.nt_attribution_run               the reference copy nt_verify compares with
-#     nautilus_port.PredictiveEngineStrategy   the port
-# The caller owns its orders, cash and holdings. This class only decides when the
-# arm must sell everything, when it may place its normal order again, and when the
-# peak resets, and it writes down why.
+# The only implementation of the stop. Three loops call it at the same four points
+# of their trading day: backtest_exposure, checks.nt_attribution_run (the reference
+# copy nt_verify compares with) and nautilus_port.PredictiveEngineStrategy.
+# The caller owns its orders, cash and holdings. This class decides when the arm
+# must sell everything, when it may order again, and when the peak resets, and
+# records why.
 #
 # STATES
 #     IN           the running peak of close equity is updated each close. A close at
@@ -865,68 +773,34 @@ class StopState:
 
 
 # ======================================================================================
-# RANKING, SIZING, BUY AND SELL DECISIONS AND THE DAILY LOOP. From results/test_exposure.py (moved 2026-11-27).
+# RANKING, SIZING, BUY AND SELL DECISIONS AND THE DAILY LOOP.
 # ======================================================================================
-# test_exposure -- Crash protection via MARKET-LEVEL exposure scaling
-#
-# PROBLEM: the model produces a relative rank. In a crash it ranks the stock that is
-# falling least at number one, and the strategy buys it -- even though that stock is
-# also down 25%.
-#
-# WHAT FAILED BEFORE: the absolute gate (blocking individual stocks killed the
-# mean-reversion edge, Sharpe 1.03 -> 0.76), and the slope regime rule (lagging,
-# 14 fires with 4 correct).
-#
-# THIS APPROACH works at market level and never blocks an individual stock:
-#   A. BREADTH: invest the fraction of capital equal to the fraction of stocks with
-#      positive momentum; hold the rest in cash. In a crash breadth falls and cash
-#      rises, while good stocks are still bought.
-#   B. CONST: a fixed exposure, the control breadth is compared against.
-#
-# The vol-target and min(breadth, vol-target) modes were removed on 2026-10-22: their
-# target was the median portfolio vol over the whole backtest window, a value no
-# decision could know on its own date, and no arm used them.
-#
-# The experiment's own main(), which read a fixed /tmp/v5_expanding.csv from a
-# retired universe and wrote into results/metrics/, was removed on 2026-09-27;
-# nothing called it. What remains is backtest_exposure, the engine every arm runs.
+# Crash protection by market-level exposure scaling. The model's rank is relative:
+# in a crash it still ranks the least-falling stock first. Exposure is therefore
+# scaled at market level and no individual stock is ever blocked:
+#   breadth  invest the fraction of capital equal to the fraction of stocks with
+#            positive 20-day momentum; hold the rest in cash.
+#   const    a fixed exposure, the control breadth is compared against.
 
 warnings.filterwarnings("ignore")
 
 REBAL, VOL_WIN = 20, 60
-# SELECTION -- imported from settings.py, the single definition.
 TOP_N, BUFFER = settings.TOP_N, settings.BUFFER
 _THIN_WARNED = set()      # see the len(s_) < TOP_N branch in backtest_exposure
-# THE DEFAULT, defined once in settings.capital_axis. A run's capital is
-# capital_axis.selected(); this name stays for callers that want the default.
+# The default only; a run's capital is capital_axis.selected().
 START_CAPITAL = _capital_axis.DEFAULT
 CASH_YIELD = 0.0        # no yield assumed on idle cash
-# BACKTEST WINDOW -- imported from settings.py, the single definition.
-# Date-based and inclusive. The old year cut (BT_START, BT_END = 2019, 2026)
-# ran to 2026-06-08, six trading days beyond this window.
 M = settings.METRICS_DIR
 
 
-# THE CAP HAS NO DEFAULT, DELIBERATELY. `participation_cap=None` used to be the
-# signature default, so a caller that simply forgot it silently got `research`
-# behaviour -- an uncapped fill -- and nothing in the output said which profile
-# produced the number. None is still a legal VALUE (it is what `research`
+# participation_cap has no default, so a caller cannot get the uncapped `research`
+# behaviour by forgetting it. None is still a legal value (what `research`
 # resolves to); what is refused is not saying which.
 _CAP_REQUIRED = object()
 
-# AND THE CAP'S DATA HAS NO SILENT DEFAULT EITHER. `vol20=None` was the signature
-# default from the day the cap was added, so a caller could pass the cap, satisfy
-# _CAP_REQUIRED, and still be refused the cap by the `vol20 is not None` test three
-# hundred lines below -- silently, with the run reporting the selected profile in
-# every filename and every header.
-#
-# THAT IS THE EXACT FAILURE _CAP_REQUIRED WAS BUILT TO ABOLISH, and it abolished
-# half of it. Measured 2026-09-15: backtest_runs.py passed the cap and no
-# vol20, so every `--profile tradeable` audit of midcap150 replayed the RESEARCH
-# strategy and reconciled it against the TRADEABLE curve -- reported as
-# "v1 MISMATCH Rs 3,851,027.09", which is the cap's whole effect to the paisa.
-# Thirteen further callers had the same pairing and were saved only by the profile
-# axis being unable to reach them.
+# vol20 has no silent default either: the cap applies only where vol20 has a
+# median, so a cap passed without vol20 would silently measure the research
+# strategy under a tradeable label.
 _VOL20_REQUIRED = object()
 
 # dd_overlay's default: read dd_axis.selected() at call time. A sentinel rather
@@ -940,12 +814,10 @@ _FIXED_FROM_SELECTION = object()
 def breadth_momentum(mom20, dt):
     """The 20-day momentum breadth is computed over: mom20 on `dt`, present values.
 
-    IN A PIT RUN, ONLY THE MEMBERS ON `dt`. The price panel holds every name in
-    the pit folder, and a name is in that folder because it is a member on some
-    date, possibly a later one; counting a non-member on `dt` would let a later
-    membership change today's exposure. Before the first effective date, where no
-    list is in force, the first list is used, the rule market_data.member_mask
-    applies there. Since 2026-10-22."""
+    In a pit run, only the members on `dt`: the panel holds every name that is a
+    member on some date, and counting a later member would let future membership
+    change today's exposure. Before the first effective date the first list is
+    used, as in market_data.member_mask."""
     m = mom20.loc[dt].dropna()
     M = market_data.MEMBERSHIP
     if market_data.is_pit() and M is not None:
@@ -958,17 +830,14 @@ def breadth_momentum(mom20, dt):
 def _participation_limit(sym, dt, participation_cap, vol20):
     """The cap in shares for one (symbol, date), or None when it does not apply.
 
-    ONE DEFINITION, THREE CALL SITES -- the BUY, the forced exit and the
-    rebalance exit. The cap was on the BUY path only until 2026-09-22, and the
-    obvious way to add the sell side is to write the same four lines twice more.
-    This repository has spent enough of its history on definitions that were
-    copied and then drifted; the cap's semantics live here.
+    One definition for the three call sites: the buy, the forced exit and the
+    rebalance exit.
 
-    `participation_cap` x the symbol's prior-20-session MEDIAN volume. Prior, so
-    it never uses the day's own volume. Median, so one block trade does not
-    licence a large fill. Returns None when no cap is selected, when no vol20 was
-    supplied, or when this symbol has no usable median on this date -- the caller
-    then transacts uncapped, which is the behaviour that shipped.
+    `participation_cap` x the symbol's prior-20-session median volume. Prior, so
+    it never uses the day's own volume; median, so one block trade does not
+    licence a large fill. Returns None when no cap is selected, no vol20 was
+    supplied, or the symbol has no usable median on this date; the caller then
+    transacts uncapped.
     """
     if participation_cap is None or vol20 is None:
         return None
@@ -976,14 +845,6 @@ def _participation_limit(sym, dt, participation_cap, vol20):
     if med != med or med <= 0:
         return None
     return int(participation_cap * med), med
-
-
-def _median_volume(sym, dt, vol20):
-    """The prior-20-session median for the impact model, or None."""
-    if vol20 is None:
-        return None
-    med = vol20.get(sym, {}).get(dt, float("nan"))
-    return None if (med != med or med <= 0) else med
 
 
 def backtest_exposure(px, op, sc, dates, pc, mom20,
@@ -994,124 +855,62 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                       end_sale=False, drawdown_stop=None, dd_overlay=_DD_FROM_SELECTION,
                       start_capital=None, fixed_capital=_FIXED_FROM_SELECTION,
                       buy_shortfall=None):
-    """audit=None reproduces the original code path exactly: no overhead, and the
-    official numbers are unchanged.
+    """Run one arm over the window.
 
-    fixed_capital -- THE FIXED-CAPITAL AXIS (settings.fixed_axis). Left unset, it is read
-        from fixed_axis.selected(), which is False unless run.py was given
-        --fixed-capital, and False runs none of the code that reads it. When on, at
-        each rebalance open, after the morning's sells and any tax taken that
-        morning: book = min(start capital, port_val), with port_val the
-        decision-close value, invest_val = book * exposure * 0.98, reserve =
-        max(0, value at this open - start capital), the value at this open being
-        cash plus the names held, and the cash tests read cash - reserve. Held
-        names are not trimmed. With an audit dict, each
-        execution day's open valuation is written to audit["fixed"]. Refused
-        together with drawdown_stop, dd_overlay and funding="prorata".
+    Returns (equity Series, cumulative charges, trade count, mean exposure).
 
-    dd_overlay -- THE DRAWDOWN-LIMIT AXIS (settings.dd_axis, portfolio.py).
-        Left unset, it is read from dd_axis.selected(), which is None unless
-        run.py was given --dd, and None runs none of the code that reads it. A
-        DDLimit passed explicitly (tests) overrides the selection. When on, the
-        invested fraction is cut to the cushion rule's limit: decided at each
-        close, filled at the next open after the arm's own orders, fill kinds
-        "dd trim" and "dd top-up". Refused together with drawdown_stop.
+    audit -- None runs the plain path with no logging overhead. A dict with
+        holdings/summary/trades/ranking/decisions/skipped keys gets a daily
+        snapshot; optional keys ("costs", "stop_events", "fixed",
+        "buy_shortfall") are filled by the features below.
 
-    drawdown_stop -- THE STOP OF v5 AND v6 (experiments/DRAWDOWN_STOP_PREREG.txt).
-        None, the default, runs none of the code below that reads it, so v1 to v4
-        are exactly what they were. An object with `threshold`, `cooldown_cycles`
-        and `reentry_breadth` (arms.registry.DrawdownStop) runs this state machine
-        on top of the arm's normal rebalancing:
-          IN           the running peak of close equity is updated each day. At a
-                       close at or below (1 - threshold) x peak, an order to sell
-                       everything is placed for the next open and the state is
-                       LIQUIDATING. A rebalance order placed at the same close is
-                       superseded. A trigger at the last close sells nothing.
-          LIQUIDATING  the exit goes through the ordinary sell branch, so the cap,
-                       a missing open, slippage, charges and the tax ledger apply
-                       exactly as to any sale. Whatever is left is offered again at
-                       each next open until the book is flat.
-          OUT          from the day the book is flat. For cooldown_cycles x rebal
-                       trading days no order is placed. After that, on each
-                       rebalance-grid day, breadth is computed exactly as
-                       mode="breadth" computes it; at reentry_breadth or more the
-                       arm's normal order is placed, below it the arm stays in cash.
-          re-entry     if at least one buy fills, the peak resets to that day's
-                       close and the state is IN. If none fills, the state stays OUT.
-        Every transition is written to audit["stop_events"] when an audit dict is
-        passed.
-
-    buy_shortfall -- A BUY CASH CANNOT FULLY PAY FOR (portfolio.py). None,
-        the default, reads settings.shortfall_axis.selected(), which is settings.BUY_SHORTFALL
-        ("trim") unless run.py was given --buy-shortfall. "trim" cuts the buy to the
-        largest whole quantity whose cost and charges fit the cash left at that
-        point of the morning, and refuses it when that is 0 or below
-        portfolio.MIN_FILL_PCT of the wanted quantity, logged `cash short:
-        below minimum fill` in the second case. "refuse" refuses
-        it whole, the rule before 2026-10-27. A buy that fits is filled the same
-        way under both. With an audit dict, the counts are in
-        audit["buy_shortfall"], and each trimmed trade row carries wanted_qty and
-        cash_shortfall.
-
-    end_sale -- SELL EVERYTHING ON THE LAST SESSION (2026-09-25). False, the
-        default and the headline: positions still held at the end are marked to
-        market and never sold, so no gain is realised on them and no sell charge
-        is paid. True gives the "sold on the last day" figure: after that day's
-        ordinary fills every remaining holding is sold at that day's open, or its
-        close where the open is missing, with the same slippage and calc_tc as any
-        sell, and the gains enter the tax ledger before the end-of-window
-        settlement. The sale is NOT participation-capped: it is a full
-        liquidation by definition. False leaves every run exactly as it was.
-    Passing a dict with holdings/summary/trades/ranking/decisions/skipped keys logs
-    a daily snapshot into it.
-
-    A BUY'S QUANTITY IS SET AT THE DECISION SESSION'S CLOSE (since 2026-10-28), as
-    it would be live, where the order is placed before the next open is known:
+    A buy's quantity is set at the decision session's close, as it would be live:
 
         q = int((V x exposure x 0.98 x w x f) // (close x (1 + slippage)))
 
-    V is the book at that close, cash plus every holding at its close (the names
-    about to be sold included), less the tax deducted before the fill session's
-    fills, which comes from gains realised by the decision session. The fill
-    session's open decides only what fills: the fill price, the cash test and the
-    trim. Until 2026-10-28 the quantity came from the fill session's open and the
-    book valued at it, after the morning's sells.
+    V is the book at that close (cash plus every holding, names about to be sold
+    included) less the tax deducted before the fill session's fills. The fill
+    session's open decides only the fill price, the cash test and the trim.
 
-    funding -- HOW THE DAY'S NEW POSITIONS ARE PAID FOR.
+    funding -- how the day's entrants are paid for.
+        "cash" (default): each entrant is sized at its whole-portfolio target and
+        paid from cash in score order. A buy cash cannot fully pay for follows
+        buy_shortfall. Held names are never resized and buffer names hold capital
+        with no target weight, so cash is often short and the tail is cut.
+        "prorata": all entrants are scaled by one factor
+        f = min(1, cash * 0.98 / total entrant target), preserving their relative
+        weights; no held name is resized and no buffer name trimmed.
+        nautilus_port mirrors the "cash" sizing rule; changing the default means
+        changing the port with it.
 
-        "cash" (default, and the rule this function has always used): each entrant
-        is sized at its full whole-portfolio target and paid for out of cash, in
-        score-descending order, until cash runs out. Each buy cash cannot fully
-        pay for is trimmed to the largest quantity that fits (buy_shortfall=
-        "trim", the default since 2026-10-27) and refused, logged `cash short
-        (before TC)` or `(incl TC)`, when not one share fits, or `cash short:
-        below minimum fill` when fewer than half the wanted shares fit; under
-        buy_shortfall="refuse" it is refused whole.
+    buy_shortfall -- None reads settings.shortfall_axis.selected(). "trim" cuts
+        the buy to the largest whole quantity that fits the cash left and refuses
+        it at 0 or below MIN_FILL_PCT of the wanted quantity (logged `cash short:
+        below minimum fill`); "refuse" refuses it whole. Trimmed trade rows carry
+        wanted_qty and cash_shortfall.
 
-        THAT IS A REAL DEFECT AND IT AFFECTS THE SHIPPING ARM. `invest_val` is a
-        share of the WHOLE portfolio and the TOP_N weights sum to 1.0, but a name
-        already held is skipped and never resized, and BUFFER names hold capital
-        while carrying no target weight at all. So whenever a buffer name is held
-        the book is over-committed by construction and cash MUST be short. On this
-        repo's own panels it drops 92 to 165 buys per run and leaves the mean book
-        below TOP_N. See KNOWN_ISSUES.md and experiments/FUNDING_SPEC.txt.
+    drawdown_stop -- None (v1 to v4) runs none of the stop code. A DrawdownStop
+        runs StopState on top of the arm's normal rebalancing. The exit goes
+        through the ordinary sell branch, so the cap, a missing open, slippage,
+        charges and the tax ledger apply as to any sale. Transitions go to
+        audit["stop_events"].
 
-        "prorata": the entrants are scaled down TOGETHER by a single factor
-        f = min(1, cash * 0.98 / total entrant target) instead of the tail being
-        dropped one at a time. It changes nothing else. `invest_val` keeps its
-        whole-portfolio base, the relative inverse-vol proportions among entrants
-        are preserved because f is one scalar applied to all of them, no held
-        position is topped up or resized -- experiments/V34_SPEC.txt line 125 --
-        and no buffer name is trimmed. The 0.98 is the haircut this function
-        already applies to `invest_val`; no new constant is introduced.
+    dd_overlay -- the drawdown-limit axis. Unset reads dd_axis.selected() (None
+        unless --dd); an explicit DDLimit overrides it. When on, OverlayState cuts
+        the invested fraction; fill kinds "dd trim" and "dd top-up". Refused
+        together with drawdown_stop.
 
-        WHY THE DEFAULT IS STILL "cash". Flipping it moves every published v1-v4
-        figure and re-baselines the seven identity gates that read
-        v34_comparison.csv. FUNDING_SPEC.txt gates the model but does not authorise
-        that flip, which is a separate decision with its own blast radius. Note
-        also that nautilus_port.py nt_strategy mirrors this sizing rule; the mirror is
-        exact only while the default is unchanged, so a flip must update the port
-        in the same commit."""
+    fixed_capital -- the fixed-capital axis. Unset reads fixed_axis.selected().
+        When on, at each rebalance open after the morning's sells and tax:
+        book = min(start capital, decision-close value), invest_val =
+        book * exposure * 0.98, and the cash tests read cash - reserve, where
+        reserve = max(0, value at this open - start capital). Held names are not
+        trimmed. Refused with drawdown_stop, dd_overlay and funding="prorata".
+
+    end_sale -- False (the headline) marks holdings at the end to market and
+        never sells them. True sells every remaining holding at the last
+        session's open (its close if the open is missing) with normal slippage
+        and charges, uncapped, before the end-of-window tax settlement."""
     if participation_cap is _CAP_REQUIRED:
         raise TypeError(
             "backtest_exposure(): participation_cap is required. Pass "
@@ -1198,11 +997,7 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
     if vol20 is _VOL20_REQUIRED:
         # research: the cap is None, so the volume series is genuinely unused.
         vol20 = None
-    # REBALANCE CADENCE. None means "use the module value", which is what every
-    # caller relied on when this was only a module global -- so omitting it is
-    # byte-identical to the previous behaviour, and rebal_cadence_sweep.py's
-    # `portfolio.REBAL = n` override still works because the module value is
-    # read HERE, at call time, not bound at import.
+    # REBALANCE CADENCE.
     _rebal = REBAL if rebal is None else int(rebal)
     if _rebal < 1:
         raise ValueError(f"rebal must be >= 1, got {rebal!r}")
@@ -1313,8 +1108,7 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
         # document says the deduction "reduces the capital available to trade the
         # following year", which is only true if the money is gone before the
         # morning's orders are sized -- `q = int((invest_val * w * f) // pr)` reads
-        # cash further down. The document does not rule on the same-day case, so
-        # this is a stated decision and not a quoted rule; see KNOWN_ISSUES.md.
+        # cash further down.
         #
         # CASH MAY GO NEGATIVE HERE AND IS NOT CLAMPED. A clamp would forgive part
         # of a real liability and silently improve the result; an overdrawn book
@@ -1330,8 +1124,6 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                         "reason": f"capital-gains tax assessed, Rs {_due:,.2f}",
                         "detail": "section 3(9): one lump sum, before this day's fills"})
 
-        # TOUCH POINT 4 -- A SALE THAT WAITED FOR A ROW (since 2026-10-16).
-        #
         # A name is traded only on a session that has a row for it
         # (market_data.tradeable_on, reports.py). A sale that fell due
         # on a session with no row was recorded in _owed instead of filling at the
@@ -1341,9 +1133,7 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
         # file has ended is never sold and stays valued at its last close.
         #
         # This replaces the forced exit that sold a holding on the session BEFORE a
-        # gap of two or more sessions. That exit read whether the next session had
-        # a row and how long the gap ran, both dated after the decision, and so
-        # looked ahead (KNOWN_ISSUES.md).
+        # gap of two or more sessions.
         #
         # The participation cap applies as to every sell; a capped leftover stays
         # owed and is tried again the next session. A name back in the keep list
@@ -1523,12 +1313,9 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                     _held_open = sum(q_ * _vp(s_) for s_, q_ in shares.items()
                                      if not np.isnan(_vp(s_)))
                     # THE RESERVE IS MEASURED AT THIS OPEN, before the buys: cash
-                    # after the morning's sells and tax, plus the names held,
-                    # valued as _vp values them. The quantities above still come
-                    # from the decision-close book. From afadfc0 (2026-10-28) until
-                    # 2026-11-27 the reserve came from the decision close as well,
-                    # so an overnight rise was spent on purchases and invested
-                    # value went above the base (engine_tests fixed_capital case a).
+                    # after the morning's sells and tax, plus the names held, valued
+                    # as _vp values them. The quantities above still come from the
+                    # decision-close book.
                     _reserve = max(0.0, cash + _held_open - _cap0)
                     invest_val = _book * targets["_exposure"] * 0.98
                 else:
@@ -1538,8 +1325,7 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                     # decided at the last close, so they are not bought full and
                     # trimmed the same morning.
                     invest_val *= _ds.entry_factor(targets["_exposure"])
-                # PRO-RATA ENTRANT SCALING (funding="prorata"). See the `funding`
-                # note in the docstring and experiments/FUNDING_SPEC.txt.
+                # PRO-RATA ENTRANT SCALING (funding="prorata").
                 #
                 # The entrant block is committed `invest_val * sum(w)` by a
                 # whole-portfolio calculation but paid for out of cash alone, so
@@ -1583,14 +1369,12 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                             audit["skipped"].append({"date": dt, "side": "BUY", "symbol": s,
                                 "reason": "no open price (NaN/<=0)", "detail": ""})
                         continue
-                    # TOUCH POINT 5 -- NO BUY ON A SESSION WITH NO ROW. The buy is
-                    # dropped, not carried forward. This reason exists because
-                    # "no open price (NaN/<=0)" cannot fire here -- ffill always
-                    # supplies a price, which is why that reason fires ZERO times
-                    # across every midcap150 and nifty100 trail while PATANJALI still filled
-                    # 33,575 shares on a date with no raw row. Since 2026-10-16 any
-                    # session with no row blocks the buy, however long the gap, and
-                    # the first row after a gap is tradeable.
+                    # TOUCH POINT 5 -- NO BUY ON A SESSION WITH NO ROW. The buy is dropped,
+                    # not carried forward. This reason exists because "no open price
+                    # (NaN/<=0)" cannot fire here -- ffill always supplies a price, which is
+                    # why that reason fires ZERO times across every midcap150 and nifty100
+                    # trail while PATANJALI still filled 33,575 shares on a date with no raw
+                    # row.
                     if not market_data.tradeable_on(s, dt):
                         if audit is not None:
                             audit["skipped"].append({"date": dt, "side": "BUY", "symbol": s,
@@ -1874,11 +1658,11 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                 m = breadth_momentum(mom20, dt)
                 expo = float((m > 0).mean()) if len(m) else 1.0
             elif mode == "const":
-                # The T3 control of experiments/BREADTH_LIVE_SPEC.txt. Holds a
-                # FIXED exposure so that breadth can be compared against the same
-                # average cash level, isolating the timing from the level.
-                # The caller supplies the level; it is read from the breadth
-                # run's own realised mean and is never a literal in this file.
+                # Holds a FIXED exposure so that breadth can be compared against
+                # the same average cash level, isolating the timing from the
+                # level. The caller supplies the level; it is read from the
+                # breadth run's own realised mean and is never a literal in this
+                # file.
                 if const_expo is None:
                     raise ValueError('mode="const" requires const_expo')
                 expo = float(const_expo)
@@ -1912,13 +1696,10 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                 # kind="mergesort" IS STABLE; pandas' default "quicksort" is not.
                 # Two names with the same score were ordered by whatever introsort
                 # happened to leave, so nothing decided which of them was held.
-                # Measured 2026-09-21 by results/degeneracy_measure.py: there are
-                # no ties -- 0 at the TOP_N cut and 0 at the BUFFER cut on all 92
-                # rebalances of both live universes, and no duplicate score
-                # anywhere in either ranking. The two kinds return an IDENTICAL
-                # full ranking on all 92, so this moves no published number. It is
-                # here so that a tie arriving later is broken by panel order
-                # rather than by the sort algorithm's internal state.
+                # The two kinds return an IDENTICAL full ranking on all 92, so
+                # this moves no published number. It is here so that a tie
+                # arriving later is broken by panel order rather than by the sort
+                # algorithm's internal state.
                 rk = s_.sort_values(ascending=False, kind="mergesort")
                 top = list(rk.index[:TOP_N])
                 keep = set(rk.index[:BUFFER])
@@ -1966,8 +1747,6 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                     audit.setdefault("orders", []).append(
                         {"decided_on": dt, "ranked": list(rk.index), "weights": dict(w),
                          "keep": sorted(keep)})
-                # AN OWED SALE IS CANCELLED when this decision keeps the name: the
-                # newer decision wins (owner's decision, 2026-10-16).
                 for s_ in [x for x in _owed if x in keep]:
                     del _owed[s_]
 

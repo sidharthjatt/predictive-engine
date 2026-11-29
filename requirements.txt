@@ -1,93 +1,26 @@
-# REQUIRES PYTHON 3.12 OR NEWER. These pins were resolved on Python 3.12.13; on
-# 3.11 pip installs nothing (scipy==1.18.1 and nautilus_trader==1.229.0 need 3.12).
+# Python 3.12 or newer (scipy 1.18.1 and nautilus_trader 1.229.0 need it); run.py
+# and checks.py stop at start-up on an older Python (python_floor.py).
 #     python3.12 -m venv venv
 #     ./venv/bin/python -m pip install -r requirements.txt -c installed_versions.txt
-# run.py and checks.py stop at start-up on an older Python (python_floor.py).
-# ===========================================================================
-# requirements.txt -- cross-sectional equity ranking engine for Indian markets
-#
-# 17 price and volume features -> cross-sectional z-score -> LightGBM 10-seed
-# ensemble, monthly retrain, expanding walk-forward -> top-8 selection ->
-# breadth-scaled exposure -> inverse-vol sizing -> next-open fills with real
-# Zerodha delivery-equity costs. Execution is ported to NautilusTrader.
-#
-# THIS FILE WAS WRONG UNTIL 2026-09-02 AND THE HEADER IS THE REASON IT WENT
-# UNNOTICED. It described a "DT + Attention-GRU + TD3" project -- a previous
-# incarnation of this repository -- and pinned torch, gymnasium and
-# stable-baselines3 for it. None of the three is imported by any file in this
-# repository. Meanwhile lightgbm, the model that produces every score, was
-# absent. See KNOWN_ISSUES.md.
-#
-# HOW THIS LIST WAS DERIVED, so it can be re-derived rather than trusted:
-# every script in backtest_runs.py's PIPELINE_ORDER was parsed with ast, its local
-# imports followed transitively (41 modules reached from 32 steps), and the
-# third-party names collected. Two requirements do NOT appear as an import
-# statement and are explained in place below: scikit-learn and pyarrow.
-#
-# PYTHON VERSION: 3.12.13. nautilus_trader 1.229 requires 3.12 or newer. The
-# repo venv ran 3.11.15 with nautilus_trader 1.221 from 2026-09-16 until
-# 2026-09-23, which the range pins below allowed; see KNOWN_ISSUES.md.
-#
-# EVERY DIRECT DEPENDENCY IS PINNED EXACTLY (==). A range lets two machines
-# install different versions from the same file, and the 2026-09-23 audit
-# measured what that costs: identical score panels but different Nautilus fill
-# timestamps. installed_versions.txt is `pip freeze` of a venv built from this
-# file alone, and records the transitive versions this file does not pin. To
-# reproduce the venv exactly, transitive dependencies included:
-#     python3.12 -m venv venv
-#     ./venv/bin/python -m pip install -r requirements.txt -c installed_versions.txt
-#
-# RUN IT WITH THE VENV INTERPRETER, NOT `python3`:
-#     ./venv/bin/python run.py --universe all --arm all
-# backtest_runs.py spawns every step with sys.executable, so whatever interpreter
-# launches it is propagated to every child. See backtest_runs.py's docstring.
-# ===========================================================================
+# installed_versions.txt is `pip freeze` of a venv built from this file and pins the
+# transitive dependencies. Every direct dependency is pinned exactly: a LightGBM
+# version change can change split arithmetic and with it the scores.
 
-# --- The model. Every score in this project comes from lgb.LGBMRegressor. ---
-#
-# WHY THE PIN MATTERS MOST HERE. The published headline is the
-# output of one specific version's arithmetic. A one-bit float difference is
-# enough to flip a LightGBM split, reorder near-tied names at the TOP_N=8
-# boundary and move CAGR by two thirds of a point -- measured, see
-# KNOWN_ISSUES.md, "The headline is not reproducible from the artefacts on disk
-# to better than about a point". A minor-version bump is free to change split
-# arithmetic, so a floor here would not preserve the numbers.
+# The model: every score comes from lgb.LGBMRegressor.
 lightgbm==4.6.0
-
-# scikit-learn is NOT optional here even though nothing imports it directly.
-# lgb.LGBMRegressor is defined in lightgbm.sklearn, and lightgbm declares
-# scikit-learn only as an EXTRA ("scikit-learn>=0.24.2; extra == 'scikit-learn'"),
-# so installing lightgbm alone does not bring it in.
+# Needed by lgb.LGBMRegressor (lightgbm.sklearn) but only an extra of lightgbm.
 scikit-learn==1.9.1
-
-# --- Core data handling ---
-pandas==2.3.3
-numpy==2.2.6
-
-# pyarrow is NOT optional here even though nothing imports it directly.
-# STEP 16 nautilus_port.py nt_export_scores calls df.to_parquet / pd.read_parquet,
-# and pandas needs a parquet engine for both.
-pyarrow==25.0.1
-
-# scipy is a hard dependency of lightgbm. No file in the repository imports it
-# directly since results/diagnose_alpha.py was removed on 2026-10-18.
+# Hard dependency of lightgbm.
 scipy==1.18.1
 
-# --- Backtesting / execution engine ---
-# Imported by costs.py, which the pipeline reaches for cost
-# modelling. Sets the 3.12 Python floor noted in the header.
+pandas==2.3.3
+numpy==2.2.6
+# pandas' parquet engine (cache panels, port scores).
+pyarrow==25.0.1
+
+# The execution port; imported by nautilus_port.py and checks.py.
 nautilus_trader==1.229.0
 
-# --- Plotting / equity curve charts ---
 matplotlib==3.11.2
-
-# --- Parallel seed fitting (model.score_monthly, one process per seed) ---
+# Parallel seed fitting in model.score_monthly.
 joblib==1.6.0
-
-# ===========================================================================
-# NOT ON THE backtest_runs.py PATH, BUT NEEDED BY TOOLING IN THIS REPOSITORY
-# ===========================================================================
-# openpyxl is the engine pandas.ExcelWriter uses for the survivorship sheet
-# written by results/survivorship_sheet.py. That script is NOT in PIPELINE_ORDER,
-# so backtest_runs.py completes without this.
-openpyxl==3.1.5

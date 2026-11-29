@@ -63,14 +63,12 @@ ROOT = Path(__file__).resolve().parent
 
 
 # ======================================================================================
-# COST REPORT AND RECONCILIATION. From results/cost_report.py (moved 2026-11-27).
+# COST REPORT AND RECONCILIATION.
 # ======================================================================================
-# cost_report -- charges, slippage and tax for one run, reconciled to the paisa.
-#
-# Called by backtest_runs.py for every (universe, arm) it audits, under every
-# cadence, profile and tax setting, and by cost_reconcile_check.py for the gate. It
-# reads the cost trail backtest_exposure records when its audit dict carries a
-# "costs" key, and changes nothing the engine computes.
+# Charges, slippage and tax for one run, reconciled to the paisa. Called by
+# backtest_runs.py for every (universe, arm) it audits and by the cost_reconcile check.
+# Reads the cost trail backtest_exposure records when its audit dict carries a "costs"
+# key, and changes nothing the engine computes.
 #
 # WHAT IT WRITES, beside the daily_* files and named by the same artefact tag:
 #     COSTS_<tag>.csv           one row per fill: reference price, fill price,
@@ -84,24 +82,18 @@ ROOT = Path(__file__).resolve().parent
 #                               left cash. Tax columns are zero when tax is off.
 #     COST_SUMMARY_<tag>.txt    the summary block run.py prints at the end of run.log
 #
-# THE SLIPPAGE MODEL. Both profiles use costs.py's flat rate: a BUY fills at the
-# reference price times (1 + SLIPPAGE), a SELL at (1 - SLIPPAGE), SLIPPAGE = 0.0015,
-# rounded to the paisa (costs.fill_price).
-# The reference price is the execution day's open from the score panel (the adjusted
-# price basis), or for the optional last-day sale the close where the open is
-# missing. The size-sensitive term (costs.impact) runs only with run.py --impact
-# (tradeable profile): a fill then pays SLIPPAGE + k x sqrt(qty / prior-20-session
-# median volume), and the report shows the second part as "impact", apart from the
-# flat slippage. Without --impact it is not run. The tradeable profile adds the
-# participation cap (--cap replaces its value), which changes quantities, not the rate.
+# SLIPPAGE: a BUY fills at the reference price times (1 + SLIPPAGE), a SELL at
+# (1 - SLIPPAGE), rounded to the paisa (costs.fill_price). The reference price is the
+# execution day's open from the score panel, or for the optional last-day sale the
+# close where the open is missing. With run.py --impact a fill also pays
+# k x sqrt(qty / prior-20-session median volume), reported apart as "impact". The
+# participation cap changes quantities, not the rate.
 #
-# THE CHARGES are costs.compute_leg_charges for Zerodha delivery
-# equity on NSE, called exactly as portfolio.calc_tc calls it: on the fill price
-# rounded to two decimals, per fill. The reconciliation requires the itemised total to
-# equal the charge the engine deducted.
+# CHARGES: costs.compute_leg_charges for Zerodha delivery equity on NSE, called as
+# portfolio.calc_tc calls it, on the fill price rounded to two decimals, per fill.
 #
-# RECONCILIATION (reconcile below). A run that fails any check raises
-# CostReconciliationError naming the check, the first day and the gap:
+# RECONCILIATION (reconcile below). A failed check raises CostReconciliationError
+# naming the check, the first day and the gap:
 #     cash      every day: opening cash + interest + sale proceeds - purchase cost -
 #               charges - tax = closing cash, to the paisa, and each day opens at the
 #               previous day's close
@@ -117,8 +109,7 @@ CHARGES = (("brokerage", "brokerage"), ("stt_ctt", "STT"), ("exchange_txn", "exc
            ("sebi", "SEBI turnover fee"), ("stamp_duty", "stamp duty"), ("ipft", "IPFT"),
            ("dp", "DP charge"), ("gst", "GST"))
 
-# The tax reference document's own list of what the tax model does not do
-# (data/reference/TAX_AND_CHARGES.docx, section 5), one line each.
+# What the tax model does not do, one line each.
 TAX_LEAVES_OUT = (
     "No surcharge: it depends on the person's total income. The 4% cess is charged (since 2026-10-14).",
     "No basic exemption limit: the portfolio is taxed as if the person's other income used it up.",
@@ -423,11 +414,8 @@ def strategy_totals(start_capital, final, fills, years):
     slip = float(fills["slippage_rs"].sum()) if len(fills) else 0.0
     stcg = float(years["stcg_tax"].sum())
     ltcg = float(years["ltcg_tax"].sum())
-    # THE TAX TOTAL IS total_tax, THE FIGURE THE LEDGER DEDUCTED FROM CASH. It is
-    # short + long + the 4% cess. Until 2026-10-16 this was stcg + ltcg, which left
-    # the cess out of the printed total, the gross profit and every "of gross"
-    # percentage from 2026-10-14, when the tax rules began charging the cess. A
-    # COST_TAX_YEARS file from before then has no cess column and no cess.
+    # THE TAX TOTAL IS total_tax, THE FIGURE THE LEDGER DEDUCTED FROM CASH: short +
+    # long + the 4% cess. An older COST_TAX_YEARS file has no cess column and no cess.
     cess = float(years["cess"].sum()) if "cess" in years.columns else 0.0
     tax = float(years["total_tax"].sum())
     if "impact_rs" not in fills.columns:
@@ -637,7 +625,7 @@ def summary_block(label, profile, tax_on, rebal, start_capital, equity, fills, y
     if stop_arm:
         L.append("    of which drawdown exits: the charges and slippage of the stop's sales. Their tax is "
                  "not separable; it is part of each year's bill above.")
-    L += ["", "  what the tax model leaves out (data/reference/TAX_AND_CHARGES.docx, section 5):"]
+    L += ["", "  what the tax model leaves out:"]
     L += [f"    - {x}" for x in TAX_LEAVES_OUT]
     L += ["", f"  reconciled to the paisa: cash on {len(days):,} days, slippage"
               + (", impact" if has_imp else "") + f" and charges on "
@@ -699,10 +687,8 @@ def summary_figures(text):
     # after the indent; the figures follow it. A figure is printed with ",.2f", so
     # it always ends in exactly two decimals, which separates two figures even when
     # a wide one fills its column and touches the next. The percent columns end in
-    # "%" and are not rupee figures. Until 2026-10-20 the figures were sliced at
-    # fixed columns (36:52, 36:54, 54:76), which cut any figure wider than its
-    # column: from Rs 1,000 crore up a run failed its reconciliation on a
-    # truncated copy of a correct figure.
+    # "%" and are not rupee figures. Do not slice at fixed columns: a wide figure
+    # would be cut and fail the reconciliation.
     rupees = re.compile(r"-?\d{1,3}(?:,\d{3})*\.\d{2}(?![\d%])")
     i = next(j for j, x in enumerate(lines) if x.rstrip().endswith("of gross"))
     for x in lines[i + 1:]:
@@ -727,10 +713,8 @@ def check_tax_total(lines, years, engine_tax):
     """The printed tax total must be COST_TAX_YEARS total_tax summed and the ledger's
     final cum_tax, within Rs 0.01. Raises CostReconciliationError otherwise.
 
-    ADDED 2026-10-16. The block's own checks compared the per-year tax with the
-    summary total, and both were short + long, so a total that left the 4% cess out
-    agreed with itself. This compares the printed figure with the two sources that
-    carry what cash actually paid."""
+    Comparing the per-year tax with the summary total is not enough: both could
+    leave the cess out and agree with each other."""
     printed = float(summary_figures("\n".join(lines))["strategy/tax"].replace(",", ""))
     for want, what in ((float(years["total_tax"].sum()), "COST_TAX_YEARS total_tax summed"),
                        (float(engine_tax), "the ledger's final cum_tax")):
@@ -745,8 +729,7 @@ def daily_log_totals(M, tag, arm_name, final, bh, start_capital, tax_on, width,
 
     `final` is the arm's final equity from the engine's curve and `bh` is bh_costs'
     result for the universe. Raises CostReconciliationError if any figure differs
-    from COST_SUMMARY_<tag>.txt, or from `summary_text` when given (the rebuild in
-    tools/rebuild_costs_block.py passes the block it is about to write)."""
+    from COST_SUMMARY_<tag>.txt, or from `summary_text` when given."""
     M = Path(M)
     fills, years = read_run_costs(M, tag)
     books = {"strategy": strategy_totals(start_capital, final, fills, years),
@@ -848,74 +831,37 @@ def write(u, arm, tag, audit, equity, engine_tc, px, op, bd, start_capital, prof
 
 
 # ======================================================================================
-# STEP: TAX REPORT. From results/tax_report.py (moved 2026-11-27).
+# STEP: TAX REPORT.
 # ======================================================================================
-# tax_report -- the four tax artefacts. Written only when tax=on.
-# ===============================================================================
+# The four tax artefacts, written only when tax=on:
 #
 #     FY_TAX_STATEMENT_<tag>.csv    per financial year: buckets, netting, tax
 #     FY_EQUITY_<tag>.csv           equity at each financial-year boundary
 #     HOLDING_PERIOD_<tag>.csv      the holding-period distribution
 #     HOLDING_PERIOD_LOTS_<tag>.csv every closed lot, one row each
 #
-# WHY THESE ARE FOUR FILES AND NOT FOUR COLUMNS ON AN EXISTING ONE
-#     Adding tax columns to daily_trades_<tag>.csv or v34_comparison<SFX>.csv would
-#     put them in front of gates that read those files and compute over their
-#     non-benchmark rows without erroring. The companion-file decision is the same
-#     one backtest_runs.py made for the profile axis, for the same reason.
+# Separate files, not new columns on daily_trades_<tag>.csv or v34_comparison<SFX>.csv:
+# gates compute over those files' rows and would take tax columns in silently.
 #
-#     AND IT KEEPS HASHED FILES STABLE. Sixteen retired-universe artefacts, trade
-#     logs among them, were pinned by SHA-256 in the retired-universe manifest
-#     (deleted 2026-09-24; git show 50562ed:RETIRED_UNIVERSES-manifest.txt). A new
-#     column on one of those file shapes is a hash break for artefacts that cannot
-#     be regenerated.
+# The figures are what the taxed run paid, read from the in-loop ledger, never
+# recomputed from an untaxed trade log (the two differ by a few percent; see costs.py,
+# TAX PARTIALLY DAMPS ITSELF). reconcile_tax() checks the per-year sum against the
+# engine's cumulative tax before anything is written.
 #
-# THE NUMBERS HERE ARE THE TAXED RUN'S OWN, NEVER THE UNTAXED LOG'S
-#     FY_TAX_STATEMENT reports what the taxed portfolio ACTUALLY PAID, read from
-#     the in-loop ledger that charged it. It is not recomputed from a trade log,
-#     and in particular it is not the figure an untaxed run's log implies -- those
-#     differ by about 4% (midcap150: Rs 833,105 implied against Rs 798,365 charged, see
-#     costs.py, TAX PARTIALLY DAMPS ITSELF), and the implied one describes a run
-#     that did not happen.
-#
-#     THE CONSEQUENCE IS THAT FY_TAX_STATEMENT RECONCILES WITH FY_EQUITY TO THE
-#     PAISA, and reconcile() checks exactly that before anything is written: the
-#     sum of the per-year tax must equal the cumulative tax the engine deducted.
-#     A mismatch raises rather than writing two files that disagree.
-#
-# THE UNASSESSED YEAR IS A ROW, NOT AN OMISSION
-#     Section 3(9) assesses a financial year on the first trading day at or after
-#     31 March. FY2026-27's falls in 2027, outside the window, so its liability is
-#     computed and never deducted. It appears in FY_TAX_STATEMENT with
-#     assessed=False, its full liability in the tax column, and assessed_note
-#     spelling out that the window's final sessions are untaxed and that the
-#     untaxed tail includes the held-out sessions. It is excluded from the
-#     reconciliation total, because no cash moved for it.
+# A year assessed after the window ends (on the first trading day at or after 31 March)
+# is a row with assessed=False and its full liability, excluded from the reconciliation
+# total because no cash moved for it.
 
-# The four stems. Composed through settings.name() -- the only composer measured to
-# carry all four axes without modification (settings.CARRIES, re-probed 2026-09-17).
+# The four stems.
 STEMS = ("FY_TAX_STATEMENT", "FY_EQUITY", "HOLDING_PERIOD", "HOLDING_PERIOD_LOTS")
 
 
 def artefact_name(stem, tag, ext=".csv"):
     """<stem>_<tag><ext>, e.g. FY_TAX_STATEMENT_midcap150_v1_tradeable_tax.csv
 
-    `tag` IS ALREADY THE FULL COMPOSITION. backtest_runs.artefact_tag() returns the
-    universe, the arm, and then cadence.suffix() + profile_axis.suffix() +
-    tax.suffix() -- all four axes, which is why settings.CARRIES credits it with
-    all four. So this appends the stem and NOTHING ELSE.
-
-    IT USED TO CALL settings.name() HERE AND THAT WAS A DOUBLE COMPOSITION.
-    settings.name() appends the same four-axis tail that artefact_tag has already
-    applied, so a taxed run wrote FY_TAX_STATEMENT_mid_tax_tax.csv -- the suffix
-    twice. It did not show when this module was first written because the
-    then-caller passed a BARE tag ("midcap150") rather than artefact_tag's output, so
-    exactly one composition happened and the name looked right. Wiring the step
-    supplied the real tag and the second suffix appeared.
-
-    THE LESSON IS THE ONE settings.py OPENS WITH: the composition rule was never
-    the problem, retyping it at a second site is. Here the second site was this
-    function, applying a tail to a string that already had one.
+    `tag` is backtest_runs.artefact_tag()'s output and already carries all four axes,
+    so this appends the stem and nothing else. Passing it through settings.name()
+    would append the axis tail a second time.
     """
     return f"{stem}_{tag}{ext}"
 
@@ -949,19 +895,14 @@ def holding_period(lots):
     `max_held_days` is the number `costs.max_holding_days()` reads and the
     LTCG-boundary condition in checks.py asserts on.
 
-    NO HEADROOM NUMBER IS CARRIED IN THIS DOCSTRING, DELIBERATELY. Whether the
-    long-term branch fires is a PER-UNIVERSE property of the window, not a
-    constant of this repository. A number was carried here once -- "an empirical
-    326-day maximum with 39 days of headroom" -- and by the time it was read it
-    was wrong on two of the four universes, which had 443 and 588 day lots. The
-    figure belongs in the artefact, which is measured, and not in prose, which
-    is not. `note` below is computed from the lots in hand, every clause of it.
+    Whether the long-term branch fires is a per-universe property of the window, so
+    `note` is computed from the lots in hand; do not quote a figure here.
     """
     if lots is None or lots.empty:
         return pd.DataFrame()
     h = lots["held_days"]
     mx = int(h.max())
-    # THE ROUTING PREDICATE: more than twelve calendar months (costs.is_long_term, 2026-10-14).
+    # THE ROUTING PREDICATE: more than twelve calendar months (costs.is_long_term).
     # headroom_days is how many more days the lot nearest the line needed to be
     # long-term (positive), or how far past the line the furthest lot went
     # (negative or zero).
@@ -969,12 +910,8 @@ def holding_period(lots):
     sold = pd.to_datetime(lots["sell_date"] if "sell_date" in lots else lots["date"])
     n_long = int(costs.long_term_mask(lots).sum())
     margin = int(((line - sold).dt.days + 1).min())
-    # THE WHOLE SENTENCE IS COMPUTED, INCLUDING WHICH SENTENCE IT IS. The
-    # previous version interpolated the margin into a hardcoded "does not fire",
-    # so nifty50 wrote "does not fire; the margin is -223 days" -- an artefact
-    # contradicting its own adjacent column. A claim beside a computed number
-    # has to be computed from the same data or it will eventually disagree
-    # with it.
+    # THE WHOLE SENTENCE IS COMPUTED, INCLUDING WHICH SENTENCE IT IS, so the claim
+    # cannot contradict the margin beside it.
     if n_long > 0:
         verb = "is" if n_long == 1 else "are"
         claim = (f"the long-term branch FIRES on this window: {n_long} of "
@@ -1029,11 +966,7 @@ def write_all(M, tag, eq, tax_audit, dates):
     reconcile_tax(stmt, tax_audit["cum_tax"])
 
     # FY_EQUITY ENDS AT THE FINAL SESSION. The statement has a row only for a year
-    # with a realised lot. nifty50 v5 sold everything on 2026-03-16 and bought
-    # back on 2026-05-08, so it realised nothing in the last, partial year; the
-    # last row was then 2026-03-30 and the check below failed by Rs 60,402.08.
-    # When the last year already has a row the set is unchanged; every v1 to v4
-    # tax run has passed the check below, so each already has that row.
+    # with a realised lot, so the final year is added in case nothing was sold in it.
     fys = sorted(set(stmt["fy"]) | {costs.financial_year(dates[-1])})
     wrote = []
     for stem, df in (("FY_TAX_STATEMENT", stmt),
@@ -1042,10 +975,8 @@ def write_all(M, tag, eq, tax_audit, dates):
                      ("HOLDING_PERIOD_LOTS", lots)):
         p = M / artefact_name(stem, tag)
         # naming: arm,cadence,profile,tax via artefact_tag -- `tag` is
-        # backtest_runs.artefact_tag's output and carries all four axes; these four
-        # artefacts exist only under tax=on. The directive sits on the WRITE,
-        # not on the path expression: Gate 2 reads the call it annotates, and a
-        # directive parked above an intermediate assignment annotates nothing.
+        # backtest_runs.artefact_tag's output and carries all four axes. The directive
+        # sits on the write: the gate reads the call it annotates.
         df.to_csv(p, index=False)
         wrote.append(p)
 
@@ -1058,53 +989,26 @@ def write_all(M, tag, eq, tax_audit, dates):
 
 
 # ---------------------------------------------------------------------------
-# THE STEP -- STEP 18a (midcap150) / STEP 18b (nifty100), arity 1
+# THE STEP, arity 1
 # ---------------------------------------------------------------------------
 def tax_report(u):
     """The step, as a function, so run.py can call it in process.
 
-    ARITY 1 BECAUSE ALL FOUR ARTEFACTS ARE PER-UNIVERSE. The tag is in every
-    filename and the content is one universe's lots; a whole-run step would have
-    to loop the selection internally and would put run.py:_resolve_arity in the
-    position of refusing a None tag against a main(u) signature.
+    Arity 1 because all four artefacts are per-universe.
 
-    IT RE-RUNS THE BACKTEST, AND THAT IS NOT AVOIDABLE. Nothing upstream produces
-    a TAXED run: tax_enabled defaults to False and no other PIPELINE_ORDER row
-    passes True. The ledger and cum_tax live in audit["tax"], a Python object
-    inside backtest_exposure, so they cannot cross a subprocess boundary or be
-    read back off an artefact. The alternative -- having make_audit run a second
-    taxed backtest -- was considered and rejected: that step's docstring calls
-    itself a check rather than a producer, and it already reconciles an untaxed
-    re-run against the engine's curve. Two jobs in a step that says it has one is
-    how the cost gets hidden.
-
-    ITS POSITION IS THE END OF THE PIPELINE. The only input is the score panel,
-    and running after STEP 15b means the PERMANENT copy exists rather than
-    relying on model.require_cache's /tmp fallback.
+    It re-runs the backtest taxed: nothing upstream produces a taxed run, and the
+    ledger in audit["tax"] is a Python object that cannot be read back off an
+    artefact.
     """
-    # THE EARLY RETURN IS THE WHOLE tax=off CONTRACT, and it uses the mechanism
-    # this pipeline already has rather than a new one. backtest_runs.py records it
-    # for the scoring step: "Steps 10a/10e are skipped at runtime when their
-    # panel is cached; that does not change the ORDER, which is what the checker
-    # reasons about." Same shape here -- the row is ALWAYS in PIPELINE_ORDER and
-    # always invoked, and decides at run time to do nothing.
-    #
-    # CONDITIONAL MEMBERSHIP WAS NOT USED, DELIBERATELY. backtest_runs.py records
-    # that the old SKIP list was removed ("NOTHING IS SKIPPED HERE ANY MORE");
-    # making this row's presence depend on the selection would reintroduce
-    # exactly the thing that was taken out, and it would make the plan differ
-    # between two selections that check_plan_order should see identically.
-    #
-    # THE ARTEFACTS ARE ABSENT AT tax=off, NOT EMPTY. This returns before
-    # write_all is reached, so no file is opened and none is created.
+    # tax=off: the row stays in PIPELINE_ORDER and does nothing at run time, so the
+    # plan is the same for every selection. The artefacts are absent, not empty.
     if not _tax.selected():
         print(f"    tax=off -- no tax artefacts for {u.tag} "
               f"(the four are absent, not empty)")
         return
 
-    # Imported here rather than at module scope: this module is imported by
-    # run.py's arity probe, and pulling the engine in at import time would make
-    # a --list or --dry-run pay for a backtest it never runs.
+    # Imported here so that run.py's arity probe, --list and --dry-run do not import
+    # the engine.
     from settings import cadence
     import model
     import settings
@@ -1123,14 +1027,11 @@ def tax_report(u):
     sc = p.pivot_table(index="date", columns="symbol", values="score")
     pc = precompute(px)
     mom20 = px / px.shift(20) - 1
-    bd = u.trading_days(px.index)   # the universe's window; see engine_v2_final
+    bd = u.trading_days(px.index)   # the universe's window
 
-    # EVERY SELECTED ARM, SINCE 2026-09-26. This ran v2 alone and wrote v2's four
-    # artefacts; v1, v3 and v4 were charged tax in-loop by the engine and nothing
-    # reconciled their ledgers. Each arm now gets its own taxed backtest, its own
-    # four artefacts under backtest_runs.artefact_tag (v2 unsuffixed, the others
-    # _v1/_v3/_v4), the same reconcile() to the paisa, and its own TAX_TURNOVER
-    # from its own BH_LOTS file.
+    # EVERY SELECTED ARM gets its own taxed backtest, its own four artefacts under
+    # backtest_runs.artefact_tag, the same reconciliation to the paisa, and its own
+    # TAX_TURNOVER from its own BH_LOTS file.
     import portfolio as arm_reg
     M = Path(u.metrics_dir)
     for arm in arm_reg.selected():
@@ -1160,15 +1061,9 @@ def _one_arm(u, arm, M, px, op, sc, bd, pc, mom20,
     # ----------------------------------------------------------------------
     # TAX_TURNOVER -- the side-by-side this axis exists to produce
     # ----------------------------------------------------------------------
-    # BOTH TAXED COLUMNS COME FROM REAL RUNS. The strategy's from the taxed
-    # backtest above and from STEP 17e-h's, the benchmark's from STEP 17e-h's
-    # bh_lots basket. NEITHER is computed from an untaxed log: the docstring at
-    # the top of this module records that the implied and charged figures differ
-    # by about 4% and that "the implied one describes a run that did not happen".
-    #
-    # IT IS A SEPARATE FILE, not columns on v34_comparison.csv or
-    # daily_trades_*, for the reason this module already gives: gates read those
-    # and sixteen of them were pinned by SHA-256 in the retired-universe manifest.
+    # Both taxed columns come from real runs: the strategy's from the taxed backtest
+    # above, the benchmark's from the bh_lots basket. Neither is computed from an
+    # untaxed log. A separate file for the same reason as the four artefacts above.
     bh = M / f"BH_LOTS_{tag}.csv"
     if not bh.exists():
         print(f"      TAX_TURNOVER not written: {bh.name} is absent -- the "
@@ -1204,7 +1099,7 @@ def _one_arm(u, arm, M, px, op, sc, bd, pc, mom20,
     else:
         print(f"      saved -> {tt.name}   TAX_COST_OF_TURNOVER "
               f"{float(_c['cagr_full']):+.2f} pts")
-    # SINCE 2026-09-25 THE TWO TAXED FIGURES ARE THE SAME NUMBER. The engine
+    # THE TWO TAXED FIGURES ARE THE SAME NUMBER. The engine
     # settles the last partial financial year in-loop, so FY_EQUITY's close and
     # bh_lots' "<arm> after tax" are one curve's endpoint. A difference is a defect.
     _post = [r for r in out_rows if r["line"] == f"{an} after tax"]
@@ -1220,92 +1115,42 @@ def _one_arm(u, arm, M, px, op, sc, bd, pc, mom20,
 
 
 # ======================================================================================
-# STEP: PER-UNIVERSE CHART. From results/make_chart.py (moved 2026-11-27).
+# STEP: PER-UNIVERSE CHART.
 # ======================================================================================
-# make_chart -- the published chart and the printed record, for one universe.
+# The published chart and the printed record, for one universe.
 #
-# THE PER-UNIVERSE ENTRY POINT, for every universe. Merged 2026-09-15 from
-# make_mid_chart.py and make_n100_chart.py. Step 6 of the collapse, and the most
-# divergent pair of the four: 204 code lines differed ignoring whitespace.
+# The output stem, render dpi, drawdown-legend font size and index-window end date are
+# per-universe chart_text in settings.py. The subtitle, drawdown labels and legends
+# are built here from the tag and the index name.
 #
-# WHAT REACHED THE PNG, AND IS THEREFORE REGISTRY DATA, NOT A LITERAL HERE:
-# the output stem, the render dpi, the drawdown-panel legend font size, the
-# index-window end date. settings.py carries them as chart_text. The
-# subtitle, the drawdown labels and the buy&hold legend are built here, once, for
-# every universe, since 2026-09-30; they were per-universe registry text and had
-# gone stale in different ways on different rows.
+# before_tc is called only for arms in the selection (`_sel` below); otherwise
+# `--arm v3` would demand v1's trade log and fail.
 #
-# WHAT IS DERIVED RATHER THAN STORED: every label built from the tag or the index
-# name -- "<tag> buy&hold (equal-weight universe)", "<index> (cap-weighted index)".
-# Those were per-universe literals in the merged files and are per-universe facts
-# the registry already held.
+# The per-universe differences (dpi, midcap150's IC and extreme-return block) are
+# declared data; harmonising them moves published artefacts.
 #
-# THE EAGER-READ GUARD FROM e5654ac IS KEPT. before_tc is called only for arms the
-# selection actually contains:
-#
-#     _sel = set(arm_reg.selected_names())
-#     b_v2 = ... if "v2" in _sel else None
-#     b_v1 = ... if "v1" in _sel else None
-#
-# Without it `--universe midcap150 --arm v3` demands v1's trade log and dies. That was
-# live for two days, it is the reason one of the two gate cells could not run, and
-# the merge must not lose it.
-#
-# NOTHING IS UNIFIED. midcap150 renders at dpi 140 and nifty100 at 150; midcap150 prints an IC and
-# extreme-return diagnostic block that nifty100 has never had. Both are preserved as
-# declared per-universe data. Harmonising them moves published artefacts and belongs
-# in its own commit.
-#
-# THE INDEX IS PLOTTED AS PUBLISHED. The universe's own index file is read directly.
-# No basket is built and called "the index".
+# The universe's own index file is plotted as published; no basket stands in for it.
 
 # ---------------------------------------------------------------------------
-# ARM SOURCES. Was results/arm_sources.py until 2026-10-18 (last at aebf1da).
+# ARM SOURCES.
 # ---------------------------------------------------------------------------
-# arm_sources.py -- where each arm's curve and per-trade log live, for one universe.
+# Where each arm's equity curve and per-trade log live, for one universe:
 #
-# WHY THIS IS ONE MODULE AND NOT FOUR COPIES
-#     make_combined_universes, make_final_chart_fair, make_mid_chart and
-#     make_n100_chart each need the same three facts about an arm: its equity
-#     curve, its per-trade log, and whether it is deployed below 100%. Those facts
-#     are spread over three files with three naming conventions:
+#     v1, v2   equity in v2FINAL_equity.csv     (arm-keyed on the live
+#              universes, `strategy`/`baseline_invvol` on the frozen ones)
+#     v3, v4   equity in v34_equity.csv
+#     v1       trades in daily_trades_v1_<tag>.csv
+#     v2       trades in daily_trades_<tag>.csv
+#     v3, v4   trades in daily_trades_<tag>_<arm>.csv
 #
-#         v1, v2   equity in v2FINAL_equity.csv     (arm-keyed on the live
-#                  universes, `strategy`/`baseline_invvol` on the frozen ones)
-#         v3, v4   equity in v34_equity.csv
-#         v1       trades in daily_trades_v1_<tag>.csv   -- written by the engine
-#         v2       trades in daily_trades_<tag>.csv      -- the v2 audit trail
-#         v3, v4   trades in daily_trades_<tag>_<arm>.csv -- the per-arm trails
-#
-#     Four charts each rediscovering that is four chances to disagree. They ask
-#     here instead.
-#
-# AVAILABILITY IS A FACT, NOT AN ERROR
-#     A frozen universe has no v3 or v4 at all, and an arm-subset run has no files
-#     for an arm it did not measure. available() answers which arms this universe
-#     can actually show, and the caller decides what to do about the rest. That is
-#     why nothing here raises.
+# A frozen universe has no v3 or v4, and an arm-subset run has no files for arms it
+# did not measure. available() says which arms exist; nothing here raises.
 
 def _axes(*, for_arm_subset=False):
-    """This run's artefact name tail: cadence AND profile AND tax, never a subset.
+    """This run's artefact name tail: every axis suffix, never a subset.
 
-    ALL THREE OR NONE. The profile was absent here while `cadence` was present,
-    which is the whole shape of the bug this function was rewritten to remove --
-    and then the TAX term was absent while both of the others were present, which
-    is the same bug a second time in the same function.
-
-    MEASURED 2026-09-18, BEFORE THE FIX: under `--tax on` this returned
-    v2FINAL_equity.csv, daily_trades_midcap50.csv and v34_equity.csv -- byte-
-    identical paths to the tax=off selection. This is make_chart's source lookup
-    (STEP 10t), so chart_<tag>_..._tax.png was drawn with a correct name over
-    UNTAXED arm series, while reports.py's own _ci() composed all four
-    axes. ONE STEP, TWO CONVENTIONS, and the chart that came out of it was
-    part-taxed rather than wrong in a way anybody would notice.
-
-    THE RULE THIS FUNCTION NOW FOLLOWS is reports.py's, which is the same
-    chain in the same order. See KNOWN_ISSUES.md instance 6: this is the fourth
-    time a hand-composed chain has been under-specified, and the reason the list
-    of thirteen such sites is worth reading before adding a fifth axis.
+    A missing axis here makes a chart read the files of another selection under a
+    correct-looking name (e.g. untaxed series under a _tax chart).
     """
     import settings
     from settings import tax as _tax
@@ -1324,12 +1169,7 @@ def _axes(*, for_arm_subset=False):
 
 
 def describe(path, n=None, unit="rows"):
-    """A provenance line naming the file a figure was actually read from.
-
-    FORMAT TAKEN FROM `diagnostics/attribution_v2.txt`, which already prints
-    `source daily_trades_n100.csv, 978 fills, mtime 2026-09-04 14:02 (local)`.
-    The precedent and the format both existed; nothing else used them.
-    """
+    """A provenance line naming the file a figure was actually read from."""
     from datetime import datetime
     path = Path(path)
     try:
@@ -1349,19 +1189,17 @@ def equity_path_and_series(M, tag, arm_name):
     fell through twice, ending at a bare `v34_equity.csv`. Neither rung composed
     the PROFILE at all.
 
-    WHAT THAT COST, MEASURED. The engines suffix their output by cadence AND
-    profile (`engine_v2_final_mid.py:_c`). So under `--profile tradeable` the
-    engine wrote `v2FINAL_equity_tradeable.csv`, this function looked for
-    `v2FINAL_equity.csv`, found the RESEARCH file, and returned research curves to
-    a caller drawing a chart titled tradeable. Silently, and with the substitution
-    unrecorded: the caller received the path and discarded it.
+    WHAT THAT COST, MEASURED. So under `--profile tradeable` the engine wrote
+    `v2FINAL_equity_tradeable.csv`, this function looked for `v2FINAL_equity.csv`,
+    found the RESEARCH file, and returned research curves to a caller drawing a
+    chart titled tradeable. Silently, and with the substitution unrecorded: the
+    caller received the path and discarded it.
 
-    THIS IS NOT HYPOTHETICAL AND IT IS NOT NEW. `reports.py`'s
-    `_ci` carried exactly this defect -- cadence composed, profile omitted, silent
-    fall-through to the canonical file -- and it fed THESE SAME THREE CHARTS. It
-    was found and fixed on 2026-09-12. This function is the same defect in the same
-    repository on the same code path, and it survived that fix because the audit
-    measured writers and nothing measured readers.
+    THIS IS NOT HYPOTHETICAL AND IT IS NOT NEW. `reports.py`'s `_ci` carried
+    exactly this defect -- cadence composed, profile omitted, silent fall-through
+    to the canonical file -- and it fed THESE SAME THREE CHARTS. This function is
+    the same defect in the same repository on the same code path, and it survived
+    that fix because the audit measured writers and nothing measured readers.
 
     THE PATTERN IS `backtest_runs.py`, three files away, which has composed
     both axes and returned None rather than substituting since the profile existed.
@@ -1431,25 +1269,6 @@ def trades_path(M, tag, arm_name):
     return None
 
 
-def available(M, tag, names=None):
-    """The arms this universe can actually show, in ARMS order.
-
-    An arm counts only when BOTH its curve and its per-trade log are on disk: the
-    charts quote a before-TC CAGR, which is the curve with the cost drag removed,
-    so a curve without its costs would be plotted with a silently wrong legend.
-    """
-    want = arm_reg.selected_names() if names is None else [
-        a.name if hasattr(a, "name") else a for a in names]
-    out = []
-    for n in arm_reg.ALL_ARMS:
-        if n not in want:
-            continue
-        _, s = equity_path_and_series(M, tag, n)
-        if s is not None and trades_path(M, tag, n) is not None:
-            out.append(n)
-    return out
-
-
 def deployed_pct(arm_name, breadth_inv, summary=None):
     """Average deployed capital for an arm, in percent.
 
@@ -1470,12 +1289,12 @@ def deployed_pct(arm_name, breadth_inv, summary=None):
 def _window_label(eq=None):
     """One line naming the window every figure on the chart belongs to.
 
-    ADDED 2026-09-02. Three different trade counts on three different windows
-    once appeared on one chart with none of them labelled: 981 research fills on
-    the 1,836-day window, 978 port fills on the same window, and 997 fills from a
-    depth study on the retired 1,842-day window. A trade count without its window
-    is not checkable, and a CAGR without its window has already been quoted
-    against the wrong one in this project.
+    Three different trade counts on three different windows once appeared on one
+    chart with none of them labelled: 981 research fills on the 1,836-day window,
+    978 port fills on the same window, and 997 fills from a depth study on the
+    retired 1,842-day window. A trade count without its window is not checkable,
+    and a CAGR without its window has already been quoted against the wrong one
+    in this project.
     """
     import settings
     n = f", {len(eq):,} trading days" if eq is not None else ""
@@ -1492,31 +1311,8 @@ def sharpe(s):
     return r.mean()/r.std()*np.sqrt(252) if r.std() > 0 else 0.0
 def before_tc(eq, log):
     """CAGR with the transaction-cost drag removed from the realised path:
-    r_gross = r_net + tc/equity(t-1), compounded. Not a zero-cost re-run.
-
-    A MISSING LOG IS FATAL HERE, AND IT USED TO BE A ZERO. Back-ported from
-    make_n100_chart.py on 2026-09-13, where `baa5daa` fixed it on 2026-09-12.
-    **midcap150 has been substituting zeros for the intervening day, and for the whole
-    life of the file before that.**
-
-    It returned `(None, 0.0, 0)` when the file was absent -- a tuple
-    indistinguishable from a real result of zero trades at zero cost. Two things
-    follow, and the worse one is not the crash:
-
-      - the step prints "trades 0, TC Rs 0" for an arm the engine reported
-        hundreds of trades for, and
-      - it dies about thirty lines later formatting the None into a chart
-        subtitle, with `TypeError: unsupported format string passed to
-        NoneType.__format__` and no mention of the file.
-
-    THE CRASH IS THE LUCKY OUTCOME. The unlucky one is a chart rendering a curve
-    labelled "0 trades, Rs 0" that a reader takes for a measurement. That is the
-    same defect that surfaced as the STEP 10h crash on nifty100 -- it crashed there
-    only because nifty100 reached the formatting line first.
-
-    The caller's job is not to call this for an arm the run did not select. That
-    is what ARMS_ON is for.
-    """
+    r_gross = r_net + tc/equity(t-1), compounded. Not a zero-cost re-run. A missing
+    log is fatal: a zero would read as a real result of zero trades at zero cost."""
     if not Path(log).exists():
         raise FileNotFoundError(
             f"{log} is missing, so the before-TC figure for this series cannot be "
@@ -1542,19 +1338,15 @@ def _ci(path):
     canonical cadence-20 file alone; reading the canonical one here would plot a
     cadence-20 curve on a chart whose title says 40.
 
-    THE PROFILE IS PART OF THE SIBLING'S NAME TOO, as of 2026-09-12. Before that
-    the engines ignored the profile entirely and wrote capped `tradeable` numbers
-    into the canonical filenames, so there was no sibling to find and this helper
-    could not have been wrong. Now that the engines suffix their output, a
-    tradeable run must read the tradeable file or it would plot research curves
-    under a tradeable title.
+    Before that the engines ignored the profile entirely and wrote capped
+    `tradeable` numbers into the canonical filenames, so there was no sibling to
+    find and this helper could not have been wrong. Now that the engines suffix
+    their output, a tradeable run must read the tradeable file or it would plot
+    research curves under a tradeable title.
     """
     from settings import cadence as _cd
     import settings
     from settings import tax as _tax
-    # THE TAX AXIS JOINS THE SIBLING'S NAME (2026-09-17): under tax=on the engine
-    # wrote v2FINAL_equity_tax.csv, and reading the canonical file here would
-    # plot an untaxed curve on a chart whose title says otherwise.
     from settings import survivorship_axis as _sva
     from settings import dd_axis as _dda
     from settings import capital_axis as _capa
@@ -1567,11 +1359,11 @@ def _ci(path):
         return path
     c = path.with_name(path.stem + _cd.suffix() + settings.profile_axis.suffix() + _tax.suffix()
                        + _sva.suffix() + _dda.suffix() + _capa.suffix() + _impa.suffix() + _pca.suffix() + _fxa.suffix() + _sta.suffix() + settings.shortfall_axis.suffix() + path.suffix)
-    # NO FALLBACK TO THE CANONICAL FILE, 2026-09-23. This returned `path` when
-    # the sibling was absent, so a missing non-default artefact was silently
-    # replaced by the published cadence-20 research one and plotted under this
-    # run's title. The sibling's name is returned whether or not it exists, and a
-    # missing one fails at the read, naming the file this run should have made.
+    # This returned `path` when the sibling was absent, so a missing non-default
+    # artefact was silently replaced by the published cadence-20 research one and
+    # plotted under this run's title. The sibling's name is returned whether or
+    # not it exists, and a missing one fails at the read, naming the file this
+    # run should have made.
     return c
 
 
@@ -1667,47 +1459,35 @@ def make_chart(u):
           f"{len(idx_raw):,} rows")
     _w = idx_raw[(idx_raw.index >= CUT) & (idx_raw.index <= pd.Timestamp(_CT["index_window_end"]))]
     _y = (_w.index[-1]-_w.index[0]).days/365.25
-    # THE LABEL IS DERIVED FROM THE SLICE, NOT RETYPED BESIDE IT. This read
-    # `2019-01-01 -> 2026-06-08` as a hardcoded literal while the upper bound came
-    # from chart_text["index_window_end"], so the two could -- and did -- diverge:
-    # the literal was midcap150's, and nifty100 (bound 2026-08-06) and nifty50
-    # (bound 2026-08-26) both printed 2026-06-08 over numbers measured to their
-    # own bound. Taking the endpoints off _w itself makes divergence impossible,
-    # and reports the sessions actually measured rather than the bound requested --
-    # a bound landing on a holiday is not the last row in the slice.
+    # THE LABEL IS DERIVED FROM THE SLICE, NOT RETYPED BESIDE IT. Taking the
+    # endpoints off _w itself makes divergence impossible, and reports the sessions
+    # actually measured rather than the bound requested -- a bound landing on a
+    # holiday is not the last row in the slice.
     print(f"    {_w.index[0].date()} -> {_w.index[-1].date()}: "
           f"{_w.iloc[0]:,.2f} -> {_w.iloc[-1]:,.2f} = "
           f"{_w.iloc[-1]/_w.iloc[0]:.4f}x = CAGR {((_w.iloc[-1]/_w.iloc[0])**(1/_y)-1)*100:.4f}%")
     # THE `expected` LINE WAS DELETED HERE, AND MUST NOT COME BACK AS A DERIVED
     # VALUE. It printed a hardcoded "6,342 -> 21,926 = 3.46x = 18.16% CAGR" for
     # EVERY universe -- midcap150's figure, shown beneath nifty100's 2.3103x and
-    # nifty50's 2.2188x. It was right for one of three, and since 43fbd2f moved
-    # midcap150's window bound to 2026-08-06 it was right for none.
+    # nifty50's 2.2188x.
     #
     # DERIVING IT FROM `_w` WOULD MAKE IT AGREE BY CONSTRUCTION. A cross-check fed
     # by its own subject is a tautology: it would print a green-looking line that
     # cannot fail, which is worse than no line. The only thing that earns a
     # registry field here is the INDEX PROVIDER'S OWN PUBLISHED RETURN for this
     # span, per universe, and this repository does not have it. Until it does,
-    # there is no check to make -- so none is printed.
-    # THE CADENCE-NAMED LOGS. The literals stay in the call for
-    # check_pipeline_order; _ci picks the _r40 sibling when the engine wrote one.
-    # Reading the canonical logs under --rebal 40 gave before_tc a file that does
-    # not exist, and it returns (None, 0, 0) silently -- a legend reading
-    # "CAGR None% before TC" rather than a crash.
-    # COMPUTED ONLY FOR SELECTED ARMS. The literals stay in the call so
-    # check_pipeline_order still reads this step's edges out of the source; the
-    # GUARD is what changed, exactly as the engine's write is guarded -- and
-    # exactly as make_n100_chart has done since baa5daa.
+    # there is no check to make -- so none is printed. THE CADENCE-NAMED LOGS. The
+    # literals stay in the call for check_pipeline_order; _ci picks the _r40
+    # sibling when the engine wrote one. Reading the canonical logs under --rebal
+    # 40 gave before_tc a file that does not exist, and it returns (None, 0, 0)
+    # silently -- a legend reading "CAGR None% before TC" rather than a crash.
+    # COMPUTED ONLY FOR SELECTED ARMS.
     #
-    # 905e598 BACK-PORTED HALF OF baa5daa AND SAID SO WRONGLY. It brought the
-    # fatality (a missing log raises instead of returning a fake zero) and left
-    # the arm-awareness behind, then reasoned: "The --arm v3 path does not ask
-    # for v1's curve, so the regression run does not exercise the changed
-    # branch." The line above it asked for v1's curve unconditionally, so the
-    # v3 path reached the new raise and died there. `--universe midcap150 --arm v3`
-    # was unrunnable from 905e598 until this commit, and the claim that it
-    # could not reach the branch is why nobody looked.
+    # It brought the fatality (a missing log raises instead of returning a fake
+    # zero) and left the arm-awareness behind, then reasoned: "The --arm v3 path
+    # does not ask for v1's curve, so the regression run does not exercise the
+    # changed branch." The line above it asked for v1's curve unconditionally, so
+    # the v3 path reached the new raise and died there.
     _sel = set(arm_reg.selected_names())
     b_v2 = before_tc(_v2, _ci(M/f"daily_trades_{tag}.csv")) if "v2" in _sel else None
     b_v1 = before_tc(_v1, _ci(M/f"daily_trades_v1_{tag}.csv")) if "v1" in _sel else None
@@ -1800,16 +1580,10 @@ def make_chart(u):
         _ext = _r.stack(); _ext = _ext[_ext.abs() > 0.55].sort_values(key=abs, ascending=False)
         _m = _r.mean(axis=1)
         _y = (_bd[-1]-_bd[0]).days/365.25
-        # TWO NEUTRALISATIONS, AND THEY ANSWER DIFFERENT QUESTIONS. Until 2026-09-13
-        # only the second existed and it was printed immediately after the artefact
-        # count, in the next sentence, so it read as the artefact effect. It is not:
-        # the two day-sets have ZERO overlap and should, because one symbol at +548.8%
-        # carries 1/148 of an equal-weight index and moves it about 3.7%, while the
-        # largest benchmark days are broad COVID-rebound moves.
-        #
-        # That conflation was read off this output and transcribed into KNOWN_ISSUES,
-        # where it was then "corrected" in the wrong direction. See KNOWN_ISSUES.md,
-        # "The midcap150 benchmark is better defined than this file said".
+        # TWO NEUTRALISATIONS, AND THEY ANSWER DIFFERENT QUESTIONS. It is not: the two
+        # day-sets have ZERO overlap and should, because one symbol at +548.8% carries
+        # 1/148 of an equal-weight index and moves it about 3.7%, while the largest
+        # benchmark days are broad COVID-rebound moves.
         _art = sorted({_d for (_d, _s) in _ext.index})          # the artefact days
         _m_art = _m.copy()
         for _d in _art:
@@ -1852,20 +1626,15 @@ def make_chart(u):
     print(f"    {n_late} of {n_all} constituents have NO data at 2019-01-01 "
           f"(listed later): {', '.join(late[:8])}{' ...' if n_late > 8 else ''}")
     print(f"    {alive} of {n_all} existed on 2019-01-01.")
-    # ONE PARAGRAPH FOR EVERY UNIVERSE, SINCE 2026-09-30. This was a per-universe
-    # registry field, churn_note. midcap150's and nifty100's said "midcaps that
-    # FELL OUT of the index" and quoted "about 10 points of CAGR" from a
-    # measurement nothing in the repository records; the other six said
-    # "NOTHING HAS BEEN MEASURED", which survivorship_attribution.py has since
-    # made untrue. What is true of all eight is stated once, from the window.
+    # This was a per-universe registry field, churn_note. What is true of all
+    # eight is stated once, from the window.
     _y0, _y1 = settings.BT_START_DATE.year, settings.BT_END_DATE.year
     for _line in (
             f"Names that left the index or delisted between {_y0} and {_y1} are absent",
             "from this file entirely: the universe is today's members backfilled. They",
             "may have done better or worse than the names that stayed, so the sign of",
-            "this bias is not known from this data. diagnostics/survivorship_attribution.txt",
-            "estimates how much of a run's profit came from names held while not index",
-            "members. The equal-weight buy&hold line is a portfolio nobody could have",
+            "this bias is not known from this data. The equal-weight buy&hold line is a",
+            "portfolio nobody could have",
             "held, and is NOT achievable."):
         print(f"    {_line}")
     # THE SUBTITLE IS PER-UNIVERSE PROSE AND IT REACHES THE PNG, so it lives in the
@@ -1878,18 +1647,13 @@ def make_chart(u):
              "inv": inv, "index_name": u.index_name}
     # WHICH ARMS ARE INVESTED HOW MUCH IS SAID PER CHART, from the arms on it.
     # The subtitle said "v2 holds X% invested" on every chart, including a
-    # v4-only chart where X was v2's exposure. 2026-09-23.
+    # v4-only chart where X was v2's exposure.
     def _sub(arms):
         held = ", ".join(f"{n} holds {d[3]:.0f}% invested" for n, d in arms.items())
         return (_window_label(eq) + "\n" + _subtitle(dict(_vals, held=held))
                 + market_data.describe_state())
 
     # ONE SUBTITLE FOR EVERY UNIVERSE, from the registry and this run's axes.
-    # The eight per-universe versions it replaces claimed a direction for the
-    # survivorship bias ("inflated"), quoted "about 10 CAGR points" from an
-    # unrecorded measurement, said no liquidity study existed where one does
-    # (diagnostics/liquidity_participation.txt covers all eight), and printed
-    # "research ... flat 0.15% slippage" on tradeable and taxed charts.
     def _subtitle(v):
         import textwrap
         val = ("Validation on record for this universe: validation_status in "
@@ -1908,8 +1672,7 @@ def make_chart(u):
             f"at the start. Names that left during the window are absent entirely, "
             f"so the sign of the bias is not known. Do not read that buy&hold as "
             f"achievable.",
-            val + " Slippage has no market-impact model; fill sizes against "
-            "volume are in diagnostics/liquidity_participation.txt."]
+            val + " Slippage has no market-impact model."]
         return "".join(textwrap.fill(p, 175) + "\n" for p in paras)
     # ONE LINE PER SELECTED ARM, in published order, each with its own colour.
     # v2 and v1 keep the exact colours and label shapes they have always had, so
@@ -1965,10 +1728,10 @@ def make_chart(u):
     # canonical file was still on disk from before the change and nothing
     # overwrote it. Only a run from an empty tree showed it absent.
     #
-    # CANONICAL: always exactly v2 and v1, drawn whenever both are selected.
-    # THE TAX AXIS IS IN BOTH CONDITIONS, 2026-09-23. It was missing from both,
-    # so a `--tax on` run with default cadence and profile drew TAXED curves into
-    # the canonical chart_<stem>.png and wrote no taxed chart of its own.
+    # CANONICAL: always exactly v2 and v1, drawn whenever both are selected. It
+    # was missing from both, so a `--tax on` run with default cadence and profile
+    # drew TAXED curves into the canonical chart_<stem>.png and wrote no taxed
+    # chart of its own.
     from settings import tax as _tax
     from settings import survivorship_axis as _sva
     from settings import dd_axis as _dda
@@ -1977,8 +1740,6 @@ def make_chart(u):
     from settings import pcap_axis as _pca
     from settings import fixed_axis as _fxa
     from settings import start_axis as _sta
-    # THE SURVIVORSHIP AXIS JOINS BOTH CONDITIONS, 2026-10-10, for the reason tax
-    # did: without it a pit run drew pit curves into the canonical chart.
     _axes_default = (cadence.is_default() and settings.profile_axis.is_default() and _tax.is_default()
                      and _sva.is_default() and _dda.is_default()
             and _capa.is_default() and _impa.is_default() and _pca.is_default() and _fxa.is_default() and _sta.is_default() and settings.shortfall_axis.is_default())
@@ -2008,7 +1769,7 @@ def make_chart(u):
 
 
 # ======================================================================================
-# STEP: COMBINED UNIVERSES CHART. From results/make_combined_universes.py (moved 2026-11-27).
+# STEP: COMBINED UNIVERSES CHART.
 # ======================================================================================
 # make_combined_universes -- ONE combined chart across whichever universes this
 # run selected.
@@ -2069,13 +1830,12 @@ def before_tc_combined(eq, log):
 # PER-UNIVERSE PRESENTATION. Paths and index files come from the registry; only
 # what is genuinely presentational lives here.
 # ---------------------------------------------------------------------------
-# THE DISPLAY NAME AND THE COLOURS ARE REGISTRY FIELDS -- phase 2, 2026-09-16.
 # They were two dicts keyed by tag here, DISPLAY and COLOURS, plus a _missing_colour
 # guard that refused at import. Both are now `u.display_name` and `u.chart_colours`,
 # fields with NO DEFAULT: a universe that omits one fails when its row is
-# CONSTRUCTED, with a TypeError naming the field, which is a stronger guarantee
-# than a guard in a consumer that has to remember to look. The values moved
-# verbatim and were compared field by field before the originals were deleted.
+# CONSTRUCTED, with a TypeError naming the field, which is a stronger guarantee than
+# a guard in a consumer that has to remember to look. The values moved verbatim and
+# were compared field by field before the originals were deleted.
 
 # WHICH SLOT OF THAT TUPLE EACH ARM USES. v2 has always been the first colour and
 # v1 the second, so with both selected the chart is unchanged. v3 and v4 are new
@@ -2107,19 +1867,14 @@ PLOT_ORDER = ("v2", "v1", "v3", "v4")
 # exist to price pro-vol sizing against inverse-vol, and their home is the v34
 # chart, which Step 2 already made arm-aware.
 #
-# WHY NOT SIMPLY PLOT EVERY SELECTED ARM. Because `--arm all` is the default, so
-# doing that would put four lines per universe on the published chart instead of
-# two -- changing a published figure as a side effect of a structural change,
-# which experiments/ARM_SUBSET_SPEC.txt forbids unconditionally (G1). Narrowing is
-# safe and widening is not, so the rule is: plot the selected arms INTERSECTED
-# with the shipping pair.
+# WHY NOT SIMPLY PLOT EVERY SELECTED ARM. Narrowing is safe and widening is not,
+# so the rule is: plot the selected arms INTERSECTED with the shipping pair.
 #
 # THE CONSEQUENCE IS REAL AND IS NOT HIDDEN: with `--arm v3` no shipping arm is
 # selected, and this chart is not drawn at all rather than being drawn with a
 # measurement arm on it. It says so when it skips.
 PLOT_ARMS = ("v2", "v1")
 
-# THE LIQUIDITY PARAGRAPH IS A REGISTRY FIELD -- phase 2, 2026-09-16.
 # It was a dict here, with NOT_MEASURED as its declared absence. It is
 # `u.liquidity_note` now: a measured note, or None meaning nobody has measured this
 # universe. Presence is enforced by the constructor rather than by
@@ -2128,17 +1883,14 @@ PLOT_ARMS = ("v2", "v1")
 _COUNT_WORD = {2: "both", 3: "all three", 4: "all four"}
 # Keyed by count, not by universe: it survives a universe being added or removed.
 # THE STANDING COMPARISON PAIR. It is refreshed whenever both of its universes
-# are selected -- not only when they are the WHOLE selection. It is the certified
-# pair, registry.CERTIFIED, declared once in the registry (2026-09-24; it was a
-# second hand-written copy of the same two tags here). Which pair is shown is an
-# editorial decision recorded there, not something inferred from the rows.
+# are selected -- not only when they are the WHOLE selection. Which pair is shown
+# is an editorial decision recorded there, not something inferred from the rows.
 #
 # IT IS STILL CHECKED AGAINST THE REGISTRY at import, because the one thing it may
 # not be is a pair that cannot exist -- that would fail at chart time, deep in a
 # draw call, rather than here.
 
-# THE REGISTRY SIZE THIS PAIR WAS LAST CONFIRMED AGAINST. Widened 2026-09-18, when
-# the registry was about to go from 2 universes to 10.
+# THE REGISTRY SIZE THIS PAIR WAS LAST CONFIRMED AGAINST.
 #
 # THE GUARD BELOW HAS ALWAYS CAUGHT A PAIR NAMING A UNIVERSE THAT DOES NOT EXIST.
 # It could not catch the failure the comment above predicts -- a pair that stays
@@ -2148,22 +1900,19 @@ _COUNT_WORD = {2: "both", 3: "all three", 4: "all four"}
 #
 # IT RAISES RATHER THAN WARNS, BY DECISION. PAIR_CHART is the figure the README
 # publishes; a warning scrolls past and one wrong figure shipped silently costs
-# more than confirming a line once per registry change.
-# RE-CONFIRMED AT 3 ON 2026-09-18, AND THE PAIR DID NOT MOVE. nifty50 was wired
-# and run that day; it is NOT in the pair and should not be. Nothing on that
-# universe has been validated -- no seed, sub-period, shuffle or top-N test -- and
-# a standing figure is not the place to introduce a universe whose only property
-# so far is that it produced numbers. (nifty100, midcap150) stays.
+# more than confirming a line once per registry change. nifty50 was wired and run
+# that day; it is NOT in the pair and should not be. Nothing on that universe has
+# been validated -- no seed, sub-period, shuffle or top-N test -- and a standing
+# figure is not the place to introduce a universe whose only property so far is
+# that it produced numbers. (nifty100, midcap150) stays.
 #
 # The guard did its job: it stopped a run rather than letting the pair be read as
 # still-confirmed while the registry grew around it. Bumping this is the record
 # that somebody looked, which is the whole content of the constant.
 #
-# RE-CONFIRMED AT 9 ON 2026-10-10, AND THE PAIR DID NOT MOVE. microcap250 was
-# added that day and nothing on it has been run or validated.
+# microcap250 was added that day and nothing on it has been run or validated.
 #
-# RE-CONFIRMED AT 12 ON 2026-10-16, AND THE PAIR DID NOT MOVE. The three static-only
-# market-cap buckets were added that day.
+# The three static-only market-cap buckets were added that day.
 PAIR_CHART_REGISTRY_SIZE = 12
 
 _unknown_pair = set(PAIR_CHART) - set(REGISTRY)
@@ -2227,19 +1976,14 @@ def make_combined_universes():
         print("=" * 108)
         return
 
-    # THE FOUR INPUT PATHS, ONE LOOP OVER THE SELECTED UNIVERSES. Until 2026-09-24
-    # this was eight hand-written blocks, one per universe, because the static
-    # scanner in check_pipeline_order could not resolve a directory bound from a
-    # loop variable. It now can (REG_LOOP_ASSIGN): `M = REGISTRY[tag].metrics_dir`
-    # expands over the row's declared span with {tag} substituted per universe,
-    # so this loop resolves to the same producer edges the blocks did. A new
-    # universe needs no code here, only a registry row.
+    # THE FOUR INPUT PATHS, ONE LOOP OVER THE SELECTED UNIVERSES. It now can
+    # (REG_LOOP_ASSIGN): `M = REGISTRY[tag].metrics_dir` expands over the row's
+    # declared span with {tag} substituted per universe, so this loop resolves to
+    # the same producer edges the blocks did. A new universe needs no code here,
+    # only a registry row.
     #
-    # EVERY INPUT THROUGH _ci, so each name carries this run's axis suffixes and
-    # the chart's provenance is recoverable from its inputs (withdrawn from README
-    # on 2026-09-12 for lacking exactly that). The loop variable must stay named
-    # `tag` and the literals must stay in the call: the scanner reads the
-    # `M / "<literal>"` shape out of this source.
+    # The loop variable must stay named `tag` and the literals must stay in the
+    # call: the scanner reads the `M / "<literal>"` shape out of this source.
     FILES = {}
     for tag in tags:
         M = REGISTRY[tag].metrics_dir
@@ -2254,11 +1998,7 @@ def make_combined_universes():
     for t in tags:
         u = REGISTRY[t]
         # THE FILES ENTRIES ARE ALREADY THIS RUN'S NAMES: each is _ci() of a
-        # literal, the shape check_pipeline_order resolves. They were passed
-        # through _ci() a second time here until 2026-09-24, which asked for
-        # v2FINAL_equity_tax_tax.csv; the old _ci() fell back to the canonical
-        # name when that was missing, so the double suffix went unseen until the
-        # fallback was removed and the first multi-universe taxed run failed.
+        # literal, the shape check_pipeline_order resolves.
         eqf, pjf, tr2, tr1 = FILES[t]
         eq = read_table(eqf, parse_dates=["date"]).set_index("date")
         # ARMS BY NAME, NOT BY THE COLUMN THEY HAPPEN TO SIT IN.
@@ -2396,16 +2136,12 @@ def _ci_combined(path):
     under `--profile tradeable` the engines wrote v2FINAL_equity_tradeable.csv and
     this helper looked for a file that did not exist, fell through to `path`, and
     loaded the RESEARCH curve into a chart drawn under a tradeable title.
-
-    Measured 2026-09-12 by the naming-authority audit, which probes each composer
-    one axis at a time: this one reported `cadence` where its two same-named
-    siblings reported `cadence, profile`.
     """
     import settings
     from settings import tax as _tax
-    # THE TAX AXIS, 2026-09-17. This helper is the one that was found composing
-    # one axis fewer than its two same-named siblings; it gets the fourth at the
-    # same time they do, so the three cannot drift apart again.
+    # This helper is the one that was found composing one axis fewer than its
+    # two same-named siblings; it gets the fourth at the same time they do, so
+    # the three cannot drift apart again.
     from settings import survivorship_axis as _sva
     from settings import dd_axis as _dda
     from settings import capital_axis as _capa
@@ -2419,11 +2155,11 @@ def _ci_combined(path):
         return path
     c = path.with_name(path.stem + cadence.suffix() + settings.profile_axis.suffix()
                        + _tax.suffix() + _sva.suffix() + _dda.suffix() + _capa.suffix() + _impa.suffix() + _pca.suffix() + _fxa.suffix() + _sta.suffix() + settings.shortfall_axis.suffix() + path.suffix)
-    # NO FALLBACK TO THE CANONICAL FILE, 2026-09-23. This returned `path` when
-    # the sibling was absent, so a missing non-default artefact was silently
-    # replaced by the published cadence-20 research one and plotted under this
-    # run's title. The sibling's name is returned whether or not it exists, and a
-    # missing one fails at the read, naming the file this run should have made.
+    # This returned `path` when the sibling was absent, so a missing non-default
+    # artefact was silently replaced by the published cadence-20 research one and
+    # plotted under this run's title. The sibling's name is returned whether or
+    # not it exists, and a missing one fails at the read, naming the file this
+    # run should have made.
     return c
 
 
@@ -2570,10 +2306,9 @@ def _subtitle(UNIV):
     unsel = [t for t in REGISTRY if t not in {u["tag"] for u in UNIV}]
     has_index = [u for u in UNIV if u["index"] is not None]
 
-    # THE ARMS AND THE COST BASIS ARE READ FROM THE FIGURE AND THE RUN, since
-    # 2026-09-30. line1 said "v1, v2" on the arm-selection chart too, which can
-    # carry v3 and v4, and line2 said "Zerodha + 0.15% slippage" on taxed and
-    # tradeable charts.
+    # line1 said "v1, v2" on the arm-selection chart too, which can carry v3
+    # and v4, and line2 said "Zerodha + 0.15% slippage" on taxed and tradeable
+    # charts.
     arms = sorted({a for u in UNIV for a in u["arms"]})
     line1 = (_joined([u["display"] for u in UNIV])
              + f" -- {', '.join(arms)}, own-universe equal-weight buy&hold, and the "
@@ -2585,18 +2320,15 @@ def _subtitle(UNIV):
     line2 = ("ALL STRATEGY NUMBERS " + settings.cost_basis()[len("ALL NUMBERS "):]
              + "; before-TC also shown in the legend.")
     if unsel:
-        # A COUNT, NOT A LIST, SINCE 2026-09-18. This named every registered
-        # universe not on the figure, so the PUBLISHED PAIR CHART's caption grew
-        # by one name per universe added, and would have listed six by the end of
-        # the migration.
-        # A published figure whose text churns every time something unrelated is
-        # registered cannot be compared with its own previous version.
+        # This named every registered universe not on the figure, so the
+        # PUBLISHED PAIR CHART's caption grew by one name per universe added, and
+        # would have listed six by the end of the migration. A published figure
+        # whose text churns every time something unrelated is registered cannot
+        # be compared with its own previous version.
         #
         # THE SENTENCE IS KEPT, because the reader does need to know the figure
-        # is a selection rather than everything there is. What is dropped is
-        # WHICH universes -- that is a fact about the registry, not about this
-        # chart, and it is one `registry_coverage_check.py` prints in full.
-        # The double space that separated the two sentences is preserved.
+        # is a selection rather than everything there is. The double space that
+        # separated the two sentences is preserved.
         n_out = len(unsel)
         line2 += (f"  {n_out} other registered universe"
                   f"{'s are' if n_out > 1 else ' is'} out of scope and "
@@ -2625,11 +2357,10 @@ def _subtitle(UNIV):
     liq = ("LIQUIDITY, at Rs 10,00,000 starting capital. " + "\n".join(notes) + "\n"
            if notes else "")
 
-    # WINDOWS THAT DO NOT END TOGETHER ARE SAID SO, ON THE CHART.
-    # Comparing cumulative returns across universes that stop on different days is
-    # partly reading a calendar difference, and a reader should not have to open
-    # another file to discover that. Empty when they agree, which every registered
-    # universe does today (2026-05-29).
+    # WINDOWS THAT DO NOT END TOGETHER ARE SAID SO, ON THE CHART. Comparing
+    # cumulative returns across universes that stop on different days is partly
+    # reading a calendar difference, and a reader should not have to open another
+    # file to discover that.
     ends = {u["tag"]: u["eq"].index[-1] for u in UNIV}
     win = ""
     if len({e.date() for e in ends.values()}) > 1:
@@ -2641,7 +2372,7 @@ def _subtitle(UNIV):
 
 
 # ======================================================================================
-# STEP: DAILY LOG. From results/make_daily_log.py (moved 2026-11-27).
+# STEP: DAILY LOG.
 # ======================================================================================
 # make_daily_log -- forensic DAILY LOG.
 #
@@ -2668,11 +2399,7 @@ W = 118
 # file describing a selection rule the engine no longer used.
 TOP_N, BUFFER = settings.TOP_N, settings.BUFFER
 # Mirrors the constants in portfolio.py -- needed for reconciliation only.
-# SLIPPAGE comes from costs.py, which is the only definition. It was
-# written out in seven files until 2026-09-22; these engines are
-# cross-checked against each other, so a value changed in one and not the
-# rest surfaces as a reconciliation failure elsewhere, not as a wrong
-# number here. Value unchanged at 0.0015.
+# Value unchanged at 0.0015.
 CASH_YIELD = 0.0        # must match portfolio.py
 # THE DEFAULT, defined once in settings.capital_axis. A run's capital is
 # capital_axis.selected(); this name stays for callers that want the default.
@@ -2849,12 +2576,10 @@ def legend_for(arm):
 # date still carries a price: the last one it had. A fill at that price is a fill
 # at a price nobody quoted, and a holding marked at it is marked at a stale mark.
 #
-# THIS CANNOT BE FOUND FROM daily_skipped. The engine skips an order only when the
-# open is NaN or <= 0, and ffill guarantees it is neither -- so the guard never
-# trips and the skip never happens. Measured: "no open price (NaN/<=0)" fires ZERO
-# times across every midcap150 and nifty100 trail, while PATANJALI's 2019-11-27 SELL of
-# 33,575 shares filled at 1.1483 on a date with no raw row at all. ffill is
-# precisely what prevents the skip, so surfacing skips can never surface this.
+# THIS CANNOT BE FOUND FROM daily_skipped. The engine skips an order only when the open
+# is NaN or <= 0, and ffill guarantees it is neither -- so the guard never trips and
+# the skip never happens. ffill is precisely what prevents the skip, so surfacing skips
+# can never surface this.
 #
 # READ-ONLY. Nothing here changes a price or a fill; it is a reporting flag.
 def raw_row_index(u):
@@ -2955,11 +2680,6 @@ def tax_due_by_date(summary_dates, trades):
     had no source. The skipped-order trail does carry a per-arm "TAX" row, but
     its rupees are a formatted string rounded to paise -- parsing a rendered
     number back out is reconstruction of the worst kind.
-
-    VERIFIED AGAINST THE ENGINE, not asserted: the amounts this returns were
-    compared with the TAX rows the engine wrote into daily_skipped_<tag>.csv
-    across all 32 taxed (universe, arm) trails on 2026-09-20 -- 32 tags, 0
-    mismatches, agreeing to the paisa on every assessment date.
 
     RETURNS {} WHEN THE TAX AXIS IS OFF, which is what keeps every untaxed log
     byte-identical: no term is subtracted, no line is printed, and the caller
@@ -3549,9 +3269,7 @@ def build(mdir, tag, arm, bh, raw_idx=None, cal_sorted=None, op=None):
     L += [f"   VERDICT: {'every day reconciles.' if allok else 'some days failed -- see above.'}",
           "=" * W]
 
-    # THE COST TOTALS END THE LOG. Every figure comes from reports.py,
-    # and daily_log_totals raises, failing the run, if any differs from
-    # COST_SUMMARY_<tag>.txt. Final equity is the engine's curve at full
+    # THE COST TOTALS END THE LOG. Final equity is the engine's curve at full
     # precision, the value cost_report was given; daily_summary's total is rounded
     # to the paisa and would move gross profit.
     from settings import tax as _tax_axis
@@ -3649,7 +3367,7 @@ def make_daily_log():
 
 
 # ======================================================================================
-# CELL AND RUN SUMMARY LINES. From results/tradability.py (moved 2026-11-27).
+# CELL AND RUN SUMMARY LINES.
 # ======================================================================================
 # tradability -- which (symbol, date) pairs the backtest may transact on.
 #
@@ -3683,20 +3401,12 @@ def make_daily_log():
 #     +24,772.7% PATANJALI figure came from. Widening scorable would re-introduce
 #     exactly that. This is a third flag and it gates TRANSACTING, not ranking.
 #
-# THE RULE THE ENGINE APPLIES, SINCE 2026-10-16: sessions_with_row()
 #     A name is traded only on a session that has a row for it: a valid open and
 #     close, on the trading calendar. On any other session nothing in it is bought or
 #     sold. A held name keeps its position, valued at its last close, and a sale due
 #     on such a session waits for the next session with a row, at that session's
 #     open. market_data.tradeable_on(symbol, dt) asks only whether `dt` itself has a
 #     row, so no decision reads a row dated after it.
-#
-#     UNTIL 2026-10-16 THE ENGINE USED untradeable() BELOW, AND IT LOOKED AHEAD. It
-#     blocked a gap only when two or more sessions were missing, a length known only
-#     from the date of the next row, and test_exposure sold a holding at the open of
-#     the last session before the gap because the next session had no row. Both read
-#     rows dated after the decision day. untradeable(), gaps() and
-#     resumption_report() were deleted on 2026-10-22; nothing called them.
 #
 # READ-ONLY AGAINST THE RAW DATA. Nothing here changes a price.
 
@@ -3757,7 +3467,7 @@ def run_lines(universes, arms):
 
 
 # ======================================================================================
-# REPORT: README TAX-ON TABLES. From tools/readme_tax_tables.py (moved 2026-11-27).
+# REPORT: README TAX-ON TABLES.
 # ======================================================================================
 # readme_tax_tables -- write README.md's current tax-on tables from the run artefacts.
 #
@@ -3818,17 +3528,13 @@ def row(metrics_dir, tag, arm, prof, pit):
 
 def block():
     L = [BEGIN, "",
-         "### Re-run 2026-11-28 on f623a5c: every figure, tax off and tax on", "",
-         "Every cell was re-run on commit f623a5c, after the 2026-10-17 row rule, the "
-         "2026-10-22 look-ahead fixes, the 2026-10-27 buy trim, the 2026-10-28 "
-         "decision-close sizing and the 2026-10-29 paisa fills. The tax ledger is the one "
-         "in force since 2026-10-14: the 4% cess, a short-term loss set off against "
-         "long-term gains within a year, loss carry-forward for 8 years, and a holding "
-         "period of more than twelve calendar months (KNOWN_ISSUES.md, \"The tax rules "
-         "since 2026-10-14\"). Cadence 20, one run per cell (n=1). The investable "
-         "buy & hold is whole shares of every name bought at the first open and held, "
-         "taxed; gap is the tax-on headline CAGR minus it. microcap250's pit window starts "
-         "2021-10-29.", ""]
+         "### Results as of 2026-11-28, commit f623a5c", "",
+         "Tax on means the 4% cess, a short-term loss set off against long-term gains "
+         "within a year, loss carry-forward for 8 years, and long-term treatment after "
+         "more than twelve calendar months. Cadence 20, one run per cell (n=1). The "
+         "investable buy & hold is whole shares of every name bought at the first open "
+         "and held, taxed; gap is the tax-on headline CAGR minus it. microcap250's pit "
+         "window starts 2021-10-29.", ""]
     head = ("| universe | arm | tax off: CAGR% | MaxDD% | tax on, headline: CAGR% | MaxDD% "
             "| Sharpe | tax on, sold on the last day: CAGR% | investable buy & hold, taxed: "
             "CAGR% | gap |")
@@ -3872,7 +3578,7 @@ def readme_tax_tables():
 
 
 # ======================================================================================
-# REPORT: YEAR BY YEAR. From tools/year_by_year.py (moved 2026-11-27).
+# REPORT: YEAR BY YEAR.
 # ======================================================================================
 # year_by_year -- calendar-year and sub-period returns of named cells against the
 # equal-weight basket and the NSE index.
@@ -3888,10 +3594,7 @@ def readme_tax_tables():
 #     index    the close of the universe's own NSE index file (a price index),
 #              forward-filled onto the same dates
 #
-# A calendar year's return runs from the previous year's last close in the window (the
-# window's first value for its first year) to the year's last close; 2026 ends on
-# 2026-05-29. Sub-periods: 2019-01-01 to 2022-12-30 and 2023-01-02 to 2026-05-29, as
-# CAGR. Writes diagnostics/year_by_year_<date>.csv and prints the tables.
+# Writes diagnostics/year_by_year_<date>.csv and prints the tables.
 
 YEAR_BY_YEAR_SETTINGS = (("pit, tradeable, tax on", "_tradeable_tax_pit"),
             ("static, tradeable, tax on", "_tradeable_tax"))
@@ -3948,7 +3651,7 @@ def year_by_year():
 
 
 # ======================================================================================
-# REPORT: CAPITAL LADDER. From tools/capital_ladder.py (moved 2026-11-27).
+# REPORT: CAPITAL LADDER.
 # ======================================================================================
 # capital_ladder -- named cells at several starting capitals, from their run artefacts.
 #
@@ -4075,7 +3778,7 @@ def capital_ladder():
 
 
 # ======================================================================================
-# REPORT: CELL REPORTS. From tools/cell_reports.py (moved 2026-11-27).
+# REPORT: CELL REPORTS.
 # ======================================================================================
 # cell_reports -- five reports over published cells, one subcommand each.
 #
@@ -4085,11 +3788,9 @@ def capital_ladder():
 #     ./venv/bin/python run.py --report cell_reports cell-table OUT.csv [--root DIR]
 #     ./venv/bin/python run.py --report cell_reports cell-compare OLD.csv NEW.csv OUT.csv
 #
-# Merged on 2026-10-18 from results/tax_on_all_arms.py, results/tradeable_tax_grid.py,
-# tools/tax_fix_old_new.py, results/cell_table.py and results/cell_compare.py, which
-# last exist at commit 4a4b427. Each subcommand takes the old script's arguments,
-# writes the same files in the same format and returns the same exit code. Each old
-# docstring is kept below as the *_DOC constant of its section.
+# Each subcommand takes the old script's arguments, writes the same files in the same
+# format and returns the same exit code. Each old docstring is kept below as the *_DOC
+# constant of its section.
 
 def _cell_cagr(eq):
     """backtest_runs.metrics' CAGR, in percent, at full precision."""
@@ -4097,9 +3798,6 @@ def _cell_cagr(eq):
     return float(((eq.iloc[-1] / eq.iloc[0]) ** (1 / ny) - 1) * 100)
 
 
-# ---------------------------------------------------------------------------
-# tax-on-all-arms (was results/tax_on_all_arms.py)
-# ---------------------------------------------------------------------------
 TAX_ON_ALL_ARMS_DOC = """
 tax-on-all-arms -- every arm's tax-on headline CAGR against the investable taxed buy & hold.
 
@@ -4164,9 +3862,6 @@ def tax_on_all_arms_main():
     return 0
 
 
-# ---------------------------------------------------------------------------
-# tradeable-tax-grid (was results/tradeable_tax_grid.py)
-# ---------------------------------------------------------------------------
 TRADEABLE_TAX_GRID_DOC = """
 tradeable-tax-grid -- research against tradeable, tax on, all 32 cells.
 
@@ -4234,9 +3929,6 @@ def tradeable_tax_grid_main():
     return 0
 
 
-# ---------------------------------------------------------------------------
-# tax-fix-old-new (was tools/tax_fix_old_new.py)
-# ---------------------------------------------------------------------------
 TAX_FIX_OLD_NEW_DOC = """
 tax-fix-old-new -- every tax-on cell before and after the tax-ledger fix of 2026-10-14.
 
@@ -4295,16 +3987,13 @@ def tax_fix_old_new_main(argv):
     return 0
 
 
-# ---------------------------------------------------------------------------
-# cell-table (was results/cell_table.py)
-# ---------------------------------------------------------------------------
 CELL_TABLE_DOC = """
 cell-table -- one row per (universe, arm, profile) from the tax-on artefacts.
 
     ./venv/bin/python run.py --report cell_reports cell-table OUT.csv [--root DIR]
 
 Reads, for every registered universe, arm and profile (research, tradeable), cadence
-20, the BH_LOTS file a tax-on run writes (bh_lots_after_tax.py) and the two
+20, the BH_LOTS file a tax-on run writes and the two
 v34_comparison files (tax off and tax on). --root points at a directory holding
 results_<tag>/ folders of metrics, for a copy taken before a rebuild; the default
 is each universe's live metrics directory.
@@ -4375,9 +4064,6 @@ def cell_table_main(argv):
     return 0
 
 
-# ---------------------------------------------------------------------------
-# cell-compare (was results/cell_compare.py)
-# ---------------------------------------------------------------------------
 CELL_COMPARE_DOC = """
 cell-compare -- old against new for every cell, from two cell-table CSVs.
 
@@ -4441,7 +4127,7 @@ def cell_reports(argv):
 
 
 # ======================================================================================
-# impact_sweep. From results/impact_sweep.py (moved 2026-11-27).
+# impact_sweep.
 # ======================================================================================
 # impact_sweep -- what the participation cap costs, and what market impact costs,
 # measured separately.
@@ -4457,10 +4143,8 @@ def cell_reports(argv):
 #                         loosest cap            cap 1.00 binds on nothing
 #     cap 0.10, k = x     both                   the combined figure
 #
-# `cap 1.00` is NOT a no-op everywhere. On v2 of nifty100 and midcap150 it binds on
-# no fill. Measured 2026-10-10, on that day's data delivery, over every core arm of the
-# nine universes (microcap250 without PRIVISCL), it binds in 13 of 36 CSVs (cap 1.00,
-# k none row; BUY + SELL binds, CAGR change).
+# `cap 1.00` is NOT a no-op everywhere. On v2 of nifty100 and midcap150 it binds on no
+# fill.
 #
 #     nifty100 v1     1 + 0   +0.22        smallcap250 v1   4 + 1   -0.71
 #     midcap50 v1     1 + 0   -0.05        smallcap250 v3   2 + 0   -3.08
@@ -4491,7 +4175,6 @@ def cell_reports(argv):
 K_VALUES = (0.001, 0.002, 0.003, 0.005)
 CAPS = (1.00, 0.10)
 
-# THE SETTINGS, NOT A COPY OF THEM (2026-10-15). Each cell selects the profile,
 # --cap and --impact exactly as run.py does and takes its keywords from
 # costs.cap_kwargs, so the volume series, the cap and k reach backtest_exposure
 # by the path every run takes. Until then this file loaded its own volume series,
@@ -4584,6 +4267,3 @@ def impact_sweep():
     return out
 
 
-def _cli_impact_sweep():
-    """`python reports.py impact_sweep [ARGS]`: what running results/impact_sweep.py did."""
-    impact_sweep()
