@@ -264,15 +264,10 @@ def run_dir(u, arm=None, rebal=None):
 # ===========================================================================
 # 3. RUN SETTINGS
 # ===========================================================================
-# One object per setting, named as the module it replaces (cadence, tax,
-# capital_axis, ...), so `from settings import cadence` replaces `import cadence`
-# and every call site reads as before. run.py calls set_selection() once per
-# run; everything else reads selected(). At the default, suffix() and segment()
-# return "", so a default run writes the canonical published names, and each
-# non-default setting appends its own code in naming order (AXES, section 5).
-#
-# The shared methods live once on _Axis. A setting overrides one only where its
-# rule differs from the shared one.
+# One object per setting. run.py calls set_selection() once per run; everything
+# else reads selected(). At the default, suffix() and segment() return "", so a
+# default run writes the canonical names, and each non-default setting appends
+# its code in AXES order (section 5). Shared methods live on _Axis.
 
 
 class _Axis:
@@ -420,17 +415,14 @@ survivorship_axis = _Survivorship()
 
 
 # --- drawdown limit --------------------------------------------------------
-# When on, the engine scales every arm's book with the cushion rule of
-# portfolio.py:
+# When on, every arm's book is scaled by the cushion rule in portfolio.py:
 #
 #     E = max(F, min(1, m * (W - (1 - L) * M) / W))
 #
-# W is the close equity, M its all-time peak since the start of the run (never
-# reset), L the limit, m the multiplier (default 1 / L, fully invested at a
-# peak) and F the exposure floor (default 25%), which keeps part of the book
-# invested so the portfolio can recover. The suffix is "" when off and "_dd20"
-# after "_pit" when on ("_dd20m3f10" when m or the floor is not the default).
-# Exploratory: no result with the axis on has been validated. See README.
+# W is close equity, M its all-time peak since the start (never reset), L the
+# limit, m the multiplier (default 1 / L) and F the exposure floor (default 25%).
+# Suffix "_dd20" after "_pit" ("_dd20m3f10" when m or the floor is not the
+# default). Exploratory: no result with the axis on has been validated.
 class _DrawdownLimit(_Axis):
     DEFAULT_FLOOR = 0.25      # 25 percent of the portfolio stays invested at most drawdowns
     BAND = 0.05               # no trade unless the invested fraction moves more than 5 points
@@ -675,25 +667,12 @@ pcap_axis = _ParticipationCap()
 
 
 # --- fixed capital ---------------------------------------------------------
-# Off (the default) is the compounded run every published figure comes from:
-# each rebalance sizes its buys from the whole portfolio, profits included.
-# On (--fixed-capital) is the non-compounded run ("don't reinvest"). The buys
-# are sized from the decision close; at the rebalance open, after the morning's
-# sells and any tax taken that morning (portfolio.py):
-#
-#     book       = min(base, value at the decision close)    base is --capital
-#     reserve    = max(0, value at this open - base)          never spent
-#     invest_val = book * exposure * 0.98
-#     the cash tests read spendable = cash - reserve
-#
-# So purchases never lift invested value above min(base, value at the fill
-# open). Below the base the book is the equity, so losses are not topped up.
-# Held names are never trimmed: a winner can carry invested value above the
-# book, and only new purchases are held inside it. The idle reserve earns
-# portfolio.CASH_YIELD, which is 0. Refused with --dd and with the stop arms
-# v5 and v6, which act on the running peak of compounded equity. Only
-# backtest_exposure has the mode; checks.backtest and the Nautilus port do
-# not. "_fixed" after the pcap suffix.
+# On (--fixed-capital): profits are not reinvested. At each rebalance open, after
+# the morning's sells and tax: book = min(base, value at the decision close),
+# reserve = max(0, value at this open - base), invest_val = book * exposure * 0.98,
+# and the cash tests read cash - reserve (base is --capital). Losses are not
+# topped up and held winners are not trimmed. Refused with --dd and v5/v6; only
+# backtest_exposure supports it, not checks.backtest or the port. Suffix "_fixed".
 class _Fixed(_Axis):
     DEFAULT = False
     _SELECTED = False
@@ -820,57 +799,14 @@ shortfall_axis = _BuyShortfall()
 # ===========================================================================
 # 4. UNIVERSE REGISTRY
 # ===========================================================================
-# The single definition of what a universe IS.
+# The single definition of what a universe is. A universe is added by writing a
+# row here and removed by deleting it. A row whose data folder is missing is a
+# registered universe with no symbols, i.e. a broken checkout, not a removal.
 #
-# WHY THIS EXISTS
-#     Nineteen files independently declare a `UNIVERSES` dict mapping a tag to its
-#     paths, under NINE mutually incompatible key vocabularies -- `perm`/`tmp` in
-#     validate_topn and shuffle_test, `score_perm`/`score_tmp`/`raw_perm`/`raw_tmp`
-#     in validate_sizing and validate_breadth_live, `sc`/`sc_tmp`/`raw`/`raw_tmp`/`md`
-#     in purge_fix_measure, `cache`/`scores`/`metrics`/`tag`/`end` in nt_run, and so
-#     on. They express the same handful of facts and cannot be checked against each
-#     other. Adding a universe means editing nineteen files; deleting one means
-#     finding all nineteen.
-#
-#     This module is that definition, once. It began as a DECLARATIVE reader of the
-#     existing config modules; at step 7 it absorbed them, and the midcap150 and
-#     nifty100 config modules were deleted in the same commit. Nothing about any
-#     path changed in the move -- the values below are the values those files
-#     computed, and every artefact was checksummed pre/post on the same panel to
-#     prove it.
-#
-# A UNIVERSE IS NOW ONE ROW HERE, AND THAT IS HOW IT IS REMOVED
-#     It used to be removable by deleting its config module, and _optional() existed
-#     so that deleting one did not make this module unimportable and take the others
-#     down with it. There is no config module to delete any more: a universe is added
-#     by writing a row and removed by deleting one, in this file, and neither touches
-#     the other rows. The property that mattered -- going through one universe to
-#     reach another -- is what the registry exists to prevent, and it still holds.
-#
-#     DELETING A UNIVERSE'S DATA DOES NOT REMOVE THE UNIVERSE, and it did not before
-#     either: the midcap150 config module globbed a directory that might not
-#     exist, got an empty symbol list, and imported fine. A row whose data is
-#     gone is a registered universe with no symbols, which is a broken checkout
-#     rather than a removal.
-#
-# RAW_DATA_DIR IS THE PARENT OF EVERY UNIVERSE'S FOLDER
-#     `RAW_DATA_DIR` is data/raw, which holds every universe's source
-#     folder. Pointing a panel build at it would sweep in every universe at once,
-#     which is one reason market_data.build_panel takes data_dir with no default.
-#
-#     `SYMBOLS` is not any universe's symbol list -- it holds five names,
-#     is used nowhere, and is vestigial. A universe's names are the symbol_list on
-#     its row.
-#
-# THERE IS NO `frozen` FLAG ANY MORE, DELIBERATELY
-#     Two retired universes carried `frozen=True`, which pinned
-#     purge_mode="calendar", value_at_open=False and a year-cut window so their
-#     published numbers could not move. Both were deleted and the
-#     flag went with them rather than being kept "for the next retirement": an
-#     axis that is defined but drives nothing reads as live to the next person.
-#     If a universe needs freezing again, the field comes back then, with a
-#     universe actually setting it. See git history
-#     (git show 50562ed:RETIRED_UNIVERSES.md).
+# RAW_DATA_DIR (data/raw) is the parent of every universe's folder; pointing a
+# panel build at it would sweep in every universe, which is why
+# market_data.build_panel takes data_dir with no default. SYMBOLS is vestigial;
+# a universe's names are the symbol_list on its row.
 
 HORIZON = 20          # model.HORIZON; repeated here only to name the caches
 
@@ -993,30 +929,12 @@ class Universe:
     # expressible because it was a real shape, not because a universe uses it now.
     raw_data_dir: Optional[Path]
 
-    # WHAT THIS UNIVERSE'S MEMBERSHIP MEANS FOR ITS NUMBERS -- no default, so a row
-    # that omits it fails at construction.
-    #
-    # ONE SENTENCE CARRYING BOTH THE MEANING AND THE PROVENANCE, and deliberately
-    # NOT a "static" | "pit" enum. market_data.py already holds
-    # SURVIVORSHIP_MODE as a process-wide global; a per-row enum would be a second
-    # authority for the same word, and a row disagreeing with the global would have
-    # no resolution rule. This field says what the FOLDER's membership means, which
-    # the global cannot express per universe and the folder name does not carry.
-    #
-    # IT EXISTS BECAUSE ONE OF THOSE FOLDER NAMES READS BACKWARDS. A universe
-    # sourced from data/raw/Final_Without_Survivorship_Data must say so in terms:
-    # "Without_Survivorship" means without survivorship DATA -- current
-    # constituents only -- not without survivorship BIAS.
-    #
-    # NOT DERIVED FROM, AND DOES NOT DERIVE, the SURVIVORSHIP: sentences in
-    # chart_text and engine_text. Those interpolate live run values (midcap150's
-    # n_late) and carry a per-universe benchmark carve-out (nifty100's cap-weighted
-    # index), so a shared static string would either drop the computed figure or
-    # become a template -- and a template with run-time interpolation stops being a
-    # declaration. ONE AUTHORITY, TWO RENDERINGS: this field is the declaration and
-    # is what fails the build; those are rendered prose for their own figures. If
-    # they are ever unified, the chart text CITES this field rather than restating
-    # it, and that is separate work.
+    # What this universe's membership means for its numbers. No default, so a row
+    # that omits it fails at construction. Not a "static" | "pit" enum:
+    # market_data.SURVIVORSHIP_MODE is the process-wide authority for that. This
+    # field describes the source folder, which matters because one folder name
+    # reads backwards: Final_Without_Survivorship_Data means without survivorship
+    # DATA (current constituents only), not without survivorship bias.
     survivorship: str
     # THE TRADABLE NAMES, SORTED, INDEX EXCLUDED. Computed by _constituents() when
     # the row is built -- eagerly, exactly as the midcap150 config module
@@ -1042,81 +960,27 @@ class Universe:
     # one from the other would silently retitle a published chart.
     display_name: str
 
-    # FOUR COLOURS PER UNIVERSE PLUS TWO. Slots 0-3 are v2, v1, buy&hold, index and
-    # are UNCHANGED -- the published chart depends on them. Slots 4 and 5 are v3
-    # and v4, appended rather than inserted so every existing index keeps pointing
-    # at the same colour. A new universe adds a tuple that does not collide with
-    # these; a chart that picks a colour by accident is not reproducible. WHAT THIS
-    # FIELD ACTUALLY GOVERNS, AND WHAT IT DOES NOT.
-    #
-    # THE PER-UNIVERSE CHART DOES NOT READ IT. reports.py hardcodes six colours
-    # -- #c0392b v2, #2e6da4 v1, #1b9e77 v3, #e6ab02 v4, #3a9d3a buy&hold,
-    # #000000 index -- and draws EVERY universe in them. So chart_<tag>.png
-    # looks the same whatever this tuple says, and a palette searched here is
-    # not visible until two or more universes are selected and STEP 12b
-    # actually renders.
-    #
-    # Whether the per-universe charts SHOULD use this tuple is a real question
-    # and is deliberately not answered here.
+    # Slots 0-3 are v2, v1, buy&hold, index; 4 and 5 are v3 and v4 (appended so
+    # existing indices keep their colour). A new universe adds a tuple that does
+    # not collide with these. The per-universe chart does not read this field:
+    # reports.py draws every universe in six fixed colours. Only the combined
+    # chart (two or more universes, STEP 12b) uses it.
     chart_colours: Tuple[str, ...]
 
-    # THE LIQUIDITY PARAGRAPH, WHICH IS A MEASURED RESULT AND NOT CHART FURNITURE.
-    # Fill sizes against prior-20-day median volume, and what a realistic depth
-    # model costs in CAGR points. It cannot be invented for a universe nobody has
-    # measured, so None is the DECLARATION that it was not -- the shape LIQUIDITY's
-    # NOT_MEASURED had, with the constructor now enforcing presence instead of a
-    # checker.
-    #
-    # EVERY NUMBER IN A NOTE IS STAMPED WITH THE ENGINE THAT MEASURED IT. These
-    # were measured before adj_close became the canonical price and before the
-    # interior-gap guard, and the headline figures they quote have since moved.
-    # They are kept as the liquidity finding, which is about fill sizes rather than
-    # about CAGR, and marked rather than silently re-quoted under numbers they were
-    # not measured against. Re-measure and restamp, or set None; do not edit them.
+    # Fill sizes against prior-20-day median volume and what a realistic depth
+    # model costs. None declares that the universe was not measured. The figures
+    # in a note were measured on an older engine; they describe fill sizes, not
+    # current CAGR. Re-measure and restamp, or set None; do not edit them.
     liquidity_note: Optional[str]
 
     # ------------------------------------------------------------------
     # WHAT THE ENGINE REPORTS FOR THIS UNIVERSE
     # ------------------------------------------------------------------
-    # The midcap150 and nifty100 engine scripts had diverged in 95 lines of code
-    # beyond their tags -- unlike the step 3 and step 4 pairs, which differed only
-    # in the tag -- and some of that divergence REACHES PUBLISHED ARTEFACTS:
-    # v2FINAL_params.json carries a different key set and key ORDER per universe,
-    # and chart_v2FINAL.png carries a different title.
-    #
-    # IT IS PRESERVED AS DATA, NOT UNIFIED. A merge is verifiable by the gate; an
-    # artefact change is a judgement, and putting both in one commit would leave a
-    # moved byte with two possible causes. Unifying any of this is a separate,
-    # declared change.
-    #
-    # validation_status IS DELIBERATELY NOT A UNIFORM SHAPE. midcap150 carries a dict of
-    # eight measured results; nifty100 carries a sentence saying the work was not done
-    # on this universe. That asymmetry is the RECORD OF WHICH UNIVERSE GOT THE WORK, and
-    # flattening both into one shape would read as though both were measured. The type
-    # tells them apart: dict means measured, str means not.
-    #
-    # engine_params_keys defaulted to (), engine_text and chart_text to None.
-    # Measured on a Universe constructed without them, before the change:
-    #
-    #   engine_params_keys = ()   ->  backtest_runs.py writes
-    #       json.dumps({k: _vals[k] for k in u.engine_params_keys}, indent=2)
-    #       which is the two bytes "{}". Valid JSON. No exception, no warning.
-    #       v2FINAL_params.json exists, is well-formed, and says NOTHING -- and
-    #       it is the file that records which arm, which sizing, which CAGR and
-    #       which validation status produced the run beside it.
-    #
-    #   engine_text = None        ->  TypeError at backtest_runs.py
-    #   chart_text  = None        ->  TypeError at reports.py
-    #       Loud, but not until STEP 10n and STEP 10p -- after build_scores has
-    #       already spent its time on the panel.
-    #
-    # A FIELD WITH NO DEFAULT CANNOT BE FORGOTTEN, because the row fails at
-    # CONSTRUCTION with a TypeError naming the field, before anything imports a
-    # checker. These three join them.
-    #
-    # THE ORDER OF THESE LINES IS A DATACLASS CONSTRAINT, not a preference: a
-    # field with no default cannot follow one that has a default, so the three
-    # required fields sit above the two that remain optional.
+    # Per-universe differences that reach artefacts (v2FINAL_params.json keys and
+    # order, the chart title) are kept as data. These three fields have no default
+    # because a missing value fails late or silently ("{}" in the params file, or a
+    # TypeError at STEP 10n/10p after the panel is built). Dataclass rule: fields
+    # without a default come first.
     engine_params_keys: tuple             # v2FINAL_params.json keys, IN ORDER
     engine_text: dict                     # banner, chart title, console blocks
 
@@ -1133,33 +997,13 @@ class Universe:
     # is written down.
     chart_text: dict
 
-    # THE TWO THAT KEEP A DEFAULT, AND WHY EACH IS DIFFERENT FROM THE THREE ABOVE.
+    # engine_params_static keeps its default: it is read as
+    # `_vals.update(u.engine_params_static or {})` and then `_vals[k]` per key, so
+    # a row that needs it and omits it raises KeyError.
     #
-    # engine_params_static: absent means "no key takes a static value". It is
-    # consumed as `_vals.update(u.engine_params_static or {})` and then read as
-    # `_vals[k]` for every key in engine_params_keys, so a row that omits it
-    # while naming a key that needed it raises KeyError. It fails LOUDLY on the
-    # only path where its absence matters, which is what the three above did not.
-    #
-    # Its default was None, and None IS REACHABLE AS AN ARTEFACT VALUE:
-    # backtest_runs.py puts this field straight into v2FINAL_params.json, so a row
-    # that left it alone wrote
-    #
-    #     "validation_status": null
-    #
-    # which is valid JSON and indistinguishable from a deliberate statement. A
-    # universe nobody had validated and a universe whose validation status was
-    # never considered produced the same four bytes.
-    #
-    # NOTHING WAS WRITING null WHEN THIS CHANGED -- all three live rows set the
-    # field explicitly -- so this commit moves no byte. It closes the way the
-    # next row could.
-    #
-    # THE SHAPE IS STILL DELIBERATELY NOT UNIFORM. midcap150 carries a dict of eight
-    # measured results; the other rows carry sentences saying the work was not done
-    # on those universes. The type tells them apart: dict means measured, str
-    # means not. Requiring the field does not require a shape, and flattening the
-    # two would read as though both were measured.
+    # validation_status has no default because None would be written to
+    # v2FINAL_params.json as "validation_status": null, indistinguishable from a
+    # deliberate statement. A dict means measured, a string means not.
     validation_status: object
 
     # new row cannot forget them. Read only by pit_variant(), i.e. only by a
@@ -1183,19 +1027,11 @@ class Universe:
     # survivorship sheet show it. "{n}" is filled.
     bias_note: Optional[str] = None
 
-    # five paths: a symlink farm under data/raw/, a working panel pair under /tmp
-    # and a permanent pair under results*/metrics/. /tmp is shared by every
-    # checkout on a machine, so a second checkout read the first one's panels,
-    # and the farm's absolute links shipped inside data/ pointing at the first
-    # checkout. All three are derived data and now live under cache/<tag>/,
-    # which is gitignored:
-    #     cache/<tag>/constituents/                 hard links (or copies), index excluded
+    # Derived paths, all under cache/<tag>/ (gitignored), so two checkouts on one
+    # machine never share panels:
+    #     cache/<tag>/constituents/                     hard links (or copies), index excluded
     #     cache/<tag>/v_<tag>_expanding.parquet         score panel  (+ .source)
     #     cache/<tag>/raw_panel_<tag>_<HORIZON>.parquet raw panel    (+ .source)
-    # ONE COPY OF EACH PANEL. The /tmp working copy and the metrics/ permanent
-    # copy existed because /tmp does not survive a reboot; a panel in the
-    # project does, so the pair collapsed to one file and the copy steps
-    # between them (run_all.restore_cache_to_tmp, STEP 15b) were deleted.
     data_dir: Path = field(init=False)        # what build_panel is pointed at
     score_cache: Path = field(init=False)     # the score panel
     raw_cache: Path = field(init=False)       # the raw feature panel
@@ -1246,30 +1082,14 @@ class Universe:
         return None if self.raw_data_dir is None else set(self.symbol_list)
 
     def prepare_data_dir(self):
-        """The directory build_panel should glob, READY TO USE.
+        """The directory build_panel should glob, rebuilt on every call.
 
-        WHY THIS IS AN ACTION AND NOT JUST data_dir. For a universe with no
-        raw_data_dir the directory simply exists and this returns it. For every
-        registered universe it does not:
-        their source folder holds the published INDEX alongside the constituents,
-        and build_panel globs whatever directory it is handed, so pointing it at the
-        source would sweep NIFTYMIDCAP150.csv or NIFTY100.csv in as one more
-        tradable name. The answer is a symlink directory holding the constituents
-        ONLY, rebuilt -- pruning anything stale -- each time it is asked for.
-
-        That rebuild is the part `data_dir` cannot express. A merged build_scores
-        that read data_dir and skipped the call would point build_panel at whatever
-        symlinks happened to be on disk, and the index-exclusion guarantee would
-        rest on luck rather than on a step that runs. So the universe carries how
-        its directory comes into being, next to where it is.
-
-        THE BODY IS ensure_constituents_dir(), WHICH BOTH PREDECESSORS CARRIED. With
-        prose stripped and universe names normalised their two copies were
-        line-for-line identical, so this is one implementation rather than a merge
-        of two: LINKS, NOT COPIES, because the price data keeps a single source of
-        truth in the source folder; and the two asserts are the guarantee, not
-        decoration -- the first catches a farm that does not match the symbol list,
-        the second catches the index leaking in.
+        For a universe with no raw_data_dir this is the directory itself. For a
+        registered universe, the source folder also holds the index CSV, and
+        build_panel globs whatever it is given, so the index would become one
+        more tradable name. This builds cache/<tag>/constituents with the
+        constituents only, pruning anything stale, and asserts that the farm
+        matches the symbol list and that the index is absent.
         """
         if self.raw_data_dir is None:
             return self.data_dir
@@ -1300,20 +1120,12 @@ class Universe:
             if entry.stem not in wanted:
                 entry.unlink()
 
-        # A symlink needs Developer Mode or administrator rights on Windows; a
-        # hard link on NTFS needs neither, and on every platform it costs no
-        # space and holds exactly the source file's bytes. Where a hard link
-        # cannot be made -- the data on another volume, or a file system without
-        # them -- the file is COPIED, with its modification time, and recopied
-        # when size or mtime differ.
-        #
-        # DERIVED FROM raw_data_dir ON EVERY CALL. Each entry is checked against
-        # the source and replaced if it is not the same file, so a repointed
-        # universe gets the new source's files here, and the panel's content key
-        # (model.cache_staleness) then names the change and forces a rebuild.
-        # The check this replaced refused a farm of links into another
-        # directory; with the farm rebuilt from the current source every time,
-        # that state cannot persist.
+        # Hard links: no special rights on Windows (symlinks need them), no
+        # space, the source file's exact bytes. Where a hard link cannot be made
+        # (another volume, no support) the file is copied with its mtime and
+        # recopied when size or mtime differ. Every entry is checked against the
+        # current source on each call, so a repointed universe picks up the new
+        # files and the panel's content key forces a rebuild.
         for sym in self.symbol_list:
             target = self.raw_data_dir / f"{sym}.csv"
             if not target.exists():
@@ -1362,23 +1174,12 @@ class Universe:
 
 
 # ---------------------------------------------------------------------------
-# WHERE EACH UNIVERSE'S DATA IS AND WHERE ITS ARTEFACTS GO -- arrived at step 7
+# WHERE EACH UNIVERSE'S DATA IS AND WHERE ITS ARTEFACTS GO
 # ---------------------------------------------------------------------------
-# FROM THE midcap150 AND nifty100 CONFIG MODULES, deleted in the same commit.
-# Those two modules were 71 and 85 lines. With prose stripped and universe names
-# normalised their CODE differed in exactly two expressions, both path shapes:
-# the source folder and the constituent farm. The farm is now derived from the
-# tag (cache/<tag>/constituents, see Universe.data_dir). The source folder is
-# still written out per universe, because the supplier's folder names are not
-# derivable from the tag (midcap150 is Final_NIFTYMidCap150_EoD_Data, nifty100
-# is Final_NIFTY100_EoD_Data), and a rule that guessed one wrong would point a
-# universe at a missing folder, which yields an empty symbol list rather than
-# an error (see _constituents).
-#
-# THE TWO MODULES' RESULTS_DIR CONSTANTS DO NOT BECOME FIELDS. Both predecessors
-# defined one and nothing outside those two files ever read either: they were
-# local intermediates on the way to METRICS_DIR. A field that nothing drives reads
-# as live to the next person -- see the note on the `frozen` flag above.
+# The source folder is written out per universe because the supplier's folder
+# names cannot be derived from the tag, and a wrong guess yields an empty symbol
+# list rather than an error (see _constituents). The constituent farm is derived
+# from the tag (cache/<tag>/constituents, see Universe.data_dir).
 _RAW = ROOT / "data" / "raw"
 
 # midcap150 and nifty100 keep their metrics directories and their history; what changed
@@ -1613,29 +1414,11 @@ _NIFTY50 = Universe(
         index_file=_NIFTY50_SOURCE / f"{_NIFTY50_INDEX}.csv",
         year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY 50",
-        # MEASURED, NOT PICKED. The first tuple here was matplotlib's tab10
-        # head, chosen by eye, and it collided three ways against nifty100 in NORMAL
-        # colour vision on the combined chart: buy&hold #2ca02c vs nifty100's
-        # #3a9d3a at dE2000 2.13 -- below the 2.3 just-noticeable difference --
-        # the index #111111 vs nifty100's #000000 at 2.96, and this universe's
-        # SHIPPING line #1f77b4 vs nifty100's control #2e6da4 at 4.18. Under
-        # protanopia it also collided with itself, #ff7f0e against #2ca02c at
-        # 1.90.
-        #
-        # These six were searched out of a 12,015-colour in-gamut Lab grid (L*
-        # 35-72, C* 28-95, so a line reads on white rather than merely scoring well)
-        # under the constraint that midcap150's and nifty100's tuples do not move.
-        # Every one clears dE2000 >= 10 against all twelve of their slots and
-        # against each other, in normal vision, deuteranopia and protanopia (Vienot
-        # 1999). Achieved minimum 11.24 overall; 15.29 among the four slots the
-        # CANONICAL combined chart draws, which is the published figure and is where
-        # the margin was spent.
-        #
-        # SLOT ORDER IS SEMANTIC, not the search's output order: buy&hold stays
-        # green as it is on midcap150 and nifty100, and the index stays the darkest
-        # of the six. It is dark red rather than neutral, because a neutral would
-        # have had to clear nifty100's black and midcap150's grey and nothing in the
-        # readable band does.
+        # Chosen by search, not by eye: every colour clears dE2000 >= 10 against
+        # midcap150's and nifty100's slots and against each other, in normal
+        # vision, deuteranopia and protanopia, within L* 35-72 so lines read on
+        # white. Slot order is semantic: buy&hold stays green and the index is the
+        # darkest of the six.
         chart_colours=("#7f4b70", "#4176fc", "#34c2a5", "#932d41",
                        "#1551e7", "#046e59"),
         # NOT MEASURED. None is the declaration, not a hole -- no depth or
@@ -1727,41 +1510,12 @@ _MIDCAP50 = Universe(
         index_file=_MIDCAP50_SOURCE / f"{_MIDCAP50_INDEX}.csv",
         year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY MIDCAP 50",
-        # MEASURED, NOT PICKED, and the margin is THINNER THAN nifty50's -- which
-        # is the finding, not a footnote. Searched under the constraint that
-        # midcap150's, nifty100's and nifty50's tuples do not move. 369 pairs
-        # evaluated: these six against all EIGHTEEN existing slots and against
-        # each other, in normal vision, deuteranopia and protanopia (Vienot 1999).
-        #
-        # ACHIEVED MINIMUM 10.28, against nifty50's 11.24 when it was third. The
-        # tightest five are midcap50/v4 vs midcap150/v1 (10.28, deutan),
-        # midcap50/bh vs nifty50/ix (10.29, deutan), midcap50/v3 vs midcap150/v2
-        # (10.40, deutan), midcap50/v1 vs midcap50/ix (10.48, normal) and
-        # midcap50/v3 vs midcap150/v2 (10.59, protan).
-        #
-        # THIS COMMENT USED TO END "NO COLLISION IS TOLERATED HERE: every pair
-        # clears dE2000 >= 10." THAT IS FALSE AND WAS FALSE WHEN WRITTEN. The
-        # 10.28 figure is scoped to the pairs this search covered --
-        # CROSS-UNIVERSE pairs. Five WITHIN-universe pairs already ship below
-        # 10, and all five co-appear on one image under `--arm all`:
-        #
-        #     dE 3.26  nifty100/v1  vs nifty100/v3      dE 7.55  nifty100/v2  vs nifty100/bh
-        #     dE 4.24  midcap150/v2 vs midcap150/v1     dE 7.88  midcap150/v3 vs midcap150/ix
-        #     dE 7.35  nifty100/v4  vs nifty100/bh
-        #
-        # So the project's real worst pair is 3.26, not 10.28, and a sentence
-        # claiming otherwise made the next universe's palette look like a
-        # regression against a standard nothing actually meets.
-        #
-        # THE READABLE BAND IS NOW FULL, AND THIS IS THE NUMBER TO QUOTE WHEN A
-        # FIFTH UNIVERSE IS COSTED. Restricting the search to L* 30-72 -- where a
-        # line reads on white, which is the band nifty50's palette was drawn from
-        # -- the BEST ACHIEVABLE minimum against the existing eighteen is 9.33,
-        # BELOW the dE 10 review threshold. These six clear 10 only by spending
-        # L* 25.4 to 67.8, four of them darker than any slot nifty50 uses. A
-        # fifth universe cannot be given a readable palette at this threshold
-        # without moving an existing tuple or lowering the threshold, and both of
-        # those are decisions rather than searches.
+        # Chosen by search against the existing eighteen slots in normal vision,
+        # deuteranopia and protanopia; minimum dE2000 10.28. Several
+        # within-universe pairs elsewhere are lower (worst 3.26, nifty100 v1 vs v3
+        # under deutan). The readable band L* 30-72 can no longer clear dE 10
+        # against the existing slots; these six reach it only by going as dark as
+        # L* 25.
         chart_colours=("#100fdc", "#5c2c49", "#721e16", "#6f0d64",
                        "#5a8e9e", "#46acfb"),
         # NOT MEASURED. None is the declaration, not a hole.
@@ -1849,34 +1603,12 @@ _MIDCAP100 = Universe(
         index_file=_MIDCAP100_SOURCE / f"{_MIDCAP100_INDEX}.csv",
         year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY MIDCAP 100",
-        # MEASURED, NOT PICKED, AND IT DOES NOT CLEAR dE 10 -- WHICH IS THE
-        # FINDING, NOT A COMPROMISE.
-        #
-        # THE CEILING IS dE2000 = 8.712634, binary searched to 1e-4 inside the
-        # readable band L* 30-72, against all 24 existing slots AND against
-        # each other, under normal vision, deuteranopia and protanopia (Vienot
-        # 1999). dE 10 IS NOT ACHIEVABLE IN THE BAND AT ALL: of the colours
-        # that clear 10 against the 24, ZERO lie in L* 30-72; on a step-4 grid
-        # exactly four in-band colours clear it and all four are the same olive
-        # green, mutually closer than 10. Largest separated subset: 1. Six are
-        # needed.
-        #
-        # WORST PAIRS FOR THIS TUPLE: 10.449 normal (midcap100/5 vs
-        # nifty100/0), 8.849 deutan (midcap100/2 vs midcap150/4), 8.713 protan
-        # (midcap100/4 vs nifty50/3).
-        #
-        # AND 8.713 IS 2.7x BETTER THAN WHAT ALREADY SHIPS. Five WITHIN-universe
-        # pairs are below 10 today, the worst at dE 3.26 (nifty100/v1 vs
-        # nifty100/v3, deutan), and all five co-appear under `--arm all`. The
-        # "every pair clears 10" sentence that used to sit on midcap50's row was
-        # false when written; it is corrected there.
-        #
-        # THE BAND IS THE REQUIREMENT AND dE IS THE PROXY, so the band was not
-        # left. A tuple clearing dE 10 exists outside it -- four of its six
-        # colours near-white, L* 5 to 95 -- and was rejected, as was a
-        # normal-vision-only optimum at T = 20.655653 whose deutan collision is
-        # 2.560, WORSE than anything shipping. Optimising on the vision that is
-        # not binding produces a number, not a ceiling.
+        # Best achievable inside the readable band L* 30-72 against the existing
+        # 24 slots and each other, in normal vision, deuteranopia and protanopia:
+        # minimum dE2000 8.71. dE 10 is not achievable in that band any more. Still
+        # well above the worst pair already shipping (3.26, nifty100 v1 vs v3,
+        # deutan). Tuples outside the band were rejected because they do not read
+        # on white.
         chart_colours=("#5c804c", "#d89094", "#a05464", "#fc606c",
                        "#2c503c", "#9c2000"),
         # NOT MEASURED. None is the declaration, not a hole.
@@ -1965,21 +1697,9 @@ _NIFTY200 = Universe(
         index_file=_NIFTY200_SOURCE / f"{_NIFTY200_INDEX}.csv",
         year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY 200",
-        # dE2000 = 7.484141, binary searched to 1e-4 inside the readable band
-        # L* 30-72, against all 30 existing slots AND against each other, in
-        # normal vision, deuteranopia and protanopia.
-        #
-        # WORST PAIRS: 7.705 normal (nifty200/5 vs midcap50/4), 7.484 deutan
-        # (nifty200/2 vs midcap150/0), 7.496 protan (nifty200/2 vs midcap100/1).
-        #
-        # THE CEILING IS FALLING AND THE CURVE IS NOW RECORDED RATHER THAN
-        # RE-DERIVED: 8.712634 against 24 slots, 7.484141 against 30. The best
-        # single in-band colour clears only 8.55 now, against 10.2452 one
-        # universe ago. smallcap250 and nifty500 should be costed against that
-        # curve.
-        #
-        # STILL 2.3x THE WORST PAIR ALREADY SHIPPING (3.26, nifty100/v1 vs
-        # nifty100/v3 under deutan). The band was not left.
+        # Best achievable inside L* 30-72 against the existing 30 slots and each
+        # other, in normal vision, deuteranopia and protanopia: minimum dE2000
+        # 7.48. Ceiling so far: 8.71 at 24 slots, 7.48 at 30.
         chart_colours=("#886884", "#6c18a4", "#80a0a4", "#9870c8",
                        "#d8a85c", "#4080a0"),
         liquidity_note=None,
@@ -2026,21 +1746,10 @@ _SMALLCAP250 = Universe(
         raw_data_dir=_SMALLCAP250_SOURCE,
         membership_file=_MEMBERSHIP / "SmallCap250_membership.csv",
         survivorship_data_dir=_WITH_SURV / "Final_Survivorship_NIFTYSmallCap250_EoD_Data",
-        # 90 OF 248 IS 36.3%, THE HIGHEST RATE OF THE SEVEN AND NEARLY DOUBLE
-        # midcap100's 21.4%. Every other row names its late listers here --
-        # nifty50 4, midcap50 8, midcap100 21, nifty200 32 -- and ninety does
-        # not fit a row a person reads. Truncating the list would make the
-        # record incomplete in the universe where it matters most, so the row
-        # carries the count, the rate and the pointer, and the file carries the
-        # names. NOTHING IS OMITTED; it is relocated, and this comment is where
-        # a reader is told so.
-        #
-        # THIS RATE CAUSES THREE SEPARATE THINGS, and they were each diagnosed
-        # alone before the common cause was visible: the calendar density guard
-        # fired here (global median 125 against a 2025 median of 237), the
-        # symbol-count cost model for build_scores broke here by 31%, and this
-        # panel holds FEWER ROWS than nifty200 despite 51 more names. All three
-        # are "a third of the symbols have a fraction of a history".
+        # 90 of 248 names (36%) list after the backtest start, the highest rate of
+        # any universe, so this row gives the count and rate and the file holds the
+        # names. That rate also explains why this panel has fewer rows than
+        # nifty200 and why the calendar density guard is sensitive here.
         survivorship=(
             "STATIC. {n} names are TODAY'S Nifty SmallCap 250 members "
             "backfilled to 2019-01-01. Names dropped or delisted during the "
@@ -2065,18 +1774,8 @@ _SMALLCAP250 = Universe(
         index_file=_SMALLCAP250_SOURCE / f"{_SMALLCAP250_INDEX}.csv",
         year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY SMALLCAP 250",
-        # dE2000 = 6.801402, binary searched to 1e-4 inside the readable band L*
-        # 30-72, against all 36 existing slots AND against each other, over
-        # normal vision, deuteranopia and protanopia.
-        #
-        # WORST PAIRS: 6.900 normal (smallcap250/5 vs midcap150/4), 6.980 deutan
-        # (smallcap250/2 vs midcap50/5), 6.801 protan (smallcap250/5 vs
-        # midcap150/4).
-        #
-        # THE CEILING IS STILL FALLING: best single in-band colour 10.2452 at 24
-        # slots, 8.5514 at 30, 7.2555 at 36; T 8.712634, 7.484141, 6.801402.
-        # Still 2.1x the worst pair already shipping (3.26, nifty100/v1 vs
-        # nifty100/v3 under deutan). The band was not left.
+        # Best achievable inside L* 30-72 against the existing 36 slots and each
+        # other, in normal vision, deuteranopia and protanopia: minimum dE2000 6.80.
         chart_colours=("#fc8cc4", "#5464d0", "#4890fc", "#487030",
                        "#c00074", "#3ca464"),
         liquidity_note=None,
@@ -2113,19 +1812,10 @@ _SMALLCAP250 = Universe(
 # folder: with this row wired, every universe on disk is in the registry.
 _NIFTY500_SOURCE = _WITHOUT_SURV / "Final_NIFTY500_EoD_Data"
 _NIFTY500_METRICS = ROOT / "results_nifty500" / "metrics"
-# THE SUPPLIER SPELLS THIS ONE WITH NO SPACE: "NIFTY500.csv". A THIRD
-# CONVENTION, against "NIFTY 200.csv" (spaced) and "NIFTY MIDCAP 100.csv"
-# (spaced, multi-word), and against smallcap250's abbreviated "NIFTY SMLCAP
-# 250.csv". FOUR SUPPLIER SPELLINGS ACROSS EIGHT FOLDERS.
-#
-# IT IS RECORDED AND NOT NORMALISED, DELIBERATELY. _constituents() EXCLUDES THE
-# INDEX BY NAME, so this string is the only thing standing between the index
-# series and the tradable universe. Renaming the file on disk to match a
-# convention would make this row's literal correct about a file the supplier
-# does not ship, and the next re-download would silently put the index back as
-# a constituent -- a 496th "stock" that is the benchmark. That is the
-# silent-failure site this project has already closed once, and the fix was to
-# write the supplier's spelling out rather than derive it.
+# The supplier spells this index file "NIFTY500.csv", with no space, unlike
+# "NIFTY 200.csv" or "NIFTY SMLCAP 250.csv". Keep the supplier's spelling:
+# _constituents() excludes the index by this exact name, so a mismatch would put
+# the index into the tradable universe as one more stock.
 _NIFTY500_INDEX = "NIFTY500"
 
 _NIFTY500 = Universe(
@@ -2160,19 +1850,8 @@ _NIFTY500 = Universe(
         index_file=_NIFTY500_SOURCE / f"{_NIFTY500_INDEX}.csv",
         year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY 500",
-        # dE2000 = 6.136133, binary searched to 1e-4 inside the readable band L*
-        # 30-72, against all 42 existing slots AND against each other, over
-        # normal vision, deuteranopia and protanopia.
-        #
-        # WORST PAIRS: 6.143 normal (nifty500/2 vs midcap100/4), 6.143 deutan
-        # (nifty500/1 vs midcap50/1), 6.136 protan (nifty500/4 vs midcap150/4).
-        #
-        # THE SERIES CLOSES, AND ITS DECREMENTS FLATTENED RATHER THAN
-        # ACCELERATED: T 8.712634 -> 7.484141 -> 6.801402 -> 6.136133, falling
-        # by 1.23, 0.68, 0.67. Best single in-band colour 10.2452 -> 8.5514 ->
-        # 7.2555 -> 6.5910. A ninth universe is not costed here, but the band
-        # was not exhausted by the eighth. Still 1.9x the worst pair already
-        # shipping (3.26, nifty100/v1 vs nifty100/v3 under deutan).
+        # Best achievable inside L* 30-72 against the existing 42 slots and each
+        # other, in normal vision, deuteranopia and protanopia: minimum dE2000 6.14.
         chart_colours=("#fc6834", "#30505c", "#2c5850", "#682c84",
                        "#70a890", "#84508c"),
         liquidity_note=None,
@@ -2277,19 +1956,11 @@ _MICROCAP250 = Universe(
 )
 
 
-# The supplier delivered them as folders of stocks grouped by market
+# The supplier delivered these as folders of stocks grouped by market
 # capitalisation, with no membership history and no with-survivorship prices, so
 # they are static only and pit_variant() refuses them. The bucket bounds are the
-# supplier's folder names; no unit is written anywhere until the owner confirms it
-# with the supplier.
-#
-# It is the broad Nifty 500, not an index of any bucket. SCI.csv is in both
-# mcap1500to5000 and mcapover10000, the same bytes in each.
-#
-# mcap5001to10000: none. Names starting after BT_START_DATE: 184 of 477, 79 of 216,
-# 158 of 538.
-#
-# mcap1500to5000 WAS DELIVERED WITH 478 NAMES.
+# supplier's folder names; their unit is unconfirmed. The benchmark is the broad
+# Nifty 500. SCI.csv is in both mcap1500to5000 and mcapover10000, same bytes.
 _MCAP_INDEX = "NIFTY 500"
 
 
@@ -2489,27 +2160,13 @@ LIVE = list(REGISTRY.values())
 
 
 # ---------------------------------------------------------------------------
-# REPORTING ORDER -- the sequence a MULTI-UNIVERSE report puts universes in.
+# REPORTING ORDER -- the sequence a multi-universe report puts universes in.
 # ---------------------------------------------------------------------------
-# THIS IS NOT REGISTRY ORDER AND MUST NOT BE. Registry order is declaration order
-# (see LIVE) and it is the right answer for selection, where the question is
-# "which universes", a set. It is the WRONG answer for a report, where position
-# is visible in a filename, a legend and a colour assignment.
-#
-# THE LARGE-CAP INDICES COME FIRST, widest to narrowest (nifty500, nifty200,
-# nifty100, nifty50), then the midcap indices, widest to narrowest (midcap150,
-# midcap100, midcap50), then smallcap250. nifty50 sits next to nifty100
-# because it is a strict subset of it, so the two large-cap lines are adjacent
-# in every combined report.
-#
-# FILENAMES DEPEND ON THIS ORDER. reports.py names the combined
-# chart from the selected tags in this sequence, so the certified pair is
-# chart_COMBINED_nifty100_midcap150.png whatever order the tags were typed in.
-# Reordering this tuple renames every combined figure.
-#
-# A TAG ABSENT FROM REGISTRY IS SIMPLY SKIPPED, so this stays correct as universes
-# are removed. A registered tag absent from THIS tuple would be dropped silently
-# from every combined report, which is why report_order() raises on one instead.
+# Not registry order: position shows up in filenames, legends and colours. Large
+# caps widest to narrowest, then midcaps widest to narrowest, then smallcap250.
+# reports.py names the combined chart from the tags in this order, so
+# reordering renames every combined figure. A registered tag missing here would
+# be dropped silently, so report_order() raises on one.
 REPORT_ORDER = ("nifty500", "nifty200", "nifty100", "nifty50", "midcap150", "midcap100", "midcap50", "smallcap250",
                 "microcap250", "mcapover10000", "mcap5001to10000", "mcap1500to5000")
 
@@ -2539,23 +2196,12 @@ def gated():
 
 
 # ---------------------------------------------------------------------------
-# WHAT THIS RUN SELECTED -- registration and selection are NOT the same thing.
+# WHAT THIS RUN SELECTED
 # ---------------------------------------------------------------------------
-# REGISTRY answers "which universes EXIST in this checkout". A run answers a
-# narrower question: "which universes did the caller ASK FOR". Until now the two
-# were conflated: every multi-universe step gated on whether a universe was in
-# REGISTRY. That is correct for a REMOVED universe and wrong for an UNSELECTED
-# one: a run that selected two universes still drew a third on the
-# fair-comparison chart, because it was registered though nobody asked for it.
-#
-# A REPORT MUST NEVER SHOW A UNIVERSE THE CALLER DID NOT SELECT. So selection is
-# recorded here, next to the registry, and the steps that build multi-universe
-# output ask `selected_tags()` instead of `REGISTRY`.
-#
-# THE DEFAULT IS EVERY REGISTERED UNIVERSE, which is exactly what those steps saw
-# before this existed. So a step run on its own -- `python results/<step>.py`, a
-# test, an import from a notebook -- behaves as it always did, and a full
-# `--universe all` run is unchanged. Verified byte-identical on all 281 artefacts.
+# REGISTRY says which universes exist; the selection says which ones the caller
+# asked for. Multi-universe steps read selected_tags(), so a report never shows
+# a universe the caller did not select. The default is every registered
+# universe.
 class _UniverseSelection:
     """Which registered universes this run works on. run.py sets it once."""
     _SELECTED = None
@@ -2676,40 +2322,13 @@ def argv_universes(argv):
 # ===========================================================================
 # 5. ARTEFACT NAMING
 # ===========================================================================
-# The single naming authority. One place composes an artefact's name.
+# The single naming authority: one place composes an artefact's name, so a
+# writer cannot drop an axis by retyping the suffix chain. tail() returns the
+# same string the writers always built, in the same order.
 #
-# WHY THIS EXISTS
-#     The same bug has now been found on three axes in turn: a hardcoded artefact
-#     name where a selection-derived one belonged, on the CADENCE axis, then the
-#     ARM axis, then the PROFILE axis. Each was fixed at its own call site. That is
-#     why it kept recurring -- there was no single place to fix it, so each new axis
-#     re-opened the same hole somewhere else.
-#
-#     The composition rule itself was never the problem. It is four lines, and
-#     `backtest_runs.py` already writes them correctly:
-#
-#         SFX = arm_reg.selection_suffix() + cadence.suffix() + settings.profile_axis.suffix()
-#
-#     The problem is that those four lines are RETYPED at every site, and a site
-#     that retypes three of the four axes is indistinguishable, by reading, from one
-#     that legitimately varies over three. This module makes the composition callable
-#     once and the omission declarable -- so that leaving an axis out becomes a
-#     statement a reader can check, rather than an absence nobody can see.
-#
-# WHAT IT DOES NOT DO
-#     It does not rename anything. `tail()` returns exactly the string the existing
-#     sites already build, in the existing order, with the existing default-is-empty
-#     rule on every axis. Adopting it at a site is a refactor with no artefact churn;
-#     if a filename moves, that is a bug in this module, not an intended migration.
-#
-# THE DEFAULT-IS-UNSUFFIXED RULE, AND ITS ONE SHARP EDGE
-#     Every axis returns "" at its default, so a fully-default run writes the
-#     canonical published name. That is what keeps the seven v34_comparison gates
-#     reading one file. It also means AN OMITTED AXIS AND A DEFAULT AXIS PRODUCE THE
-#     SAME STRING -- which is precisely how site 12 went unnoticed: a research-profile
-#     run and a profile-blind writer are byte-identical in their output paths, and
-#     they differ only when someone finally runs `tradeable`. The name cannot reveal
-#     the omission. Only a declaration can, which is what `declare()` is for.
+# Every axis returns "" at its default, so an omitted axis and a default axis
+# give the same name; the bug shows only on a non-default run. That is what
+# declare() is for: a site states which axes it leaves out, and a check reads it.
 
 def _arm():
     """portfolio.py, imported on first use. portfolio.py imports this module,
@@ -2717,22 +2336,9 @@ def _arm():
     import portfolio
     return portfolio
 
-# The axes, in the order they appear in a name. This order is LOAD-BEARING: it is
-# the order backtest_runs.py has always used, and changing it renames every
-# non-default artefact in the repository.
-#
-# No existing name moves.
-#
-# No existing name moves.
-#
-# No existing name moves.
-#
-# No name moves, but the unsuffixed names now hold trimmed runs; refuse is the
-# rule they held before.
-#
-# Appending leaves every existing non-default name -- every _r40, every
-# _tradeable, every arm suffix -- exactly where it was, because the tax suffix is
-# empty at the default and lands after the other three when it is not.
+# The axes, in the order they appear in a name. The order is load-bearing:
+# changing it renames every non-default artefact. New axes are appended; each is
+# empty at its default, so existing names do not move.
 AXES = ("arm", "cadence", "profile", "tax", "survivorship", "dd", "capital", "impact",
         "pcap", "fixed", "start", "buy_shortfall")
 
@@ -2843,66 +2449,10 @@ def path_tail(rebal=None):
 # ---------------------------------------------------------------------------
 # THE LEGACY COMPOSERS, AND EXACTLY WHICH AXES EACH ONE CARRIES
 # ---------------------------------------------------------------------------
-# This replaces a MEMBERSHIP list. Gate 2 used to accept a site if its write
-# expression mentioned any of a set of blessed helper names -- which asked "is
-# this composer on the list?" and never "does this composer carry the axes the
-# site just declared?". A helper that composes wrongly got a green, and a green
-# from an enforcement check reads as proof. That is worse than no check.
-#
-# MEASURED, NOT ASSUMED. Six of the eight entries on the old list turned out NOT
-# to carry the three axes a site could freely declare beside them:
-#
-#   settings.name / settings.tail             arm, cadence, profile   SOUND
-#   SFX            backtest_runs.py      arm, cadence, profile   SOUND
-#   artefact_tag   backtest_runs.py      arm, cadence, profile   SOUND
-#                                          (arm rides in the tag body: v3 -> midcap150_v3)
-#   _c             engine_v2_final_mid    cadence, profile        NO ARM
-#   _c             engine_v2_final_n100   cadence, profile        NO ARM
-#   _ci            make_mid_chart         cadence, profile        NO ARM
-#   _ci            make_n100_chart        cadence, profile        NO ARM
-#   _ci            make_combined_universes  cadence               NO ARM, NO PROFILE
-#   selection_suffix  portfolio.py    arm                     NO CADENCE, NO PROFILE
-#
-# Adding an axis invalidates every measurement in this table, so all of it was
-# measured again rather than edited by inspection. Two probe artefacts had to be
-# removed before the numbers meant anything, and both would have produced a
-# WRONG table:
-#
-#   _ci is EXISTENCE-GATED -- `return c if c.exists() else path`. Probing it in a
-#   directory without the sibling files measures the fallback, and both _ci
-#   entries reported "(nothing)". The probe now pre-creates every sibling the
-#   four axes can name before it measures.
-#
-#   artefact_tag and chart_path take the ARM AS AN ARGUMENT, not from the
-#   registry selection. Varying arm_reg and holding the argument fixed reported
-#   "NO ARM" for two composers that carry it fine. The probe now varies the
-#   argument alongside the selection.
-#
-# The table below is the post-edit measurement.
-#
-# The two _c composers and the two chart _ci composers carrying no arm is not
-# necessarily a defect: v2FINAL_equity.csv holds every arm as COLUMNS, so the arm
-# is legitimately not in that filename. What was a defect is that a site could
-# declare `arm,cadence,profile` beside any of them and pass.
-#
-# Gate 2 now compares DECLARED against CARRIED and fails on anything the composer
-# cannot support. An unknown composer carries nothing and fails, which is the
-# right default: a new helper must be measured before it can certify anything.
-#
-# RETIREMENT. Each entry leaves this table when its sites route through name()
-# instead. The table is a migration ledger, not a permanent fixture -- when it is
-# empty, delete it. EVERY VALUE IS AN EXPLICIT LITERAL. It used to be
-# `frozenset(AXES)` on eight of the eleven entries, which reads as "carries
-# everything" and is a LIVE REFERENCE to the axis tuple. That is the precise
-# failure this table was built to stop, and the table's own comment
-# ("over-crediting one hands out an unearned green") was describing it two lines
-# above the construct that caused it.
-#
-# selection_suffix carries the arm alone, as before.
-#
-# A spelled-out set cannot do that. An axis added to AXES now appears in NO
-# entry's value until somebody measures it and types it in, so the default for a
-# new axis is "unproven", which is the only safe default an enforcement table has.
+# Gate 2 compares the axes a site declares with the axes its composer carries
+# (measured by a probe) and fails on any gap; an unknown composer carries
+# nothing. Every value is an explicit literal, never derived from AXES, so a new
+# axis is unproven until measured. Remove an entry once its sites call name().
 CARRIES = {
     "settings.name":       frozenset({"arm", "cadence", "profile", "tax", "survivorship",
                                     "dd", "capital", "impact", "pcap", "fixed", "start",

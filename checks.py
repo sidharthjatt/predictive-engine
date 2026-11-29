@@ -107,46 +107,14 @@ import urllib.request
 # ======================================================================================
 # TOOL: check_all
 # ======================================================================================
-#
-#     ./venv/bin/python checks.py                  # before every commit, and in CI
-#     ./venv/bin/python checks.py --since <epoch>  # after a run: did the steps write?
-#
-# One exit code for every gate. The class of defect they target: an operation that
-# reports success having done part or none of the work.
-#
-#     GATE 0  RAW DATA     checks.py check_data, static and --pit, first. A missing,
-#                          different or extra price file stops the run. A
-#                          precondition, not one of the counted gates.
-#     GATE 1  IMPORTS      every module in the repository, by name.
-#     GATE 2  TABLE        PIPELINE_ORDER's row count against a declared constant,
-#                          and every step resolved to a file on disk.
-#     GATE 3  ENTRY POINTS every step the pipeline invokes has a real entry point (AST).
-#     GATE 4  OUTPUTS      with --since: every step's declared span holds a file
-#                          whose mtime moved, for universes a run after --since
-#                          selected; the rest are skipped as not selected.
-#     GATE 5  DELEGATES    every check that returns a verdict, one line each, once per
-#                          universe where it checks one. The refit ones need --slow.
-#                          See DELEGATES.
-#     GATE 6  TAX          with --since: under tax=on the numbers must move by what
-#                          the ledger says.
-#     GATE 7  LTCG         the artefacts' claim about the long-term branch matches
-#                          the lots.
-#     GATE 8  DATA SOURCE  every v34_params*.json and v34_stop_params*.json names the
-#                          price data it was built from (raw_data_dir, symlink target,
-#                          sha256 over the input) and that source is still the one in
-#                          use. A missing field fails.
-#     GATE 9  LIVE-LIKE    check_b_exec_timing, verify_next_open_execution,
-#                          leakage_check1_causality and leakage_check2_trading_purge:
-#                          next-open fills priced to the paisa, no feature look-ahead,
-#                          a positive purge gap. Asserts when all four ran and passed.
-#
-# GATE 5 never asserts: gate_compare needs an artefact pair and cannot run here, so
-# the gate is always a skip. Its delegates still run and a failing one fails the run.
-#
-# GATE 4 uses the table's own declaration (field 3, the universe; field 4, the span)
-# rather than a second list of outputs per step that could disagree with the code. It
-# catches a step that wrote nothing; a step that writes some of its files passes. A
-# whole-run step declares no span, so gate 4 says it cannot check it.
+#     python checks.py                  # before every commit, and in CI
+#     python checks.py --since <epoch>  # after a run: did the steps write?
+# GATE 0 raw data (check_data, a precondition); 1 every module imports; 2
+# PIPELINE_ORDER's row count and step files; 3 every step has an entry point; 4
+# (--since) each step's span holds a newer file; 5 every delegate in DELEGATES
+# (never asserts, but a failing delegate fails the run); 6 (--since) taxed numbers
+# move by the ledger; 7 the long-term claim matches the lots; 8 every params JSON
+# names its current price data; 9 the four execution-timing and leakage checks.
 
 # Modules that are not this project's code, or that no import can reach without
 # side effects worth avoiding. venv is obvious; the rest are directories this
@@ -154,26 +122,12 @@ import urllib.request
 CHECK_ALL_SKIP_DIRS = {"venv", ".git", "__pycache__", "node_modules", "runs",
              "pre_repoint_baseline"}
 CHECK_ALL_SKIP_PREFIX = ("forensic_snapshot_",)
-# THE DELEGATE TABLE. It was a tuple of four bare filenames run with no
-# arguments, which is why sixteen gate-like scripts sat dormant: a script that
-# needs an argument could not be expressed here at all.
-#
 # Each row is (script, args, slow, blocked).
-#
-#   args     the argument list, so a script that checks one universe per run can
-#            appear TWICE with different tags. checks.py validate_sizing and
-#            checks.py nt_verify both silently check a single universe otherwise.
-#   slow     it refits the model. Run only under --slow; otherwise recorded as a
-#            named skip, never as a pass.
-#   blocked  it cannot return a meaningful verdict as it stands, with the reason.
-#            Always a skip. Listed rather than omitted, because a gate nobody
-#            lists is a gate nobody remembers, which is how these went dormant.
-#
-# WHY --run APPEARS ON THE SLOW ROWS. checks.py validate_sizing and
-# checks.py validate_breadth_live return early WITHOUT it, and the early return exits 0
-# having asserted nothing -- `return` with no value, then `sys.exit(main())`.
-# Wiring them without --run would have produced a green over zero tests, which
-# is the defect class this file exists to catch.
+#   args     so a one-universe check can appear once per universe.
+#   slow     refits the model; runs only under --slow, otherwise a named skip.
+#   blocked  cannot give a verdict as it stands, with the reason; always a skip.
+# The slow rows pass --run because validate_sizing and validate_breadth_live exit
+# 0 without asserting anything when it is missing.
 
 # GATE 9's members. They run inside the delegate loop like every other delegate
 # and are reported in the same table; they are tallied as their own gate.
@@ -184,18 +138,8 @@ LIVE_LIKE = (
     "leakage_check2_trading_purge",
 )
 
-# nt_verify cells that do not verify and so are not in DELEGATES, each with the
-# reason.
-#
-# Names then differ on 7 of 92 rebalances, and the port-minus-engine equity gap
-# grows from +1.6% before the fork to +6.08% at the end. Neither the port nor the
-# rule was changed.
-#
-# microcap250 v3 was listed here while its results were withheld for PRIVISCL's
-# bad price data.
-#
-# v5 and v6 are rejected and outside --arm all, so none of their 16 cells is
-# gated; every v5/v6 figure was measured on the previous data delivery.
+# nt_verify cells that do not verify, so are not in DELEGATES, each with the
+# reason. v5 and v6 are outside --arm all and none of their cells is gated.
 NT_VERIFY_UNGATED = (
     ("midcap100", "v3", "holds different names from the open-valued baseline on 7 of 92 rebalances from 2024-10-23"),
     # THE MARKET-CAP BUCKETS: mcapover10000 verifies on all four arms (92 of 92).
@@ -338,42 +282,18 @@ DELEGATES = (
 # RETIRED, AND NOT IN THE TABLE ABOVE.
 RETIRED_DELEGATES = {}
 
-# THE VERDICT LINE NAMES EVERY DELEGATE THAT DID NOT ASSERT, AND THIS IS WHERE THE
-# WORDS COME FROM.
-#
-# WHY A SECOND, SHORTER REASON RATHER THAN THE ONE ALREADY WRITTEN. The reasons in
-# DELEGATES and RETIRED_DELEGATES are two and three lines each, correctly: they
-# have to justify the skip to somebody deciding whether to accept it. A verdict
-# line carrying eight of those is a verdict line nobody finishes, which is how
-# "GATE 5  8 of 22 delegates did not assert" came to be the whole of it -- true,
-# and naming nobody.
-#
-# THIS IS THE SAME DEFECT THE Result DOCSTRING DESCRIBES, ONE LEVEL DOWN. That one
-# was a verdict line concealing which GATES did not assert. This was a verdict
-# line concealing which DELEGATES did not, inside a gate that reported the count
-# honestly and the names only in a table forty lines away.
-#
-# DECLARED, NOT DERIVED. Truncating the long reason at its first clause would put
-# an arbitrary prefix in the verdict; a blocked or retired delegate with no entry
-# here is a FAILURE below, not a blank, so the next one cannot slip in unnamed.
+# The short reason the verdict line prints for each delegate that did not assert.
+# Declared rather than truncated from the long reason; a blocked or retired
+# delegate with no entry here is a failure.
 SKIP_SHORT = {
     "gate_compare": "needs an artefact pair this runner does not have",
 }
 SLOW_SHORT = "refits the model; needs --slow"
 
-# WHAT A DELEGATE READS THAT A RUN PRODUCES.
-#
-# A FRESH TREE IS NOT A FAILED CHECK. On a clean-room copy these five exited 1
-# for one reason: an input that only a pipeline run writes was absent -- a panel
-# under cache/, or a universe's daily audit files or Nautilus reports. That made
-# the runner red on every fresh checkout for a reason that says nothing about the
-# code. A delegate whose declared inputs are missing is now a named SKIP that
-# says which file and which command produces it; a delegate whose inputs exist
-# and that then fails is still a failure.
-#
-# DECLARED, NOT INFERRED FROM THE ERROR TEXT. Classifying a traceback as "missing
-# input" would also classify a genuinely missing file the code should have
-# written. Each entry lists what the script reads, from the registry.
+# What each delegate reads that only a pipeline run produces. On a fresh tree a
+# delegate whose declared inputs are missing is a named skip that says which file
+# and which command produces it; one whose inputs exist and fails is a failure.
+# Declared from the registry, not inferred from error text.
 def _needs(label):
     import settings
     from settings import REGISTRY as _R
@@ -1065,66 +985,18 @@ def _written_by_run(res, gate, what, files, rec, since):
 def gate_tax(res, since, sel):
     """CONDITION 3: under tax=on the numbers must move, by what the ledger says.
 
-    WHAT THE STRING-ONLY CHECK COULD NOT DISTINGUISH, AND FOR HOW LONG.
-    checks.py tax_acceptance_check asks two questions, and says plainly that it "checks
-    NAMES, not CONTENTS":
+    tax_acceptance_check checks names only; an axis that renames artefacts and
+    charges nothing passes it. This gate needs a real run (--since):
 
-        CONDITION 1  at the default, does every composer emit the same string?
-        CONDITION 2  off the default, does every composer MOVE?
+      (i)  v34_equity<SFX>'s v2 column at the final session equals FY_EQUITY's
+           last close_equity, to a paisa (two independent paths).
+      (ii) v34_equity<SFX> is below the untaxed v34_equity by at least the
+           assessed tax. Not an equality: the gap also includes the compounding
+           the removed cash no longer earns.
 
-    Both are satisfied by an axis that renames artefacts and charges nothing.
-    Both conditions passed throughout.
-
-    IT IS THE TRAP THAT CHECK'S OWN DOCSTRING OPENS WITH, ONE LEVEL UP. It warns
-    that "AN OMITTED AXIS AND A DEFAULT AXIS PRODUCE THE SAME STRING" and builds
-    condition 2 to catch that. What it cannot catch is a RENAMING axis and a
-    CHARGING axis producing the same strings -- which they do, because the suffix
-    is composed from the selection and not from anything the engine did with it.
-
-    SO THIS GATE ASSERTS CONTENTS, AND IT LIVES HERE RATHER THAN THERE BECAUSE IT
-    NEEDS A REAL RUN. tax_acceptance_check runs standalone with no caches and no
-    engine, and correctly declines to pretend otherwise. --since already means a
-    run happened.
-
-    TWO PARTS, AND THE SECOND IS AN INEQUALITY ON PURPOSE:
-
-      (i)  v34_equity<SFX>'s v2 column at the final session EQUALS FY_EQUITY's
-           last close_equity, to a paisa. Two independent paths -- the engine
-           under tax=on, and tax_report's own re-run -- must land on the same
-           rupee.
-      (ii) v34_equity<SFX> differs from the untaxed v34_equity by AT LEAST
-           cum_tax.
-
-    (ii) IS NOT AN EQUALITY, AND AN EQUALITY THERE WOULD FAIL ON A CORRECT
-    IMPLEMENTATION. The equity gap EXCEEDS the cash taken, by the compounding the
-    removed capital no longer earns: measured on midcap50, gap Rs 761,619.36
-    against cum_tax Rs 492,955.59, a difference of Rs 268,663.77 -- 35.3% of the
-    gap. backtest_runs.py states the mechanism: "the capital it removes stops
-    compounding for the rest of the run". THAT IS THE AXIS WORKING. The identity
-    that IS an equality is the one reconcile() already checks -- the per-year
-    statement summing to the engine's cum_tax -- and it is checked there, at that
-    tolerance, rather than restated here.
-
-    IT ASSERTS ON THE ASSESSED TAX, NOT THE STATEMENT TOTAL, AND THAT WAS WRONG
-    HERE FOR ONE DAY. Asserting against the total passed only by being STRICTER
-    than the identity, which is luck rather than design.
-
-    ONE UNIVERSE COULD NOT SHOW IT. midcap50's unassessed row is 0.00, and so is
-    nifty50's, so on either of them the total and the assessed figure are the
-    same number and the label looked right. It took a universe with a non-zero
-    tail -- midcap150 at Rs 33,671.08, nifty100 at Rs 11,521.13 -- to separate
-    them, and it surfaced only when the gate was run on four universes rather
-    than the one it was written against. A gate exercised on a single case is a
-    gate whose labels have not been read.
-
-    ALL THREE FIGURES ARE PRINTED, separately labelled, because the difference
-    between them is what section 3(9) does and a reader should not have to
-    recompute it: assessed (deducted), statement total, and unassessed. Foregone
-    compounding is derived from the ASSESSED figure -- deriving it from the total
-    understates it by the unassessed amount.
-
-    SKIPPED, NOT PASSED, when no tax artefacts are on disk: a tax=off run writes
-    none, and this gate says so rather than counting silence as agreement.
+    Assessed (deducted), statement total and unassessed tax are printed
+    separately; foregone compounding is derived from the assessed figure.
+    Skipped, not passed, when no tax artefacts are on disk.
     """
     import csv
     if since is None:
@@ -1234,31 +1106,11 @@ def gate_tax(res, since, sel):
 def gate_ltcg(res, sel, since=None):
     """HOLDING_PERIOD's claim about the long-term branch must match its lots.
 
-    THIS GATE EXISTS BECAUSE ITS ABSENCE WAS MEASURED. costs.max_holding_days
-    was written with the docstring "EXISTS SO A GATE CAN WATCH THE 326-DAY
-    CEILING ... the failure mode is silent: the long-term rate simply starts
-    applying and every tax figure moves." It then sat with ZERO CALL SITES for
-    its whole life.
-
-    So the assertion here is deliberately the one the prose promised:
-
-        any lot held more than twelve calendar months  =>  the artefact must SAY SO
-
-    and it is asserted against `reports.holding_period`, the producer, not
-    against a file. A file can be stale; the producer is what the next run will
-    write. Checking the producer means the gate goes green the moment the code
-    is right, and red the moment a hardcoded claim is reintroduced -- which is
-    the specific regression that happened.
-
-    WHAT IT DOES NOT DO. It does not assert that no lot crosses 365. Crossing is
-    legitimate: the tax code routes long lots correctly and always did, and
-    midcap150 and midcap50 are short-term only as a property of their windows.
-    The defect was never the crossing. It was an artefact asserting one thing
-    while its own adjacent column said another.
-
-    NO --since. It reads lots that are already on disk and calls a pure
-    function, so there is nothing to date. A universe with no tax artefacts is
-    skipped and counted, not silently passed.
+    Any lot held more than twelve calendar months means the artefact must say
+    so. Asserted against reports.holding_period, the producer, not a file, so
+    the gate follows the code. Long lots are legitimate; the defect is an
+    artefact contradicting its own lots. No --since; a universe with no tax
+    artefacts is skipped and counted.
     """
     try:
         sys.path.insert(0, str(ROOT))
@@ -1375,26 +1227,11 @@ def gate_ltcg(res, sel, since=None):
 # GATE 8 -- a published artefact must name the price data it was built from
 # ---------------------------------------------------------------------------
 
-# THE ARTEFACTS THAT PREDATE THE data_source FIELD. The gate failed on both the
-# moment they gained the field and named the lines to delete, which is the list
-# working as intended rather than an incident.
-#
-# These 18 params files, across all eight universes, were written before it
-# existed, so they carry no data_source and the gate failed all 18 on every run.
-# That is 18 red lines that no commit can clear except re-running the artefact, and
-# a gate that is permanently red is a gate nobody reads. The artefacts are not
-# defective; the reporting was.
-#
-# NOTHING IS BACKFILLED AND NOTHING IS FORGIVEN. An exemption says only "this file
-# predates the field", never "this file's provenance is known". It is still true
-# that these 18 cannot say what price data produced them, and that is still a
-# reason not to quote them. The remedy is unchanged: re-run the artefact.
-#
-# THE LIST ONLY SHRINKS. Re-running any of these writes a data_source, and the gate
-# then FAILS on it for still being listed, naming the line to delete. A new
-# artefact without the field is not on the list, so it fails the ordinary way. The
-# count is asserted against the length of this tuple, so a name cannot be added
-# here without the number moving in the same diff.
+# Params files written before the data_source field existed. Not backfilled: an
+# exemption means only "predates the field", and these files still cannot say
+# what data produced them. The list only shrinks: a re-run file that gains the
+# field fails until its line is deleted, and the count is pinned to the tuple's
+# length.
 GATE8_EXEMPT = (
 )
 GATE8_EXEMPT_N = 0           # asserted below; move it when the tuple moves
@@ -1403,40 +1240,12 @@ GATE8_EXEMPT_N = 0           # asserted below; move it when the tuple moves
 def gate_data_source(res, sel):
     """Every v34_params*.json must record a data source that is still current.
 
-    WHAT THIS CATCHES, MEASURED RATHER THAN IMAGINED. Afterwards 33 of the 1,019
-    fills in daily_trades_midcap150_tradeable.csv named a (symbol, date) pair with
-    no price row in the tree at all, and 34 more recorded a fill price the tree
-    does not imply. All seven gates stayed green for three days, because not one
-    of them opens a price file.
-
-    WHY THE OTHER SEVEN COULD NOT HAVE CAUGHT IT. Gates 1, 2 and 3 are static:
-    modules, a table, and ASTs. Gate 4 stats mtimes, so a run against the wrong
-    source moves them exactly like a correct one. Gate 5 delegates to four naming
-    and wiring checkers. Gates 6 and 7 compare artefacts against other artefacts
-    from the same run, which is self-consistent by construction. The missing
-    comparison is artefact against INPUT, and this is it.
-
-    THE MECHANISM IS BORROWED, NOT INVENTED. A daily_trades and a v34_params
-    -- the files people read and quote -- were covered by nothing. This
-    raises the same rule to the published artefact.
-
-    IT FAILS CLOSED. A params file with no data_source is a FAILURE, not a skip:
-    an artefact that cannot say what it was built from is exactly the state the
-    tradeable cells were in, and treating silence as acceptable would re-admit it
-    by default. Nothing is backfilled -- a source written in now for an artefact
-    produced before the field existed would be a guess presented as provenance,
-    which is worse than the gap. The remedy is to re-run the artefact.
-
-    The gate SKIPS only when no params file exists at all, which is a tree with
-    nothing to check rather than a check that declined.
-
-    THE 18 EXEMPTIONS ARE A CLOSED LIST, NOT A PATTERN. GATE8_EXEMPT above names
-    every artefact that predates the field. A file without data_source that is not
-    on the list fails. A file on the list that has GAINED the field fails too, and
-    says to delete the line -- so re-running an artefact shrinks the list and the
-    gate insists on it. The list's length is pinned to GATE8_EXEMPT_N. A listed
-    path that is ABSENT is not checked and not failed: a clean checkout never
-    contains these files.
+    The only gate that compares an artefact against its input; the others are
+    static or compare artefacts from the same run with each other. A params file
+    with no data_source fails (nothing is backfilled; re-run the artefact),
+    except the closed list GATE8_EXEMPT, whose length is pinned. A listed file
+    that has gained the field fails until its line is removed; a listed file
+    that is absent is skipped. The gate skips only when no params file exists.
     """
     import json
     try:
@@ -1737,39 +1546,14 @@ def _cli_check_all():
 # ======================================================================================
 # TOOL: check_data
 # ======================================================================================
-# check_data -- does your copy of the price data match the one the results were built on?
-#
-#     python3 checks.py check_data                                  # all eight universes
-#     ./venv/bin/python checks.py check_data --universe=midcap50    # one universe's folder
-#     python3 checks.py check_data --write                          # owner only: rewrite both manifests
-#     python3 checks.py check_data --pit                            # the point-in-time inputs
-#
-# Run it after copying the price data into data/raw/ and before running anything
-# else. It needs only the Python standard library, so it works before the venv is
-# built. Exit 0 means every file the manifest lists is present with the same
-# SHA-256, and no extra CSV sits in a folder the pipeline reads. Anything else
-# exits 1 and names each file that is missing, different or extra.
-#
-# --universe=<tag> checks only that universe's folder, for a copy holding one
-# this form needs the venv; the plain form needs only the standard library. An
-# unknown tag exits 2 with the list of valid universes.
-#
-# WHY EXTRA FILES FAIL. A universe is defined by the CSVs in its supplier folder
-# (settings.py builds each symbol list from the folder), so one extra
-# constituent file changes that universe and every figure computed on it.
-#
-# WHAT IS COVERED. Only data/raw/Final_Without_Survivorship_Data/, the one folder
-# the pipeline reads (every universe's raw_data_dir in settings.py is
-# under it). Other folders under data/raw/ are not read by any pipeline step and
-# are not in the manifest. The manifest has the sha256sum format, one
-# "<sha256>  <path relative to the repository root>" line per file, sorted by path,
-# so `shasum -a 256 -c data/RAW_DATA_SHA256.txt` checks it too (without the
-# extra-file test).
-#
-# --survivorship pit run reads: data/raw/Final_With_Survivorship_Data/ and the
-# membership files in data/raw/Survivorship_Bias/. --pit checks it, and run.py
-# checks the selected universes' part of it before a pit run starts (check_pit).
-# The plain form still checks only the static manifest.
+#     python checks.py check_data                         # every universe
+#     python checks.py check_data --universe=midcap50     # one folder (needs the venv)
+#     python checks.py check_data --pit                   # the point-in-time inputs
+#     python checks.py check_data --write                 # owner only: rewrite the manifests
+# Run after copying the price data into data/raw/; the plain form needs only the
+# standard library. Exit 0: every listed file matches its SHA-256 and no extra CSV
+# sits in a folder the pipeline reads. Exit 1 names each file missing, different
+# or extra; exit 2 for an unknown tag.
 
 CHECK_DATA_MANIFEST = ROOT / "data" / "RAW_DATA_SHA256.txt"
 COVERED = ROOT / "data" / "raw" / "Final_Without_Survivorship_Data"
@@ -1935,28 +1719,13 @@ def _cli_check_data():
 # ======================================================================================
 # TOOL: code_checks
 # ======================================================================================
-# code_checks -- four static and reconciliation checks, one subcommand each.
+#     python checks.py code_checks <case> [ARGS]
 #
-#     ./venv/bin/python checks.py code_checks <case> [the old file's arguments]
+#     stop_callsite  transitional_asserts  platform_identity
+#     cost_reconcile [--universe=<tag>[,<tag>...]]
 #
-#     case                  was
-#     stop_callsite         stop_callsite_check.py
-#     transitional_asserts  transitional_asserts_check.py
-#     platform_identity     platform_identity_check.py
-#     cost_reconcile        cost_reconcile_check.py [--universe=<tag>[,<tag>...]]
-#
-# Each old file's body is the function _<case> below, unchanged apart from one
-# level of indentation (the inside of multi-line strings is left as it was), so a
-# case runs only its own imports and constants. The case name is removed from
-# sys.argv before the case runs, so each sees the arguments its old file saw.
-#
-# ONE EXCEPTION, SHARED CODE. stop_callsite_check imported tracked_py and SKIP from
-# platform_identity_check. Both, with what they need (subprocess, Path, ROOT,
-# MANIFEST), are at module level here, as they were in platform_identity_check;
-# stop_callsite's body no longer has that import or the sys.path line that served
-# it. Neither name is rebound anywhere.
-#
-# ONE CASE PER PROCESS.
+# Each case is the function _<case> below. The case name is removed from sys.argv
+# before it runs. One case per process.
 
 
 CODE_CHECKS_MANIFEST = ROOT / "TRACKED_FILES_SHA256.txt"
@@ -2118,33 +1887,12 @@ def _stop_callsite():
 
 
 def _transitional_asserts():
-    """IT STAYS, AND IT IS GREEN BECAUSE THE WORK LANDED, NOT BECAUSE IT STOPPED
-    CHECKING: reintroduce one literal REGISTRY["midcap150"] in a step that takes a
-    universe and it fails again, as "MARKER REMOVED, HARDCODING KEPT". Deleting
-    it would remove the only thing in the tree that would notice.
+    """Fails while any step that takes a universe still names one literally.
 
-    WHAT THIS EXISTS FOR. The steps therefore ASSERT `u.tag` rather than using `u`.
-
-    That is a deliberate half-state, and a deliberate half-state that is recorded only
-    in a commit message or a conversation is indistinguishable, six days later, from a
-    finished one. This check makes the repository itself carry the fact. It FAILS --
-    non-zero exit -- for as long as any transitional assert survives.
-
-    IT CANNOT BE SILENCED BY DELETING THE MARKER. Three conditions are checked, and
-    the second is the one that matters:
-
-      1. MARKER PRESENT              -> unfinished. Reported, and fatal.
-      2. LITERAL WITHOUT MARKER      -> the marker was removed while the literal it
-                                        describes is still there. FATAL, and reported
-                                        as tampering rather than as progress.
-      3. MARKER WITHOUT LITERAL      -> the collapse removed the literals but left the
-                                        marker. FATAL: the marker is now a lie, and a
-                                        stale warning is how a checker gets ignored.
-
-    So it goes green on exactly one state: no markers AND no literal REGISTRY[...]
-    subscripts in any step that takes a universe. That is the state steps 3-7 produce.
-
-    Run it directly, or read its exit code.
+    Three states fail: a transitional marker present; a literal registry
+    subscript without its marker (the marker was removed, the hardcoding kept);
+    a marker without the literal (a stale marker). It passes only with no
+    markers and no literal subscripts in any step that takes a universe.
     """
     import ast
     import sys
@@ -2154,24 +1902,10 @@ def _transitional_asserts():
     ROOT = Path(__file__).resolve().parent
     MARKER = "TRANSITIONAL-ASSERT"
 
-    # WHAT "STILL HARDCODED" ACTUALLY MEANS, and it is wider than one syntax.
-    # The first version of this looked for REGISTRY["midcap150"] as a regex, and got two
-    # things wrong at once. It matched its OWN marker comment -- which names the
-    # subscript it warns about -- so a genuinely collapsed file still reported one. And
-    # it MISSED the engines and the charts, which do not spell it that way: the engines
-    # alias the import (`from universes.registry import REGISTRY as _REG`, then
-    # _REG["midcap150"]) and the charts reach their universe through `import config_<tag>`.
-    # A check that passes four of eight files for a spelling reason is worse than none.
-    #
-    # The condition is not a syntax. It is: THIS STEP STILL KNOWS ITS UNIVERSE BY NAME.
-    # So it is tested as that -- any string constant in main() that IS a registry tag,
-    # plus any module-level import of that universe's config. ast is used rather than
-    # text so comments are invisible, which is what let the first version report a
-    # literal that was only being described.
-    #
-    # REGISTRY[u.tag], REGISTRY[tag] and u.metrics_dir are all invisible here: their
-    # slices are not string constants and they name no universe. That is the collapsed
-    # form, and reaching it is exactly what turns this check green.
+    # "Still hardcoded" means the step still knows its universe by name: any string
+    # constant in main() that is a registry tag, or a module-level import of that
+    # universe's config. Tested with ast, so comments are invisible.
+    # REGISTRY[u.tag] and u.metrics_dir name no universe and pass.
     def _hardcoded(fn, tree, tags):
         """The registry tags this step still names for itself, in code."""
         out = {n.value for n in ast.walk(fn)
@@ -2461,34 +2195,14 @@ def _cli_code_checks():
 # ======================================================================================
 # TOOL: engine_tests
 # ======================================================================================
-# engine_tests -- the eleven synthetic and cache tests, one subcommand each.
+#     python checks.py engine_tests <case> [--quiet]
 #
-#     ./venv/bin/python checks.py engine_tests <case> [the old file's arguments]
+#     capital_axis  dd_overlay  drawdown_stop  fixed_capital  impact_pcap_axis
+#     tax_rules  tax_total [--module PATH]  tradability_causality [--real]
+#     cache_key  buy_shortfall  fill_open_sizing  fill_price
 #
-#     case                   was
-#     capital_axis           capital_axis_test.py [--quiet]
-#     dd_overlay             dd_overlay_test.py [--quiet]
-#     drawdown_stop          drawdown_stop_test.py [--quiet]
-#     fixed_capital          fixed_capital_test.py [--quiet]
-#     impact_pcap_axis       impact_pcap_axis_test.py [--quiet]
-#     tax_rules              tax_rules_test.py [--quiet]
-#     tax_total              tax_total_test.py [--quiet] [--module PATH]
-#     tradability_causality  tradability_causality_test.py [--quiet] [--real]
-#     cache_key              cache_key_test.py
-#     buy_shortfall
-#     fill_open_sizing
-#     fill_price
-#
-# Each old file's body is the function _<case> below, unchanged apart from one level
-# of indentation (the inside of multi-line strings is left as it was): its imports,
-# sys.path setup, warnings filter and constants run only when that case is chosen,
-# as they did when the file was run on its own. The file's `if __name__ ==
-# "__main__":` block is the last statement of its function. Each function's
-# docstring is the old file's.
-#
-# ONE CASE PER PROCESS. Do not call two cases in one interpreter: cache_key changes
-# the state of modules it imports, and the other cases read sys.argv for their own
-# flags.
+# Each case is the function _<case> below. One case per process: cache_key changes
+# module state, and the cases read sys.argv for their own flags.
 
 def _capital_axis():
     """
@@ -2633,32 +2347,21 @@ def _capital_axis():
 
 def _dd_overlay():
     """
-        ./venv/bin/python dd_overlay_test.py          # every case, with its figures
-        ./venv/bin/python dd_overlay_test.py --quiet  # PASS/FAIL lines only
+        python checks.py engine_tests dd_overlay [--quiet]
 
-    The axis adds the engine's only partial sells and its only top-ups of held names
-    (portfolio.py). Each case builds a price path that reaches one
-    behaviour, runs portfolio.backtest_exposure with an explicit
-    dd_overlay and an audit dict, and asserts on the fills. Every case also passes the
-    cost trail through reports.reconcile_costs, which replays cash, charges,
-    slippage and the tax ledger fill by fill and raises on a paisa of difference.
-
+    Each case builds a price path, runs backtest_exposure with an explicit
+    dd_overlay, asserts on the fills and reconciles the cost trail:
         1. no drawdown                 no dd fill, equity identical to the axis off
         2. a dip inside the band       no dd fill
         3. a crash                     next-open trims, every name by the same ratio
-        4. the recovery                top-ups, every name by the same ratio, back to
-                                       within 1 point of the arm's 98%
-        5. participation cap on a trim the remainder stays held, k is what filled
-        6. no open price on the trim day   that name is skipped, the rest are trimmed
+        4. the recovery                top-ups back to within 1 point of 98%
+        5. participation cap on a trim the remainder stays held
+        6. no open price on the trim day   that name is skipped
         7. the floor                   invested fraction within the band of F
         8. an overnight gap            the limit is breached and the summary says so
-        9. tax on                      trims realise gains, the ledger reconciles, the
-                                       marginal tax is positive
+        9. tax on                      trims realise gains, the ledger reconciles
        10. refusal with a stop arm
-
-    The rebalance cadence is longer than the panel, so the only trades after the first
-    morning are the overlay's. No real data, nothing written. Exit 0 when every case
-    passes, 1 otherwise.
+    No real data, nothing written. Exit 0 when every case passes, 1 otherwise.
     """
     import sys
     import warnings
@@ -3169,36 +2872,21 @@ def _drawdown_stop():
 
 def _fixed_capital():
     """
-        ./venv/bin/python fixed_capital_test.py          # every case, with its figures
-        ./venv/bin/python fixed_capital_test.py --quiet  # PASS/FAIL lines only
+        python checks.py engine_tests fixed_capital [--quiet]
 
-        1. names and refusals: "" and "_fixed" / "@fixed"; the engine and run.py refuse
-           the axis with --dd and with the stop arms v5 and v6
-        2. the default path: fixed_capital unset and fixed_capital=False give the same run
-        a. purchases never lift invested value above the book: on every execution day,
-           after all fills, valued at that open, held value <= max(book, held value
-           before that day's buys), where book = min(base, portfolio value at that
-           open after the morning's sells and tax). This is the rule the engine
-           follows since 557de05. The open value is cash before the buys (cash after
-           the buys plus each rebalance buy's fill value and charges, from
-           audit["costs"]) plus held value before the buys. On days with a reserve
-           the test also checks that reserve = open value - base. nifty200, pit,
-           tradeable, v1 to v4, tax off and on
-       b1. nifty500 v4, pit, tradeable, tax off and on: the fixed and compounded runs
-           are identical, every fill, cash and equity value, up to the session before
-           the first execution day whose open equity is above the base. That day is
-           found from the run.
-       b2. a synthetic falling panel on which equity never passes the base: the two
-           runs are identical over the whole window, v1 and v4, tax off and on
-        c. every run above reconciles from its own fills: end equity = base + realised
-           P&L + final unrealised P&L - charges - tax, within Rs 1. Realised P&L is on
-           average cost; prices and charges come from the run's full-precision cost
-           trail (audit["costs"]). The yearly table is checked as well, as a format
-           check only: base + the sum of the yearly rupee P&L = end equity, in Decimal.
-
-    The real-data cases read the cached pit score panels (cache/), as the engines do;
-    nothing under data/ is read or written by this file, and nothing is written at all.
-    Exit 0 when every case passes, 1 otherwise.
+        1. names and refusals: "" and "_fixed" / "@fixed"; refused with --dd and v5/v6
+        2. fixed_capital unset and False give the same run
+        a. purchases never lift held value above max(book, held value before the
+           day's buys), book = min(base, value at that open after sells and tax);
+           where there is a reserve, reserve = open value - base. nifty200 pit
+           tradeable, v1-v4, tax off and on
+       b1. nifty500 v4: fixed and compounded runs identical up to the first
+           execution day whose open equity is above the base
+       b2. a falling synthetic panel never above the base: identical throughout
+        c. every run reconciles: end equity = base + realised + unrealised P&L -
+           charges - tax, within Rs 1; base + yearly P&L = end equity
+    Reads the cached pit score panels; writes nothing. Exit 0 when every case
+    passes, 1 otherwise.
     """
     import contextlib
     import io
@@ -4008,32 +3696,20 @@ def _tax_total():
 
 def _tradability_causality():
     """
-        ./venv/bin/python tradability_causality_test.py          # every case, with its figures
-        ./venv/bin/python tradability_causality_test.py --quiet  # PASS/FAIL lines only
-        ./venv/bin/python tradability_causality_test.py --real   # also the KAMAHOLD replay
+        python checks.py engine_tests tradability_causality [--quiet] [--real]
 
-    A synthetic universe of 20 names on real NSE calendar sessions, written as price
-    files to a temporary folder and loaded through market_data.set_tradeability, the
-    way every engine run loads it. Each case runs portfolio.backtest_exposure.
-
-        1. causality: a held name has no row on two sessions. Removing every row of that
-           name dated after day i must leave every trade and holding up to day i
-           unchanged, for each day i around the gap and around each case below. An
-           engine that sells the name at the open of the session before the gap,
-           because the next session has no row, fails this.
-        2. a sale due on a session with no row is owed, and fills at the open of the
-           next session with a row; that session is the first row after a gap
-        3. a capped owed sale leaves the rest owed; the next decision that keeps the
-           name cancels it, and the rest stays held
-        4. a name whose file ends is never sold and is held at its last close
+    A synthetic 20-name universe on real NSE sessions, loaded through
+    market_data.set_tradeability:
+        1. causality: removing a held name's rows after day i leaves every trade
+           and holding up to day i unchanged, around a two-session gap
+        2. a sale due on a session with no row fills at the next row's open
+        3. a capped owed sale leaves the rest owed; keeping the name cancels it
+        4. a name whose file ends is never sold and stays at its last close
         5. a buy due on a session with no row is not made, and is logged
-        6. with no rule loaded, the engine is unchanged (every session tradeable)
-
-    --real replays mcap5001to10000 v1 on the delivered data: KAMAHOLD has no row on
-    2019-03-18 and 2019-03-19. Cutting its file after 2019-03-15 must leave every trade
-    up to 2019-03-15 unchanged. Needs data/raw and the cached panel; about 2 minutes.
-
-    Nothing in the repository is written. Exit 0 when every case passes, 1 otherwise.
+        6. with no rule loaded the engine is unchanged
+    --real replays mcap5001to10000 v1: cutting KAMAHOLD after 2019-03-15 leaves
+    every trade up to that day unchanged (needs data/raw and the panel, ~2 min).
+    Nothing is written. Exit 0 when every case passes, 1 otherwise.
     """
     import shutil
     import sys
@@ -4373,41 +4049,22 @@ def _buy_shortfall():
     """
 buy_shortfall -- a buy cash cannot fully pay for: trimmed or refused (portfolio.py).
 
-    ./venv/bin/python checks.py engine_tests buy_shortfall [--quiet]
+    python checks.py engine_tests buy_shortfall [--quiet]
 
-    1. names: "" at the default trim, "_refuse" / "@refuse" otherwise; an unknown
-       value is refused
-    2. largest_fit() returns the largest q that fits, checked against every q
-       from 0 to the wanted quantity, at prices from Rs 0.95 to Rs 48,000 and cash
-       on both sides of each boundary; trim() returns that q when it is at least
-       MIN_FILL_PCT of the wanted quantity and 0 otherwise
-    3. a case the rounding of charges decides: 5 shares at Rs 100.00 cost Rs 500 and
-       Rs 0.50 of STT, which rounds up to Rs 1. Cash of that cost less Rs 0.01 buys 4,
-       though the unrounded charges would let 5 fit
-    4. not one share fits: q is 0, reason "cash short", and the engine refuses
-       the buy as cash short
-    5. the engine on a synthetic panel, v1 to v4, tax off and on, trim against
-       refuse:
-       a. refuse trims nothing: no trade row has wanted_qty, every cash-short skip
-          has one of the two reasons it always had, and buy_shortfall=None with the
-          selection at refuse gives the same run as buy_shortfall="refuse"
-       b. the two runs are identical, every fill, every day's cash and every
-          equity value, up to the first trimmed buy; an arm that is never short of
-          cash under refuse trims nothing and is identical over the whole window
-       c. each trimmed buy, replayed from the run's own cost trail, is the largest
-          q whose cost and charges fit the cash in hand at that point of the
-          morning: q fits and q + 1 does not
-       d. every trimmed buy fills at least MIN_FILL_PCT of its wanted quantity,
-          and every buy refused below the minimum is logged `cash short: below
-          minimum fill` with a fill share under it
-    6. the minimum fill at its boundary, Rs 100 a share: wanted 10 with cash
-       for exactly 5 (50%) fills 5 and with cash for 6 fills 6, while cash
-       one paisa short of 5 refuses (4 is 40%); wanted 9, where 50% is 4.5,
-       fills 5 (55.6%) and refuses 4 (44.4%); wanted 1,000 fills 500 and
-       refuses 499
-    7. a floating-point floor that lands one share short: at Rs 0.05 with Rs 0.25
-       of cash and no charges, 0.25 // 0.05 is 4.0 but five shares fit, and
-       largest_fit() returns 5
+    1. names: "" at the default trim, "_refuse" / "@refuse"; unknown values refused
+    2. largest_fit() returns the largest q that fits, checked against every q at
+       prices from Rs 0.95 to Rs 48,000; trim() returns it when it is at least
+       MIN_FILL_PCT of the wanted quantity, else 0
+    3. charge rounding decides: 5 shares at Rs 100 need Rs 501 with STT rounded
+       up, so Rs 500.99 buys 4
+    4. not one share fits: q is 0 and the engine refuses the buy as cash short
+    5. the engine on a synthetic panel, v1-v4, tax off and on, trim vs refuse:
+       refuse trims nothing; the runs are identical up to the first trimmed buy;
+       each trimmed buy is the largest q that fits the cash at that point; every
+       trimmed buy fills at least MIN_FILL_PCT, and smaller ones are logged
+       `cash short: below minimum fill`
+    6. the minimum fill at its boundary (wanted 10, 9 and 1,000 at Rs 100)
+    7. a float floor one share short: 0.25 // 0.05 is 4.0, largest_fit() gives 5
 
 No data, nothing written. Exit 0 when every case passes, 1 otherwise.
 """
@@ -4833,28 +4490,12 @@ def _cli_engine_tests():
 # ======================================================================================
 # TOOL: gate_compare
 # ======================================================================================
-# gate_compare -- compare a cell's output against a preserved baseline.
+# Compares a cell's output against a preserved baseline. A baseline holds a whole
+# metrics folder, including files the cell does not write, which would match
+# themselves whatever changed. So the denominator is what the cell wrote; the rest
+# is listed, not counted. A file the tool cannot explain is UNCLASSIFIED and fails.
 #
-# WHY THIS IS A TRACKED TOOL AND NOT A SCRIPT REWRITTEN EACH SESSION. A baseline
-# directory is a snapshot of a whole metrics folder, so it holds artefacts from
-# other arms, other profiles and earlier runs. Those files are not touched by the
-# cell under test, so they match themselves, every time, no matter what the change
-# did.
-#
-# The other 19 are v2's and the tradeable profile's. Every midcap150 verdict of the form
-# "35 of 36 byte-identical" was therefore reporting 19 files that could not have moved,
-# and a real regression in any of them would have been invisible for the same reason.
-#
-# nifty100 v2 was not affected -- all 17 of its deterministic baseline artefacts are
-# written by its cell -- which is why the defect survived: half the evidence was
-# sound.
-#
-# SO THE DENOMINATOR IS WHAT THE CELL WROTE, and the rest is listed but never
-# counted. A file the tool cannot explain is UNCLASSIFIED and fails the run: the
-# one outcome that must never be silent is "not written, and nobody knows why",
-# because that is indistinguishable from a step that stopped writing.
-#
-#   python3 checks.py gate_compare <baseline-cell-dir> <live-metrics-dir>                           --universe midcap150 --arm v3 [--profile research] [--since EPOCH]
+#   python checks.py gate_compare <baseline-cell-dir> <live-metrics-dir>                           --universe midcap150 --arm v3 [--profile research] [--since EPOCH]
 
 ULP = 2.3e-16          # one unit in the last place, relative
 
@@ -4862,27 +4503,10 @@ ULP = 2.3e-16          # one unit in the last place, relative
 # ---------------------------------------------------------------------------
 # THE ONE ACCEPTED NON-IDENTICAL FIELD SET, AND IT LIVES HERE, NOT IN A REVIEW
 # ---------------------------------------------------------------------------
-# STEP 7 PRODUCED THE FIRST PRE/POST PAIR THAT WAS NOT BYTE-IDENTICAL. Six
-# v34_params*.json files moved, one per cell, and all six moved only inside
-# `git_state`, which records the commit the run was produced at and whether the
-# tree was clean. HEAD necessarily differs between a pre-merge and a post-merge
-# run, so that block MUST move; a merge that left it unmoved would mean it was
-# recording nothing.
-#
-# THAT VERDICT WAS REACHED BY SURVEYING WHAT DIFFERED, WHICH IS THE EXACT SHAPE
-# THE POLICY BELOW EXISTS TO REJECT. The conclusion was right and the process was
-# not: an exception argued at review time is available to argue again, for a field
-# that is not provenance, by a reader who wants a green gate. So the exception is
-# DATA HERE, checked by the comparator on every run, and a params file that moves
-# in any other field is DIFFERS exactly as before.
-#
-# SCOPED TO `git_state`, NOT MATCHED BY BARE KEY NAME. "note" in particular is a
-# generic word; excluding it wherever it appears would silently swallow a moved
-# note somewhere else in the document. The block is named on the left of each pair.
-#
-# NOTHING IS ADDED TO THIS TUPLE WITHOUT THE OWNER OF THE REPOSITORY SAYING SO.
-# It is four fields because four fields are provenance. A fifth entry is a request
-# to stop checking something, and it has to look like one.
+# The git_state block records the commit and tree state a run was made at, so it
+# must differ between two commits. These fields, scoped to git_state (not matched
+# by bare key name), are the only ones allowed to differ; a params file that moves
+# anywhere else is DIFFERS. Nothing is added here without the repository owner.
 PROVENANCE_FIELDS = (
     ("git_state", "commit"),
     ("git_state", "working_tree_dirty"),
@@ -4964,134 +4588,40 @@ def _strip_provenance(doc, name="", path=None):
 # ---------------------------------------------------------------------------
 # CHECKSUM IS THE GATE. GREP IS A HINT.
 # ---------------------------------------------------------------------------
-# A keyword survey of divergences has twice declared itself complete and been
-# wrong.
-#
-#   step 5  the engine pair was surveyed for render and artefact divergence, and
-#           the survey held -- but only because the pre/post checksum was run.
-#   step 6  the chart pair's survey named two divergent render parameters, dpi and
-#           the ax[1] legend font size. It missed a THIRD: the drawdown legend's
-#           label format, which differs in three ways at once (the split token,
-#           the word "max", and .1f versus .0f). The pattern matched the
-#           ax[1].plot call and never reached the argument on its CONTINUATION
-#           LINE. nifty100's chart moved by 3,971 pixels -- 0.103% of the image, all
-#           of it inside one legend box -- and nothing in the survey said so.
-#
-# SO: A MERGE IS NOT GATED UNTIL BOTH UNIVERSES' ARTEFACTS ARE BYTE-IDENTICAL
-# PRE/POST ON THE SAME PANEL. Run the cell at HEAD, checksum, apply the merge, run
-# it again, checksum. No survey of differences substitutes for that, and from
-# step 7 on a survey must not be offered as evidence that a merge is clean.
-#
-# AND A COMPARISON MUST EXERCISE WHAT IT CLAIMS TO. The first pixel diff of that
-# nifty100 chart reported ZERO differences, because the last run executed at that
-# moment was the PRE-merge one -- so it compared the pre-merge file against its
-# own copy and proved nothing. Same class as the prose stripper that passed a
-# two-line test and did nothing on the real tree: a check that passes because it
-# never exercised the thing it claims to check. State which run produced the file
-# you are checksumming, or the checksum is decoration.
+# A survey of differences is not evidence that a change is clean: only a
+# byte-identical pre/post comparison of the artefacts on the same panel is. Say
+# which run produced each file being compared, or the comparison proves nothing.
 
 # ---------------------------------------------------------------------------
-# THE STANDING GATE FOR STEPS 4-8 OF THE COLLAPSE
+# THE STANDING GATE
 # ---------------------------------------------------------------------------
-# FOUR CELLS, AND THE TWO KINDS ARE NOT INTERCHANGEABLE.
-#
-# portfolio.selection_suffix() is EMPTY for a full selection, because only a
-# four-arm run may write the canonical v34 artefacts. So:
-#
-#   --arm all  writes  v34_comparison.csv      chart_v34.png      DAILY_LOG_midcap150.txt
-#   --arm v3   writes  v34_comparison_v3.csv   chart_v34_v3.png   DAILY_LOG_midcap150_v3.txt
-#
-# These are DIFFERENT ARTEFACTS FROM DIFFERENT NAMING BRANCHES. An all-arm cell
-# does not subsume a single-arm one, and a gate built only on all-arm cells leaves
-# the suffixed branch -- exactly what the merged chart and engine must get right --
-# entirely unexercised. That is the trap this table exists to close.
-#
-# Every cell runs on cached panels; the scoring path is skipped in all four.
+# A full four-arm run writes the canonical v34 artefacts; a single-arm run writes
+# suffixed ones (v34_comparison_v3.csv). Different naming branches, so the gate
+# needs both kinds of cell. Every cell runs on cached panels.
 STANDING_GATE = (
     # (universe, arm,  profile,    runtime, artefacts, what it alone exercises)
     ("midcap150",  "all", "research",  "67 s", 43, "canonical unsuffixed v34 artefacts"),
     ("nifty100", "all", "research",  "52 s", 43, "canonical, plus chart_nifty100_v1_v2_v3_v4.png"),
     ("midcap150",  "v3",  "research",  "24 s", 20, "the SUFFIXED naming branch on midcap150"),
     ("nifty100", "v2",  "research",  "20 s", 20, "the suffixed branch on nifty100; the accepted cell"),
-    # THE TWO TRADEABLE CELLS.
-    #
-    # THEY WERE ADDED AS "the cap BINDING, largest effect (Rs 3.85M)" AND THAT IS
-    # NO LONGER WHAT THEY ARE. The Rs 3.85M belonged to an earlier snapshot; the
-    # tree has moved since and nothing re-checked the sentence.
-    #
-    # SO THE STATEMENT "midcap150 is the only universe whose cap binds" IS WITHDRAWN.
-    # nifty100 was already recorded inert; as of this commit midcap150 is inert too,
-    # and no cell in this gate replays a run in which the cap changed a single fill. What
-    # these cells prove is that the tradeable naming branch and the cap's plumbing
-    # reconcile -- not that a cap-shrunk order has ever been replayed.
-    #
-    # It is NOT a statement about the cap. The full universe x arm grid was run the
-    # same day and 7 of its 32 cells diverge from their research twins, on nifty500
-    # v1/v3, nifty100 v1, midcap100 v1/v3 and smallcap250 v1/v3. None of those is a
-    # cell in this gate, which is why this gate still cannot replay a cap-shrunk
-    # order and why that is a gap in the gate rather than a property of the cap.
-    #
-    # This is a dated measurement of these runs, not a property of the cap. Capital,
-    # universe and data all move it. Re-count the "participation cap" rows in the
-    # run's own daily_skipped artefact rather than trusting this comment.
-    #
-    # THE BYTE-IDENTITY ABOVE IS A PROPERTY OF cap=1.00, NOT OF THE CAP. AT cap=0.10
-    # IT DOES NOT, BY DESIGN:
-    #
-    #     nifty100    2 BUY + 1 SELL binds of 941 fills   CAGR 19.01 -> 18.88
-    #     midcap150   7 BUY + 3 SELL binds of 1009 fills  CAGR 27.80 -> 27.61
-    #
-    # So a future run of these cells at a lower cap SHOULD differ from its research
-    # twin, and a diff there is the cap working rather than a regression. These two
-    # cells still run at the profile default; if that default moves, the expectation
-    # above moves with it and this comment must be re-measured, not edited.
+    # The two tradeable cells prove that the tradeable naming branch and the cap's
+    # plumbing reconcile. At cap 1.00 the cap may bind on no fill in these cells,
+    # so they do not prove a cap-shrunk order replays; count the "participation
+    # cap" rows in the run's daily_skipped rather than trusting a comment.
     ("midcap150",  "v1",  "tradeable", "25 s", 20, "tradeable branch; cap inert 2026-09-20  [PARTIAL]"),
     ("midcap150",  "v2",  "tradeable", "25 s", 20, "the arm 12b reads; cap inert  [PARTIAL]"),
 )
 
-# THE TWO TRADEABLE CELLS ARE PARTIAL, AND THAT IS NOT A DETAIL. They exercise the
-# engine and the audit -- STEP 10b, 10c, 10d, 12b, 15, 15b all run, the artefacts
-# are written, and all four midcap150 arms reconcile to under a paisa.
-#
-# THEY USED TO DIE AT STEP 16, AND NO LONGER DO. run_all._present() demanded a
-# profile-suffixed v_midcap150_expanding_cache_tradeable.csv; the score panel carries no
-# profile dimension, so the guard was asking for a file that should not exist.
-# `--universe midcap150 --arm v2 --profile tradeable` now runs all nine steps, exit 0.
-#
-# THE CELLS ARE STILL [PARTIAL], AND FOR A STRONGER REASON THAN BEFORE. They no
-# longer stop early -- but NOTHING HERE COMPARES WHAT STEP 16 AND STEP 17 PRODUCE
-# under this profile against anything. A green tradeable cell means "the cap is
-# applied and replayed correctly", NOT "the tradeable pipeline is verified".
-#
-# UNTIL A CELL EXISTS THAT ANCHORS THEM, EVERY TRADEABLE ARTEFACT SAYS SO OF
-# ITSELF: costs.gate_status() is bannered by run.py at both ends of the run and
-# written into v34_params{SFX}.json. Research artefacts are untouched by it, which
-# the standing gate proves.
-#
-# THAT SAME NOTICE USED TO CARRY profiles.CAP_INERT_NOTICE. The stored claim is
-# deleted and costs.cap_report() now counts the `participation cap` rows out of
-# the run's own daily_skipped instead. A green tradeable cell still means "the cap
-# is applied and replayed correctly" and whether applying it changed anything is a
-# per-run measurement, not a property.
-#
-# Parked until after the collapse by explicit decision: it is the third instance of
-# one missing naming authority, and fixing it at the call site would add a fourth
-# place that decides which artefacts carry a profile dimension.
+# The tradeable cells are [PARTIAL]: they run every step and reconcile, but
+# nothing compares what STEP 16 and STEP 17 produce under that profile.
+# costs.gate_status() is printed at both ends of a tradeable run and written into
+# its params JSON; costs.cap_report() counts the cap rows from the run's own files.
 
-# WHAT THE STANDING GATE DOES NOT COVER, stated so coverage is never assumed. Each
-# of these is a real axis of this pipeline that no cell above touches:
-#
-#   --profile tradeable   reconciles (audit_step pairs the cap with vol20), and
-#                         midcap150 v1/v2 tradeable are gate cells above. The cells
-#                         remain [PARTIAL]: nothing here compares what STEP 16 and
-#                         STEP 17 produce under this profile against anything.
-#   --rebal 40            the _r40 cadence suffix. Exercised by no cell here.
-#   9 of 15 arm subsets   portfolio.suffix() names any subset (_v1_v3 and so
-#                         on); four singles and one full selection are covered,
-#                         the other ten combinations are not.
-#   the scoring path      every cell runs on cached panels, so
-#                         model.run() returns early. Covering it costs
-#                         a 34-minute forced rebuild.
+# Not covered by the standing gate:
+#   --profile tradeable   STEP 16/17 output under the profile (cells are [PARTIAL])
+#   --rebal 40            the cadence suffix
+#   10 of 15 arm subsets  only the four singles and the full selection are covered
+#   the scoring path      every cell uses cached panels (a forced rebuild is 34 min)
 
 
 def sha(p):
@@ -5101,21 +4631,9 @@ def sha(p):
 # ---------------------------------------------------------------------------
 # A PASS THAT WENT DIRTY HALFWAY IS CAUGHT BY THE ARTEFACT, NOT BY THE HARNESS
 # ---------------------------------------------------------------------------
-# THE REFUSAL AT THE TOP OF main() CHECKS THE TREE ONCE, BEFORE COMPARING, AND
-# THAT IS NOT ENOUGH. The gate still reported PASS, and the only sign was in the
-# PROVENANCE detail -- "git_state.commit" on one cell and all four fields on the
-# other. A gate that can be invalidated halfway and is caught only by reading its
-# own verdict carefully is not a gate.
-#
-# THE ARTEFACT CARRIES THE ANSWER, WHICH IS BETTER THAN ANY HARNESS CHECK. Each
-# run stamps `git_state.working_tree_dirty` into its params JSON. Reading it here
-# catches a dirty pass PER CELL, whatever ran the cells, including a harness that
-# checks nothing at all -- and it catches the half that went dirty rather than the
-# pass as a whole.
-#
-# THE FIELD IS EXCLUDED FROM THE DIFF AND CHECKED FOR ITS VALUE. Those are
-# different questions: whether it MOVED between passes is provenance and is
-# forgiven; whether it is TRUE is the pass admitting it cannot be reproduced.
+# Each run stamps git_state.working_tree_dirty into its params JSON. Reading it
+# per cell catches a pass that went dirty halfway, whatever ran the cells. The
+# field is excluded from the diff (provenance) but checked for its value.
 def dirty_stamp(p):
     """(commit, n_files) when this artefact records a dirty tree, else None."""
     if p.suffix != ".json":
@@ -5216,23 +4734,10 @@ def gate_compare(argv=None):
     a = ap.parse_args(argv)
 
     # ------------------------------------------------------------------
-    # BOTH PASSES RUN CLEAN, AND THIS IS WHERE THAT STOPS BEING A HABIT
+    # BOTH PASSES RUN CLEAN
     # ------------------------------------------------------------------
-    # Step 7's post-merge pass ran with 23 modified files in the tree. The
-    # comparison was still sound -- the only field that moved was provenance --
-    # but it was sound by luck: `git_state.working_tree_dirty` was TRUE, so the
-    # artefact itself recorded that the commit did not describe the run, and the
-    # gate compared a reproducible pass against an unreproducible one.
-    #
-    # A DIRTY TREE MEANS THE POST PASS CANNOT BE RE-RUN TO THE SAME BYTES by
-    # anyone, including the person who ran it, because what produced it is not in
-    # git. That is not a comparison; it is a measurement of something that no
-    # longer exists. So this refuses rather than warning: a warning at the top of
-    # a long report is read once.
-    #
-    # THERE IS NO --allow-dirty. Adding one is a request to compare against
-    # something unreproducible, and it should have to be argued for, in this file,
-    # by name.
+    # A pass from a dirty tree cannot be reproduced, so the comparison refuses
+    # rather than warns. There is deliberately no --allow-dirty.
     import subprocess
     try:
         dirty = subprocess.run(["git", "status", "--porcelain"],
@@ -5340,53 +4845,23 @@ def _cli_gate_compare():
 # ======================================================================================
 # TOOL: naming_declare_check
 # ======================================================================================
-# naming_declare_check -- DECLARE OR FAIL, AND HONOUR OR FAIL.
 # ===============================================================
-#
-# TWO GATES, AND THE SECOND IS THE ONE THAT MATTERS
-#     GATE 1, DECLARE. Every site that writes an artefact must carry an inline
+# Two gates. DECLARE: every site that writes an artefact must carry an inline
 #     `# naming:` directive saying which axes its filename varies over. A site with
-#     no directive is a FAILURE, not a default: the bug class being closed is a
-#     silently omitted axis, and a permissive default reproduces it exactly.
+# no directive fails. HONOUR: for every declared non-empty axis set, the site's
+# name is emitted under a non-default selection (HONOUR_SELECTION, non-default on
+# every axis, since at the default an omitted axis and a default one look the
+# same) and the tail settings.py computes must appear in it.
 #
-#     GATE 2, HONOUR. A declaration is a CLAIM, not a proof. A site may declare
-#     `arm,cadence,profile` and then write a bare literal that varies over nothing --
-#     which is the same defect as a commit message asserting completion without
-#     verifying it. So for every site declaring a non-empty axis set, this check
-#     proves the claim: it emits the site's name under a NON-DEFAULT selection and
-#     requires the tail settings.py computes to actually appear. A declaration that
-#     does not survive that is a FAILURE, and until this gate existed a declared site
-#     was worth no more than an undeclared one.
-#
-# WHY THE DIRECTIVE LIVES AT THE WRITER
-#     A central table of 58 entries would be the fifth hardcoded list in this
-#     repository, and it would drift the moment someone adds a writer without
-#     knowing the table exists. The directive sits on the write call instead, so
-#     discovery picks it up where it is true and the next person adding a writer
-#     sees one on the line above.
-#
-# DIRECTIVE SYNTAX -- immediately above the write call, or on the enclosing `def`.
-#     A directive above a call covers THAT CALL ONLY; the walk stops at the first
-#     line that is not a comment, so it can never silently adopt the statement
-#     after it. When a block of sibling writes shares one classification, the
-#     directive belongs on the `def`, where it covers all of them and a reader
-#     sees it before the block rather than inside it.
+# A directive goes immediately above the write call (covering that call only; the
+# walk stops at the first non-comment line) or on the enclosing def (covering
+# every write in it):
 #     # naming: arm,cadence,profile     this name varies over exactly these axes
 #     # naming: <axes> via <composer>   ... and <composer> is what builds it,
-#     #                                 checked against its MEASURED coverage in
-#     #                                 settings.CARRIES, not against its name
+#     #                                 checked against settings.CARRIES
 #     # naming: axis-free -- <reason>   invariant to every axis; reason required
 #     # naming: delegated -- <where>    path arrives from a caller that declares it
 #     # naming: DEFECT <axis> -- <why>  known to omit an axis it should carry
-#
-# WHY NON-DEFAULT IS THE ONLY HONEST TEST SELECTION
-#     At an all-default selection every axis contributes "", so a profile-blind
-#     writer and a correct one emit identical paths. The gate would pass on both.
-#     HONOUR_SELECTION below is deliberately non-default on every axis. Its
-#     `tax` entry is the whole of condition 2 of the tax acceptance test: at tax=off a tax-blind
-#     writer and a tax-aware one emit identical paths, so the byte-exactness half
-#     of that test is passed by a no-op. Only a non-default probe can tell them
-#     apart, and only a declaration can be checked against it.
 
 NAMING_DECLARE_CHECK_SKIP_DIRS = {"venv", ".git", "__pycache__", "node_modules"}
 NAMING_DECLARE_CHECK_SKIP_PREFIX = ("forensic_snapshot_",)
@@ -5777,56 +5252,13 @@ def _cli_naming_declare_check():
 # ======================================================================================
 # TOOL: tax_acceptance_check
 # ======================================================================================
-# tax_acceptance_check -- the tax axis is inert at its default. BOTH HALVES.
-#
-#     run standalone; no caches, no engine, no network
-#
-# WHY THIS IS TWO CONDITIONS AND NOT ONE
-#     The stated acceptance test for the tax axis is "with tax off, every existing
-#     artefact reproduces byte-exact". That test is necessary and it is NOT
-#     sufficient, for a reason settings.py already writes down about a different
-#     axis:
-#
-#         AN OMITTED AXIS AND A DEFAULT AXIS PRODUCE THE SAME STRING.
-#
-#     At tax=off every composer contributes "", so a writer that carries the tax
-#     axis and a writer that has never heard of it emit identical paths. A
-#     completely empty implementation -- no settings.tax, no composer edits, nothing --
-#     passes the byte-exactness test perfectly. It is passed by doing nothing,
-#     which is precisely how site 12 survived: a research-profile run and a
-#     profile-blind writer were byte-identical, and they differed only when
-#     somebody finally ran `tradeable`.
-#
-#     So this check asks two questions:
-#
-#       CONDITION 1  at the default, does every composer emit the SAME STRING it
-#                    emitted before the tax axis existed?   (nothing moved)
-#       CONDITION 2  off the default, does every composer MOVE, and does every
-#                    declared write site still honour its declaration?
-#                                                           (something is there)
-#
-#     Condition 1 alone is satisfied by a no-op. Condition 2 alone is satisfied by
-#     an implementation that renames published files. Neither is the acceptance
-#     test; both together are.
-#
-#     CONDITION 3 pins the 365-day long-term boundary. CONDITION 4
-#     pins the end-of-window rules against hand-worked numbers: the last partial
-#     financial year settled on the final session; the investable buy & hold
-#     selling nothing in the headline and paying the strategy's own sell charge
-#     and tax when sold on the last day; the strategy keeping its holdings in the
-#     headline and ending flat with end_sale=True.
-#
-# CONDITION 1 IS MEASURED AGAINST git HEAD, NOT AGAINST A TYPED-IN EXPECTATION
-#     A hardcoded list of expected default names would be a restatement of what
-#     this file's author believed the names were -- the same class of defect as a
-#     report that restates its output instead of deriving it. Instead the
-#     composers are called in a clean checkout of HEAD and again in the working
-#     tree, at an all-default selection, and the two strings are compared. A name
-#     that moves is reported with both spellings.
-#
-# WHAT THIS DOES NOT COVER, STATED RATHER THAN IMPLIED
-#     It checks NAMES, not CONTENTS: byte-exactness of a file is a property of the
-#     engine and needs score caches, which this check does not build.
+# Runs standalone; no caches, no engine, no network. Checks NAMES, not contents.
+#   CONDITION 1  at the default every composer emits the same string as at git
+#                HEAD (computed in a clean checkout), so nothing moved.
+#   CONDITION 2  off the default every composer moves and every declared write
+#                site honours its declaration (1 alone is passed by a no-op).
+#   CONDITION 3  the long-term holding boundary.
+#   CONDITION 4  the end-of-window rules against hand-worked numbers.
 
 # The probe body. Run verbatim in HEAD and in the working tree, so the two
 # answers cannot diverge through the probe rather than through the composers.
@@ -6038,43 +5470,11 @@ def condition_2():
 
 
 def condition_3():
-    """The LTCG holding-period boundary, asserted rather than assumed.
+    """The long-term holding boundary, asserted on synthetic lots.
 
-    WHY THIS FIXTURE EXISTS.
-
-    IT USED TO SAY THE PANEL COULD NOT REACH THE BOUNDARY. It said no run of
-    this pipeline ever exercises `is_long = held >= LTCG_HOLD_DAYS` in its True
-    state, citing the longest real lot at 326 days with 39 days of headroom, and
-    it justified the synthetic lots on that ground -- they were needed BECAUSE
-    the real data could not get there.
-
-        nifty100   SOLARINDS   443 days      nifty50   TRENT       588 days
-        nifty50    TATACONSUM  445 days      nifty50   TRENT       383 days
-
-    all four routed to `long_old` and taxed at LTCG_RATE["old"]. The True state
-    is exercised in production now, on two of four universes.
-
-    THE FIXTURES STAY, AND THE REASON IS A BETTER ONE THAN THE OLD REASON.
-    Synthetic lots at 364/365/366 test the boundary DETERMINISTICALLY: exactly
-    one day either side, every run, independent of which universes are wired,
-    which arm is selected, what the cadence is, or whether any real lot happens
-    to land near 365 this month. Real lots at 383 and 588 days exercise the long
-    branch but say nothing about where the branch begins -- they would pass
-    identically under `>`, under `>= 364` and under `>= 380`. A boundary test
-    has to sit ON the boundary, and nothing in the panel is placed there on
-    purpose.
-
-    So the old justification is gone and the fixtures are not: they were never
-    really a substitute for unreachable data, they were a boundary test, and a
-    boundary test does not become unnecessary when the region beyond it becomes
-    occupied.
-
-    364 -> short, 365 -> long, 366 -> long.  The comparison is `>=`, so 365 is
-    the FIRST long-term day, not the last short-term one. An edit to `>` would
-    move every 365-day lot from 12.5% to 20% and no existing artefact would
-    change, because no artefact has a lot at EXACTLY 365 days in it -- the four
-    real long lots are at 383 and beyond and would survive the edit untouched.
-    This condition is still the only thing that would notice.
+    364 -> short, 365 -> long, 366 -> long. Real long lots exist, but they sit
+    far from the boundary and would pass under `>` or `>= 380` just as well; only
+    lots placed on the boundary pin where the long branch begins.
     """
     import pandas as pd
     sys.path.insert(0, str(ROOT / "results"))
@@ -6287,29 +5687,11 @@ def _cli_tax_acceptance_check():
 # ======================================================================================
 # TOOL: test_survivorship
 # ======================================================================================
-# test_survivorship -- test suite for market_data.py
+#     python checks.py test_survivorship
 #
-# Run it:
-#     python3 checks.py test_survivorship
-#
-# Exit code 0 means every test passed. Non-zero means something is broken and the
-# module should not be trusted until it is fixed.
-#
-# No pytest required -- it runs on a bare Python with pandas and numpy, so anyone
-# can check the module on their own machine without installing anything.
-#
-# WHAT IS TESTED, AND WHY EACH TEST EXISTS
-#
-#     Every test below corresponds to a way this module could silently produce a
-#     wrong backtest. The validation tests in particular are modelled on the real
-#     broken file this project received: 76 clean-looking rows that contained no
-#     RELIANCE. A test suite that only checked the happy path would have passed that
-#     file too.
-#
-#     The most important property under test is the one that is easiest to lose in a
-#     refactor: static mode must be a byte-identical no-op. If someone edits this
-#     module and static mode starts filtering rows, every existing result in the
-#     project silently changes. test_static_mode_is_noop guards that.
+# Point-in-time membership tests, plain Python with pandas and numpy. Each test is
+# a way the module could silently produce a wrong backtest. The key property:
+# static mode must be a byte-identical no-op (test_static_mode_is_noop).
 
 def section(title):
     print(f"\n--- {title} " + "-" * max(0, 62 - len(title)))
@@ -6765,20 +6147,8 @@ def test_dates_are_sorted_regardless_of_file_order():
 # ---------------------------------------------------------------------------
 # gate: one synthetic fixture per error class
 #
-# THESE REPLACED A TEST THAT READ A FILE OFF DISK.
-#     The old `golden: the real broken file still fails` searched for
-#     data/raw/N100_Survivorship/index_membership_nifty100.csv and asserted that
-#     three specific errors fired on whatever it found. That silently assumed the
-#     file at that path would always be the ORIGINAL broken one. When a second,
-#     differently-broken file was placed there -- all seven anchors present,
-#     RELIANCE on 50 of 50 dates -- the missing-anchor assertion failed and the
-#     suite reported 38/39. The module was fine; the test was coupled to a file
-#     that changed underneath it.
-#
-#     A test that reads whatever happens to be at a path is not a regression test:
-#     it cannot fail for a reason you control, and it cannot tell you which error
-#     class regressed. Each fixture below is built in-process and exercises exactly
-#     ONE failure mode, so a failure names the defect.
+# Each fixture is built in-process and exercises one failure mode, so a failure
+# names the defect and no test depends on whatever file sits at a path.
 # ---------------------------------------------------------------------------
 
 def test_gate_missing_anchor():
@@ -7136,39 +6506,11 @@ def _cli_test_survivorship():
 # ======================================================================================
 # TOOL: engine_core
 # ======================================================================================
-# engine_core -- the validation engine: comparison + validation + frozen config.
-#
-# NOTE ON WHICH ENGINE THIS IS:
-#   This engine sizes new buys from leftover cash. It is the right tool for seed
-#   and sub-period validation, but its absolute CAGR is NOT the reported figure.
-#   The official system is backtest_runs.py (portfolio-value sizing, breadth
-#   scaling). Do not quote numbers from this file as headline results.
-#
-# WHAT WAS LEARNED ALONG THE WAY:
-#  1. The original model had no signal (IC 0.011, t=0.75): 10 of its 16 features were
-#     momentum. Fixed with 17 features across 5 families, cross-sectionally z-scored.
-#     IC rose to 0.036, t=2.10.
-#  2. LABEL LEAK worth 5.4% of CAGR. Labels from the last 20 days of a training window
-#     resolved inside the test window. Fixed by purging 32 days at every retrain.
-#  3. DEV SELECTION IS NOISE. Five seed sets produced three different winners, and the
-#     gap (0.05) was smaller than the noise (0.08). Dev selection was abandoned and the
-#     config fixed a priori.
-#  4. N=8 was wrong at this stage -- worst on every seed set. Moved to N=12.
-#     (The final system later moved to top-8 after the concentration test.)
-#  5. The slope regime rule failed: 14 fires, 4 correct. In COVID it avoided the crash
-#     but missed the recovery.
-#  6. The ABSOLUTE GATE addressed a real flaw but the fix did not work: Sharpe fell from
-#     1.03 to 0.76. The model's edge comes partly from mean reversion, which is exactly
-#     what the gate blocks.
-#  7. A BUG invalidated the first v6 run: the `slots` cap was dropped, giving 15.5 average
-#     positions instead of 12. The gate appeared to win (Sharpe 1.21) purely because of it.
-#     Lesson: always reconcile the baseline against the previous engine. If the control
-#     fails, everything downstream fails.
-#  8. WHAT ACTUALLY WORKED: inverse-vol sizing, weight = 1/vol.
-#     Sharpe 1.03 -> 1.09, MaxDD -37.8 -> -33.7, ahead of buy & hold on every metric.
-#
-# VALIDATION (4 tests): baseline control, seed robustness, sub-period split, parameter
-# sensitivity.
+# The validation engine (checks.backtest): sizes new buys from leftover cash and
+# caps buys at TOP_N - held. Used for seed and sub-period validation only; its
+# CAGR is not a reported figure (backtest_runs.py and portfolio.backtest_exposure
+# produce those). Its suite: baseline control, seed robustness, sub-period split,
+# parameter sensitivity.
 
 warnings.filterwarnings("ignore")
 
@@ -7268,61 +6610,14 @@ def backtest(px, op, sc, dates, pc, top_n=ENGINE_CORE_TOP_N, buffer_rank=ENGINE_
 # ======================================================================================
 # TOOL: validate_engine
 # ======================================================================================
-# validate_engine -- the four-test validation suite, run against the SHIPPING engine.
 # =====================================================================================
-#     ./venv/bin/python checks.py validate_engine                     # the certified universes
-#     ./venv/bin/python checks.py validate_engine --universe=nifty50  # any registered universe
-#     ./venv/bin/python checks.py validate_engine --fast           # skip T2 (no scoring)
+#     python checks.py validate_engine [--universe=nifty50] [--fast]   # --fast skips T2
 #
-# WHY THIS FILE EXISTS
-#     The four-test suite (T1 baseline, T2 seed robustness, T3 sub-period, T4 vol-window)
-#     tests checks.backtest. That is NOT the engine that produces the
-#     published numbers -- those come from portfolio.backtest_exposure. The two
-#     differ in three ways:
-#       - sizing base   : cash * 0.98        vs  port_val * exposure * 0.98
-#       - weight base   : renormalised over new buys  vs  share of the whole book
-#       - slot cap      : buy at most TOP_N - len(held)  vs  no cap
-#     So "inverse-vol was validated" and "v2 is what ships" were claims about different
-#     code. This file closes that gap: same four tests, pointed at the engine that ships.
-#
-#     The engine_core section IS NOT MODIFIED. Its suite stays exactly where it is, as the
-#     historical record of what was validated before. This is an addition, not a
-#     replacement, and the two can be compared row for row.
-#
-# WHAT T1 MEANS HERE, AND WHY IT IS NOT THE OLD T1
-#     engine_core's T1 asserted `abs(mean_positions - TOP_N) < 0.2`, and its comment
-#     says positions == TOP_N proves "the slot-cap and buffer logic are intact". That
-#     test is defined in terms of a mechanism the shipping engine deliberately does not
-#     have. engine_core caps new buys at TOP_N - len(shares), which on a retired
-#     universe refused 149 of the model's own top-8 picks across 93 rebalances, holding rank-9..16
-#     incumbents in preference to rank-1..8 entrants.
-#
-#     The shipping engine has no such cap, so its book floats between TOP_N and BUFFER:
-#     it sells a name only once it leaves the top BUFFER, and buys every top-TOP_N name
-#     it does not already hold. A book of exactly TOP_N would in fact be evidence the
-#     buffer had stopped working.
-#
-#     T1 IS THEREFORE A RANGE CHECK ON THE SAME UNDERLYING QUESTION -- is selection
-#     still doing what it is specified to do -- expressed in terms this engine can
-#     satisfy: the mean book sits within [TOP_N, BUFFER], and the trade count is in the
-#     same 400-1400 band the old T1 used. This is a redefinition and is labelled as one
-#     everywhere it is reported. It is NOT the old T1 and its PASS is not the old PASS.
-#
-# WHAT IS COMPARED, IN EVERY TEST
-#     Inverse-vol sizing against EQUAL-rupee sizing, both at mode="none" (100%
-#     invested). That is the same contrast engine_core drew -- its backtest has no
-#     exposure mode at all -- so the verdicts stay comparable. Breadth scaling is a
-#     separate question with its own validation (checks.py validate_breadth_live); mixing it
-#     in here would change what the four tests mean.
-#
-# WHICH UNIVERSES
-#     Every registered universe is a row in settings.py and can be named with
-#     --universe. The default is registry.CERTIFIED (nifty100 and midcap150), the
-#     universes whose verdicts are published in diagnostics/, run in registry order.
-#
-# NOTHING PUBLISHED IS OVERWRITTEN
-#     Outputs use the v2val_ prefix. engine_core's FINAL_val_*.csv are left untouched,
-#     so the old and new verdicts sit side by side rather than one replacing the other.
+# T1 baseline, T2 seeds, T3 sub-period and T4 vol window on
+# portfolio.backtest_exposure (the engine that ships): inverse-vol against
+# equal-rupee sizing at full exposure. T1 is a range check (mean book within
+# [TOP_N, BUFFER], trades 400-1400). Default universes: settings.CERTIFIED.
+# Outputs use the v2val_ prefix.
 
 warnings.filterwarnings("ignore")
 sys.dont_write_bytecode = True
@@ -7686,40 +6981,13 @@ def _cli_validate_engine():
 # ======================================================================================
 # TOOL: validate_sizing
 # ======================================================================================
-# validate_sizing -- run the engine_core section's inverse-vol validation suite on a
-# live universe rather than the retired one it was written for.
+#     python checks.py validate_sizing --universe=nifty100        # cost estimate, then stop
+#     python checks.py validate_sizing --universe=nifty100 --run  # run the suite
 #
-# SEED CACHES CARRY THE KEY
-#     The name is /tmp/VALSIZE_{universe}_seed{i}_{key}.csv, where key is a
-#     sha256 over checks.py (this gate and the engine_core section), backtest_runs.py,
-#     market_data.py, model.py, settings.py, the raw panel's CONTENT
-#     and the seed list. See _t2_cache_key. A stale cache no longer collides with
-#     a live one; it is simply a file nothing asks for.
-#
-# T1'S TRADE RANGE IS UNCHANGED AND DELIBERATELY NOT RECALIBRATED
-#     400-1400 was calibrated on the retired universe, which produced 706. Re-fitting it per
-#     universe would be changing the test. It stays, and the measured count is
-#     printed beside it so a universe falling outside becomes visible rather than
-#     failing a structural check for a reason nobody looks at.
-#
-# THE SEED LOOP IS SEQUENTIAL, MATCHING the engine_core section
-#     T2 runs three seed sets one after another, three processes of ten cores, as
-#     engine_core does. Running the sets concurrently would be roughly three times
-#     faster and is deliberately not done: if a result differs from the original suite's, that
-#     must be the universe and not the harness.
-#
-# WHAT CANNOT BE CHECKED HERE
-#     There is no artefact to gate the baseline against. checks.backtest is a
-#     separate implementation from the production portfolio.backtest_exposure --
-#     on the retired universe they disagreed by design, 26.42% against 24.62% for
-#     the same sizing.
-#     So this script cannot prove it reproduces anything published. The strongest
-#     available check is T1's own structural test, and its numbers are printed.
-#
-# Reads the panels. Writes only the /tmp seed caches -- nothing in the repository.
-#
-#     python3 checks.py validate_sizing --universe=nifty100      # cost estimate, then stop
-#     python3 checks.py validate_sizing --universe=nifty100 --run # run the suite
+# engine_core's inverse-vol suite on a live universe. Seed caches are
+# /tmp/VALSIZE_{universe}_seed{i}_{key}.csv (key: _t2_cache_key). T1's 400-1400
+# trade range is not recalibrated; the count is printed beside it. Seed sets run
+# one after another, as in engine_core. Writes only the /tmp caches.
 
 sys.dont_write_bytecode = True
 warnings.filterwarnings("ignore")
@@ -7757,28 +7025,10 @@ def _t2_cache_key(u, seeds, raw_path):
 def validate_sizing_sharpe_exact(eq):
     """Annualised Sharpe at full precision.
 
-    T2, T3 AND T4 ARE DECIDED ON THIS, NOT ON metrics()["Sharpe"]. A difference
-    smaller than half a hundredth therefore read as 0.00 and failed a strict `>
-    0` whatever its true sign.
-
-    checks.py validate_engine's sharpe_exact has recorded this trap since it was
-    written, including the sentence "engine_core's suite compares rounded values
-    too; it never bit there only because its margins happened to be wider". It
-    bit.
-
-        T3 2023-2026   exact +0.002156   printed +0.00   1.38 vs 1.38
-        T4 vol_win= 60 exact +0.000122   1.27 vs 1.27
-        T4 vol_win=120 exact +0.007148   1.27 vs 1.27
-
-    THE THRESHOLD IS UNCHANGED AND STILL STRICT `> 0`. This is a precision
-    correction, not a wider bar, and it moves no verdict: all four T3/T4 verdicts
-    still FAIL. What it stops is T4 claiming three of four vol windows fail on
-    nifty100 when one does. The rounded figures stay in the printed tables for
-    readability, next to the exact margins.
-
-    NO NOISE BAND IS APPLIED. A margin of +0.0001 is arithmetically a pass and is
-    not evidence of anything; the margin is printed beside every verdict and the
-    reader judges it.
+    T2, T3 and T4 are decided on this, not on the rounded metrics()["Sharpe"],
+    which reads a margin under 0.005 as 0.00. The threshold stays strict `> 0`
+    and no noise band is applied; the exact margin is printed beside each
+    verdict.
     """
     r = eq.pct_change().dropna()
     return float(r.mean() / r.std() * np.sqrt(252)) if r.std() > 0 else 0.0
@@ -8020,68 +7270,13 @@ def _cli_validate_sizing():
 # ======================================================================================
 # TOOL: validate_topn
 # ======================================================================================
-# validate_topn -- does the incumbent TOP_N=8 still hold on the live universes?
-#
-# This is a VALIDATION, not a search. Two arms, no sweep, nothing promoted.
-#
-# THE CONTRAST
-#     TOP_N=8 (incumbent) against TOP_N=12 (the value it beat in the original
-#     TOP_N experiment). BUFFER is PINNED at
-#     16 in BOTH arms so only the size of the buy set moves.
-#
-#     The pin handicaps the challenger on turnover: 8/16 leaves an eight-rank
-#     hysteresis band, 12/16 leaves four. That is a stated limit of the test, not a
-#     defect, and turnover is reported for both arms so its size is visible.
-#
-# THE VERDICT RULE, FIXED IN THE SPEC BEFORE ANY NUMBER EXISTED
-#     A: Sharpe(8) >= Sharpe(12) on nifty100,  full period
-#     B: Sharpe(8) >= Sharpe(12) on midcap150, full period
-#     C: Sharpe(8) >= Sharpe(12) in BOTH halves of BOTH universes
-#     All three must hold. Ties hold for the incumbent, deliberately: the burden is
-#     on the challenger, the direction the original test imposed on 8 when 8 was
-#     the challenger. MaxDD, CAGR, volatility and turnover are REPORTED, NOT GATED.
-#
-# THE OUTCOME HAS TWO HALVES AND THEY ARE REPORTED TOGETHER, ALWAYS
-#     A reader who takes only the first sentence must not be able to do so
-#     honestly, so this file never prints one without the other:
-#
-#       1. TOP_N=8 is NOT CONTRADICTED on its pre-registered rule.
-#       2. In the SAME measurement TOP_N=12 had the shallower MaxDD in BOTH
-#          universes, on a dimension the rule does not gate.
-#
-#     The second half is NOT a claim that 12 is better: its Sharpe is lower in
-#     every period and its turnover is far higher. And no drawdown criterion was
-#     pre-registered, so nothing here is a result about drawdown -- it is an
-#     ungated observation, recorded because the rule cannot see it.
-#
-#     NO DRAWDOWN CRITERION IS ADDED. Adding one now would be fitting the rule to
-#     the data, which is exactly what documenting the Sharpe-only asymmetry rather
-#     than fixing it was meant to avoid.
-#
-# THE OUTCOME WORD IS "NOT CONTRADICTED" OR "CONTRADICTED". NEVER "RE-EARNED".
-#     The original test's BUFFER for the 12-arm is not recorded, so this cannot be
-#     shown to be the same contrast, and a pass cannot re-earn that acceptance.
-#
-# WHICH ENGINE, AND WHY IT MATTERS
-#     portfolio.backtest_exposure -- the SHIPPING engine, the same side of the
-#     split as checks.py validate_breadth_live. The two engines differ, so a TOP_N result measured on
-#     checks.backtest would not cover production.
-#
-# CACHES
-#     This suite WRITES NO CACHE. TOP_N changes selection, not scoring, so both arms
-#     read the one production score panel. It is not trusted by path: the universe
-#     and the panel shape are asserted FROM THE FILE, and both arms are proven to
-#     have read an identical panel before any number is reported.
-#
-# SUB-PERIODS ARE RE-RUN, NOT SLICED
-#     Each half is a fresh backtest over the half's dates, intersected with the
-#     backtest window -- the checks.py validate_sizing form, matching how the breadth
-#     suite's T2 measures its halves "independently". backtest_runs.sub_rows() slices
-#     the full curve instead, which carries the boundary portfolio into the second
-#     half. The two answer different questions and this file states which it asks.
-#
-# English only. No verdict string is hardcoded; every criterion outcome is computed
-# from the run that prints it.
+# Does TOP_N=8 still hold against TOP_N=12, BUFFER pinned at 16 in both arms, on
+# portfolio.backtest_exposure? A validation, not a search. Pre-registered rule, all
+# must hold (ties go to the incumbent): Sharpe(8) >= Sharpe(12) on nifty100 and on
+# midcap150 over the full period, and in both halves of both. Halves are fresh
+# runs, not slices. MaxDD, CAGR, volatility and turnover are reported, not gated.
+# The outcome is "NOT CONTRADICTED" or "CONTRADICTED", printed together with the
+# fact that 12 had the shallower MaxDD in both universes. No cache is written.
 
 warnings.filterwarnings("ignore")
 sys.dont_write_bytecode = True
@@ -8470,20 +7665,9 @@ def validate_topn():
     W("  no promotion, no second value, no re-run at a changed criterion -- and")
     W("  that is the whole of the difference.")
     W("=" * 100)
-    # No criterion, gate or number above changed.
-    #
-    # ONLY THE IDENTITY GATE IS GATED, AND DELIBERATELY SO. `per_uni` above holds
-    # whether TOP_N=12 beat TOP_N=8 on the pre-registered Sharpe criterion. That
-    # is a TRIAL OUTCOME -- this file says so itself, "THIS COUNTS AS A TRIAL" --
-    # and a trial that does not come out is a result, not a broken repository.
-    # Exiting non-zero on it would convert a research finding into a runner
-    # failure and would create pressure to re-run it at a changed criterion,
-    # which is the one thing the spec forbids.
-    #
-    # The identity gate is different in kind: it asserts the harness reproduces
-    # the shipped v2 row, and this file already states that its failure "voids
-    # the run rather than producing a result". That is a correctness condition
-    # and it is the one carried into the exit status.
+    # Only the identity gate (the harness reproduces the shipped v2 row) sets the
+    # exit status. The TOP_N comparison is a trial outcome, not a broken
+    # repository, and must not invite a re-run at a changed criterion.
     W("")
     W("  RESULT: PASS -- identity gate held on all "
       f"{len(results)} universe(s): {', '.join(sorted(results))}. "
@@ -8502,57 +7686,14 @@ def _cli_validate_topn():
 # ======================================================================================
 # TOOL: validate_breadth_live
 # ======================================================================================
-# validate_breadth_live -- breadth validation on the LIVE universes.
+#     python checks.py validate_breadth_live --universe=nifty100        # cost only
+#     python checks.py validate_breadth_live --universe=nifty100 --run  # full run
 #
-# Read that first; this module implements it and does not restate its reasoning.
-#
-# WHY THIS IS A NEW FILE AND results/validate_breadth.py IS NOT TOUCHED
-#     validate_breadth.py is the provenance of the 58-stock result. Rewriting it to
-#     take a universe argument would destroy that record. It stays frozen. T1 and T2
-#     below are copied from it verbatim -- same seed sets, same criteria, same
-#     thresholds -- so that this is the SAME test applied to a different universe
-#     rather than a new test that happens to resemble it.
-#
-# THE THREE TESTS
 #     T1  seed robustness   GATED   dSharpe > 0 and dMaxDD > 3 on all three seed sets
 #     T2  sub-period        GATED   dSharpe > 0 in both halves
-#     T3  constant-exposure control  NOT GATED, REPORTED ONLY
-#
-#     T1 AND T2 ARE ASYMMETRIC AND THAT IS INHERITED, NOT CHOSEN. T1 gates on Sharpe
-#     AND drawdown; T2 gates on Sharpe ALONE. A rule that improved Sharpe in both
-#     halves while WORSENING drawdown in one of them would pass T2. The original
-#     suite (validate_breadth.py, written for a retired universe) was written that
-#     way and harmonising it here would be changing the test.
-#
-#     THE dMaxDD > 3 BAR IS UNDERIVED. Nothing in validate_breadth.py derives it and
-#     nothing here does either -- it is a magic constant of the same class as T1's
-#     400-1400 trade range in checks.py validate_sizing. It is copied unchanged to both
-#     universes and is NOT recalibrated per universe.
-#
-# T3 IS REPORTED, NEVER JUDGED
-#     T3 compares breadth against a FIXED exposure equal to breadth's own realised
-#     mean, so the deployment level is neutralised and only the timing differs. It
-#     therefore does NOT test whether breadth's chosen level is a good level, and
-#     the constant is not an independent benchmark -- it is read out of the arm it
-#     is compared against.
-#
-#     T3 was added after v2's numbers were known, so gating on it would be choosing
-#     a criterion with the data in view. It prints differences and nothing else: no
-#     verdict word, no threshold, and never T1's 3-point bar, which belongs to a
-#     different comparison.
-#
-# CACHES ARE NAMESPACED AND THERE IS NO FALLBACK
-#     The caches here are
-#     /tmp/VALBREADTH_{universe}_seed{i}_{key}.csv and NOTHING ELSE IS READ. No
-#     cache written by another script is used, including /tmp/VALSIZE_*. The key is seed_cache_key over checks.py (this gate and the engine_core section), backtest_runs.py,
-#     market_data.py, model.py, settings.py, the
-#     raw panel's content, the universe and the seeds.
-#
-# Reads the panels. Writes the /tmp seed caches, three CSVs into the universe's
-# metrics folder, and one report into diagnostics/.
-#
-#     python3 checks.py validate_breadth_live --universe=nifty100      # cost only
-#     python3 checks.py validate_breadth_live --universe=nifty100 --run  # full run
+#     T3  constant exposure REPORTED ONLY (breadth vs its own mean exposure)
+# The criteria are the original suite's, unchanged (the 3-point bar is underived).
+# Caches: /tmp/VALBREADTH_{universe}_seed{i}_{key}.csv only.
 
 sys.dont_write_bytecode = True
 warnings.filterwarnings("ignore")
@@ -8861,23 +8002,9 @@ def _cli_validate_breadth_live():
 # ======================================================================================
 # TOOL: check_a_close_values
 # ======================================================================================
-#
-# Which column carries the bad value on a close/adj_close disagreement day?
-#
-# It is not symmetric: build_panel selects `close` and ignores `adj_close`, so a
-# bad value in close is IN THE FEATURES AND IN THE RETURNS, while one in adj_close
-# is inert.
-#
-# PRIMARY TEST, DECISIVE, NO EXTERNAL TRUTH REQUIRED
-#     A closing price must lie inside its own session's range: low <= x <= high.
-#     A value outside its own row's bounds is provably bad from the row itself.
-#
-# CORROBORATING TEST, NOT DECISIVE
-#     A single bad price spikes on day d and reverts on d+1. Reversal ratio
-#     -r(d+1)/r(d) near +1 with a large |r(d)| is that signature. A genuine crash
-#     and rebound looks the same, so this never condemns a value on its own.
-#
-# Nothing is corrected.
+# On a close/adj_close disagreement day, which column is bad? Decisive: a close
+# must lie inside its own session's [low, high]. Corroborating only: a spike on
+# day d that reverts on d+1. Nothing is corrected.
 
 warnings.filterwarnings("ignore")
 sys.dont_write_bytecode = True
@@ -9040,56 +8167,15 @@ def _cli_check_a_close_values():
 # ======================================================================================
 # TOOL: check_b_exec_timing
 # ======================================================================================
-#
-# Did every Nautilus fill execute at the NEXT session's open, as the design claims?
-#
-# NOTHING HAS EVER VERIFIED IT AGAINST THE FILL RECORD. This does.
-#
-# THE FILL PRICE IS THE INSTRUMENT. Each fill is tested against FOUR candidates,
-# not one, so that "matches the open" can be distinguished from "matches everything
-# because the tolerance is loose":
-#     (a) that day's OPEN            -- the design
-#     (b) that day's CLOSE           -- same-day close execution
-#     (c) the PREVIOUS session's CLOSE -- signal-day close execution
-#     (d) the PREVIOUS session's OPEN
-#
-# Slippage is applied against the trade and the port rounds the fill price to the
-# paisa, so each candidate is reconstructed with costs.fill_price, the port's own
-# rule, from the port's own rows (nautilus_port.quote_frame), and must equal the fill
-# exactly. Every fill price must also be in whole paise.
-#
-# Nothing is corrected.
+# Did every Nautilus fill execute at the next session's open? Each fill is tested
+# against that day's open, that day's close, the previous close and the previous
+# open, each reconstructed with costs.fill_price from the port's own quotes, and
+# must match exactly; every fill price must be in whole paise. Nothing is corrected.
 
-# Value unchanged at 0.0015. The port and the reconstruction both round to the
-# paisa with costs.fill_price, so a fill at the open matches to the bit.
-# ---------------------------------------------------------------------------
-# WHICH FILL RECORD THIS READS, AND WHY IT HAS TO SAY SO
-# ---------------------------------------------------------------------------
-# THIS READ A PATH NOTHING HAD WRITTEN FOR ELEVEN DAYS. The previous diagnostic
-# was committed at 13:34 THE SAME DAY, from a leftover file that nothing was
-# writing any more -- the warm-tree failure, in its purest form: it passed because
-# the old file had not been cleaned up. Once it was, this died with
-# FileNotFoundError, loudly, and nobody noticed because nobody ran it.
-#
-# WORSE THAN THE PATH: THE OLD FILE HAD NO ARM. One shared fills.csv per universe
-# held whichever arm ran LAST, unlabelled, so the finding could not be attributed
-# to anything. That is what this block fixes -- not just where to read, but the
-# record of WHAT was read.
-#
-# THE SEGMENT COMES FROM THE WRITER'S OWN DEFINITION. nautilus_port.reports_segment() is
-# what builds the directory the port writes into, carrying arm, cadence and
-# profile; re-spelling that rule here would be a second definition that can
-# disagree with the first, which is how the path went stale the first time.
-# Importing nt_run costs about 1.4 s and pulls nautilus_trader; that is the price
-# of having one rule instead of two, and this is a hand-run probe.
-#
-# Until then this read v2 only, on the ground that v2 is the shipping arm, and v1,
-# v3 and v4 sat at sibling paths unread. Every arm's fills come from the same port
-# through the same order path, and every arm has published figures, so each is
-# checked the same way. Each section names its arm, because "whichever ran last" is
-# exactly what made the old numbers unusable. The decision file is the arm's own
-# audit artefact, named by backtest_runs.artefact_tag, the writer's rule (v2
-# unsuffixed, others _v1/_v3/_v4).
+# The fills read are the arm's own nautilus/reports/<universe>/<seg>/fills.csv,
+# with <seg> from nautilus_port.reports_segment (the writer's rule). Every arm is
+# checked, and each section names its arm. The decision file is the arm's audit
+# artefact, named by backtest_runs.artefact_tag.
 
 
 def _decisions(u, arm):
@@ -9217,26 +8303,10 @@ def check_b_exec_timing():
     for uni, arm, f, s, d, lab in CELLS:
         res[f"{uni}/{arm.name}"] = (check_b_exec_timing_run(uni, arm, f, s, d, lab, out.append), f)
         out.append("")
-    # No measurement, candidate rule or printed number above changed.
-    #
-    # THE VERDICT NAMES ITS INPUT, AND THE RUN LOG NAMES ITS mtime, because this file reads
-    # nautilus/reports/<universe>/<seg>/fills.csv, which is GITIGNORED and holds whatever
-    # last wrote it. A run of nt_verify or verify_v34_arms at a non-production tick
-    # regenerates it, so a verdict that did not say which file it read, and when that file
-    # was written, would be reporting on someone else's run under this file's name.
-    #
-    # The file keeps the repository-relative path and the fill count; the write
-    # time goes to stdout, which is the run's log.
-    #
-    # WHAT IS GATED: no fill may execute at a CLOSE rather than an open, every
-    # fill must fall on the panel's trading calendar, and every fill price must be
-    # in whole paise.
-    #
-    # WHAT IS NOT GATED: `not_matching_open`. Three of 1,006 fills differ from the
-    # day's open by 0.01 and this file states no tolerance for that, adjudicates
-    # none, and separately classes near-ties as "a limit of the instrument, not an
-    # exception". Picking a tolerance here would be inventing a pass condition
-    # rather than reading one, so the count is reported and left ungated.
+    # The verdict names the fills file and the log names its mtime, because the
+    # file is gitignored and holds whatever last wrote it. Gated: no fill at a
+    # close, every fill on the calendar, whole paise. Not gated: fills a paisa off
+    # the open (counted and reported; no tolerance is defined).
     bad_u = {u: r for u, (r, _) in res.items()
              if r["at_a_close"] or r["off_calendar"] or r["off_paisa"]}
     out.append("  INPUT READ (gitignored; holds whatever last wrote it):")
@@ -9326,22 +8396,9 @@ def _cli_check_b_exec_timing():
 # ======================================================================================
 # TOOL: leakage_check1_causality
 # ======================================================================================
-# leakage_check1_causality -- no feature reads rows after the day it describes.
-#
-# For every feature in FEATS_V2: compute its value at day t on the real panel;
-# corrupt every row STRICTLY AFTER t; recompute; compare at day t, BIT-EXACT.
-#
-# Any feature whose day-t value moves when only future rows changed is reading
-# forward. Two independent corruptions are applied because one could leave a value
-# unchanged by coincidence:
-#     (a) REPLACE  future rows get a synthetic random walk
-#     (b) SHUFFLE  future rows are permuted in time, per symbol
-#
-# BOTH feature stages are recomputed, because add_market_relative_features derives
-# a market return at PANEL level -- a per-symbol-only test could not see a leak
-# entering through the market series.
-#
-# Reports THE LIST, per feature, not a summary verdict. Nothing is fixed here.
+# For every feature: compute day t on the real panel, corrupt every row after t
+# (replace with a random walk, and separately shuffle in time), recompute both
+# feature stages, and compare day t bit for bit. Reports per feature.
 
 warnings.filterwarnings("ignore")
 sys.dont_write_bytecode = True
@@ -9522,43 +8579,14 @@ def _cli_leakage_check1_causality():
 # ======================================================================================
 # TOOL: leakage_check2_trading_purge
 # ======================================================================================
-# leakage_check2_trading_purge -- no training label ends after the purge limit of
-# the month it trains.
 # ==============================================================================
-#
-# WHAT IS CHECKED
-#
-#     For every month score_monthly would train, the training rows are taken from
-#     model.training_set -- the function score_monthly calls, not a copy of
-#     it -- on the universe's cached raw panel. For each row the date its label
-#     ends (`label_end`, the symbol's own row HORIZON rows ahead) is placed on the
-#     panel's calendar, and
-#
-#         gap = position(first scored session) - position(latest label_end)
-#
-#     in trading sessions. THE GATE IS gap >= PURGE_EMBARGO IN EVERY TRAINED MONTH
-#     ON EVERY GATED UNIVERSE. training_set promises that by construction; this
-#     checks the promise on the real panels.
-#
-#     A second assertion: every training target is a rank within the training
-#     rows of its own date, so it lies in (0, 1]. A target ranked over labels that
-#     had not ended would still lie there, which is why the label-end test above is
-#     the gate and this one only catches a malformed target.
-#
-# The label end date is read from the panel, not derived by adding HORIZON
-# sessions to the training date: a symbol's label is HORIZON of its own rows
-# ahead, so across a gap in its sessions it ends later than the calendar says.
-#
-# MONTHS THE ENGINE SKIPS ARE NOT INVENTED INTO THE COUNT. A month with no
-# qualifying cut, fewer than 5,000 training rows, or nothing scorable never trains;
-# those months are counted and reported as skipped.
-#
-# USAGE
-#
 #     python checks.py leakage_check2_trading_purge
 #
-#     Writes diagnostics/leakage_check2_trading_purge.txt. Exits non-zero if any
-#     trained month on any gated universe has a label ending inside its purge window.
+# For every month score_monthly trains, the rows come from model.training_set on
+# the cached raw panel. Gate: gap = position(first scored session) -
+# position(latest label_end) >= PURGE_EMBARGO in every trained month on every
+# gated universe; label_end is read from the panel. Every target must lie in
+# (0, 1]. Skipped months are counted. Writes diagnostics/leakage_check2_trading_purge.txt.
 
 warnings.filterwarnings("ignore")
 sys.dont_write_bytecode = True
@@ -9687,17 +8715,9 @@ def _cli_leakage_check2_trading_purge():
 # ======================================================================================
 # TOOL: nt_attribution
 # ======================================================================================
-# nt_attribution -- the gap between the reference engine and the Nautilus port.
-#
-# The engine, this copy and the port all size a buy at the close of the decision
-# session t, from the book at that close and the close price with slippage:
-#     q = (book_value(t close) * exposure * 0.98 * weight) // (close(t) * (1 + s))
-# The open of t+1 sets only the fill price, the cash test and the trim.
-#
-# This copy runs on the port's data and scores. Both fill at the open with
-# slippage, rounded to the paisa by costs.fill_price, so the two final equities
-# should agree; the gap printed is what remains. The loop is re-implemented here
-# so the production engine and results/ are untouched.
+# The engine loop re-implemented on the port's data and scores, sizing at the
+# decision close and filling at the open with costs.fill_price, so its final
+# equity should match the port's; the printed gap is what remains.
 
 # Inlined from market_data.precompute so this script does not need lightgbm.
 NT_ATTRIBUTION_VOL_WIN = 60
@@ -9983,33 +9003,13 @@ def _cli_nt_attribution():
 # ======================================================================================
 # TOOL: nt_verify
 # ======================================================================================
-# nt_verify -- one command that reports the true state of the Nautilus port.
+#     python checks.py nt_verify --universe=nifty100 [--arm=v3] [--rebal=3]
+#                    [--dd=20 [--dd-m=5] [--dd-floor=25]] [--capital=5000000]
+#                    [--buy-shortfall=trim|refuse]
 #
-# Runs the port, compares it against the reference engine on three levels, and
-# prints what matches, what does not, and by how much. Nothing here is hardcoded:
-# every number is produced by the run it describes.
-#
-# Run: ./venv/bin/python checks.py nt_verify --universe=nifty100 [--arm=v3] [--rebal=3]
-#                                              [--dd=20 [--dd-m=5] [--dd-floor=25]]
-#                                              [--capital=5000000]
-#
-# --arm=NAME verifies that arm (default v2): the port runs with the arm's mode and
-# sizing, the reference copy (nt_attribution) takes the same, and the reference
-# files are the arm's own audit trail, named by backtest_runs.artefact_tag.
-#
-# --rebal=N at a non-default cadence REPORTS the port-vs-vectorised gap at that
-# cadence and exits 0. It does not gate: the share-level verdict below is the
-# default-cadence certification.
-#
-# --buy-shortfall=trim|refuse picks the buy rule (portfolio.py) for the port,
-# the reference copy and the reference trail's name; the default is
-# settings.BUY_SHORTFALL.
-#
-# THE VERDICT. Both sides size every buy at the decision session's close and price
-# every fill with costs.fill_price, to the paisa. The port and the reference copy
-# must hold the same names and quantities at every rebalance and fill the same
-# orders (name, side, quantity) in every rebalance period: n of n, with no
-# exemption. Any period that differs is unexplained and fails.
+# Runs the port and compares it with the reference copy (nt_attribution) and the
+# arm's audit trail. Verdict: same names and quantities at every rebalance and the
+# same orders in every period, n of n. A non-default --rebal only reports the gap.
 
 # --universe selects the universe from the registry; the reference CSVs, the price
 # panel and the score parquet all follow it. An unknown tag exits with the list of
@@ -10406,23 +9406,12 @@ def _cli_nt_verify():
 # ======================================================================================
 # TOOL: verify_v34_arms
 # ======================================================================================
-# verify_v34_arms -- the V34 correctness gate: nt_verify for all four arms.
+#     python checks.py verify_v34_arms                       # every certified universe
+#     python checks.py verify_v34_arms --universe=midcap150  # one universe
 #
-# Every arm on every certified universe must be VERIFIED at 92 of 92 rebalances
-# (the 92 is the run's own rebalance count). If an arm fails, no performance number
-# may be reported for it. No tolerance: every cell must match exactly.
-#
-# One process drives nt_verify's pieces for all four arms against one panel. Mode
-# and sizing are passed as arguments and both sides record what they applied, so a
-# configuration left over from the previous arm fails instead of passing. Both sides
-# must move together, or a pro-vol arm would be compared against an inverse-vol
-# reference.
-#
-# Writes nothing tracked: each nautilus_port.run() writes orders.csv, fills.csv and
-# positions.csv under the gitignored nautilus/reports/{universe}/{arm}/.
-#
-#     python3 checks.py verify_v34_arms                       # both universes, four arms each
-#     python3 checks.py verify_v34_arms --universe=midcap150  # one universe
+# nt_verify for all four arms on one panel: every arm must verify at every
+# rebalance, or no figure may be reported for it. Both sides record the mode and
+# sizing they applied, so a setting left over from the previous arm fails.
 
 
 def verify_arm(universe, arm, mode, sizing):
@@ -10537,25 +9526,12 @@ def _cli_verify_v34_arms():
 # ======================================================================================
 # TOOL: verify_next_open_execution
 # ======================================================================================
-# verify_next_open_execution -- a synthetic probe of Nautilus's next-open execution.
+#     python checks.py verify_next_open_execution
 #
-# WHAT A PASS SAYS: on five invented bars, with a LatencyModel and an explicit open
-# tick, one market order submitted at a close fills at the next day's open. It does
-# not exercise the production port, which runs with LATENCY_NS = 0 and sends orders
-# at the next open instead (nautilus_port.py nt_run), and it covers no universe. The
-# production fills are checked by checks.py check_b_exec_timing.
-#
-# THE RULE: signal at the CLOSE of day t -> order fills at the OPEN of day t+1.
-# Same-day close execution is a look-ahead and must never happen.
-#
-# Day 4 has OPEN=150 and CLOSE=152. Bars only, no latency, fills at 104.00 (the
-# close of day 3: same-day execution). Bars and latency without an open tick fill
-# at 152.00 (right day, wrong price). Bars, latency and an open tick fill at 150.00.
-# So each trading day is fed as a 09:15 TradeTick at the day's OPEN (orders execute
-# against it) and a 15:30 Bar with the day's OHLC (signals are computed from it),
-# and a LatencyModel stops orders filling inside the bar that created them.
-#
-# Run: python3 checks.py verify_next_open_execution
+# A synthetic probe: on five invented bars, with a LatencyModel and an open tick,
+# an order submitted at a close fills at the next open (150.00, not the same-day
+# 104.00 or the right-day close 152.00). It does not exercise the production port;
+# check_b_exec_timing checks real fills.
 
 
 def _verify_next_open_execution_setup():
@@ -10639,62 +9615,14 @@ def _cli_verify_next_open_execution():
 # ======================================================================================
 # TOOL: lookahead_proof
 # ======================================================================================
-# lookahead_proof -- no decision on or before a cut date T depends on any input after T.
-#
 #     python checks.py lookahead_proof --universe nifty100 --mode static \
 #         --arms v1,v2,v3,v4 --cut 2019-09-30,2022-12-30,2026-03-31
-#     python checks.py lookahead_proof ... --control leak     # must FAIL
-#     python checks.py lookahead_proof ... --control label    # must FAIL
-#     python checks.py lookahead_proof ... --mode pit --control member   # must FAIL
-#     python checks.py lookahead_proof ... --start 2007-09-24   # a non-default backtest start
+#     python checks.py lookahead_proof ... --control leak|label|member   # must FAIL
 #     python checks.py lookahead_proof recompare --work <an earlier work folder>
-#
-# WHAT IT RUNS. It runs in these variants, each in its own process:
-#
-#     full    every input as delivered. Scores every month, as the pipeline does.
-#     cut     every price row dated after T removed, and in pit mode every
-#             membership row with an effective date after T.
-#     noise   every open, high, low, close, adj_close and volume value dated after
-#             T replaced by random positive numbers. Membership is unchanged.
-#     names   pit only: cut, and also every symbol removed that is not a member on
-#             any effective date on or before T and is not in the first list.
-#
-# The NSE index file is not an input to any decision (it is read only for the
-# benchmark rows), so it is not loaded and has nothing to cut.
-#
-# WHAT IS COMPARED, bit for bit: every model score on every date on or before T,
-# decision date or not; and for every decision date on or before T, per arm: the
-# scores on that date; the ranked list, the 8 selected names, the 16
-# kept and the target weights with the exposure (audit "orders", unrounded); the
-# audit ranking and decision rows; and the drawdown-stop and drawdown-limit
-# events dated on or before T, where the arm has them. The fills, holdings and
-# daily valuations dated on or before T are compared too, as one check per arm.
-#
-# THREE THINGS THAT ARE NOT DATA AND ARE THE SAME IN EVERY VARIANT:
-#   1. The cut variant's backtest dates end at T plus the next calendar session
-#      from data/nse_trading_calendar.csv, which carries no data. The engine makes
-#      no order on the last date of its window, so without that session the cut
-#      run would skip the decision on T for a reason that is not look-ahead.
-#   2. The cut and noise variants score only the months whose first session is on
-#      or before T (score_monthly's `through`). A month's model and scores do not
-#      depend on later months.
-#   3. The full variant's results are reused for every cut date of one invocation.
-#
-# NEGATIVE CONTROLS, --control, applied in every variant of the invocation:
-#   leak    rev_1 is computed from the NEXT session's return, a 1-session leak.
-#   label   an older, leaky training rule: rows up to the cut with any label, ranked
-#           once per date over every label. On data with no missing sessions that
-#           rule leaks nothing, so this control also plants a gap: for the first
-#           scorable symbol on the cut of T's month, its rows after that cut up to T
-#           are removed, so its label there ends after T. The same gap with
-#           --control gap and the current rule must PASS.
-#   member  pit only: market_data.member_mask and portfolio.breadth_momentum keep
-#           every row before the first effective date (an older, leaky rule).
-# The full variant of a control scores only through the last cut date.
-#
-# Writes only under --work (default: the system temp folder). Prints PASS or FAIL
-# per decision date and the first difference of each failure. Exits 0 when every
-# comparison passes, 1 otherwise.
+# Variants: full, cut (rows and membership after T removed), noise (prices after T
+# randomised), names (pit: cut plus non-members removed). Every score, ranking,
+# selection, target, audit row, event, fill, holding and valuation on or before T
+# must match bit for bit. Controls plant a known leak and must fail.
 
 PRICE_FIELDS = ("open", "high", "low", "close", "adj_close", "volume")
 TABLES = ("holdings", "summary", "trades", "skipped")
@@ -11198,18 +10126,12 @@ def _cli_lookahead_proof():
 # ======================================================================================
 # TOOL: test_dashboard
 # ======================================================================================
-# test_dashboard -- browser test for dashboard/dashboard.html.
+#     python checks.py test_dashboard           system colour scheme
+#     python checks.py test_dashboard --dark    forced dark mode
 #
-# NEEDS GOOGLE CHROME (or Chromium). It starts Chrome headless and drives the page over
-# the DevTools protocol, using only the Python standard library. Set CHROME to the
-# browser executable if it is not in the default macOS location or on PATH.
-#
-#     python3 checks.py test_dashboard           system colour scheme
-#     python3 checks.py test_dashboard --dark    forced dark mode
-#
-# Opens every view for several runs, clicks, hovers, presses keys, checks phone width,
-# and reports console messages, exceptions and network requests. Exits 1 if any step
-# fails or the page logs an error, 2 if no browser or no page is found.
+# Drives dashboard/dashboard.html in headless Chrome or Chromium over DevTools (set
+# CHROME if not found). Exit 1 if a step fails or the page logs an error, 2 if no
+# browser or page is found.
 
 def find_chrome():
     for c in (os.environ.get("CHROME"),

@@ -146,22 +146,11 @@ def resolve(sym, dt, vol20, first_priced):
 # ======================================================================================
 # TRANSACTION CHARGES (Zerodha, Dhan, Upstox; NSE and BSE)
 # ======================================================================================
-# Indian broker transaction charges
-# Segments: equity (delivery, intraday, futures, options), commodity (futures,
-# options), and currency (futures, options) for Zerodha and Upstox. The core is
-# framework-agnostic; NautilusFeeModel adapts it to NautilusTrader.
-#
-# The regulatory legs (STT/CTT, exchange transaction charges, SEBI turnover fee,
-# stamp duty, GST) are the same for every broker. Only brokerage and DP charges
-# differ. Rates were checked against the brokers' published charge pages
-# (zerodha.com/charges, dhan.co/pricing, upstox.com/brokerage-charges) on the
-# SPEC_LOCK verified_on date.
-#
-# F&O STT is the rate most likely to change at a budget: futures 0.05% and options
-# SPEC_LOCK and rerun the self-test.
-#
-# BSE equity transaction charges depend on the scrip group. 0.00375% is the A/B-group
-# rate; check the group before trusting BSE figures for illiquid scrips.
+# Broker charges for equity, commodity and currency segments; NautilusFeeModel
+# adapts the core to NautilusTrader. Regulatory legs are the same for every
+# broker; only brokerage and DP charges differ. Rates were checked on SPEC_LOCK's
+# verified_on date; when a budget changes one, update SPEC_LOCK and rerun the
+# self-test. The BSE rate 0.00375% is the A/B-group rate.
 # ====================================================================================
 
 # ------------------------------------------------------------------ SPEC_LOCK ----
@@ -554,42 +543,13 @@ def calc_tc(price, qty, side):
 # ======================================================================================
 # CAPITAL-GAINS TAX RULES AND THE TAX LEDGER
 # ======================================================================================
-# Indian capital-gains tax on a realised trade log. The axis is settings.tax; the
-# cash deduction is in portfolio.py. This section computes what is owed and when;
-# it never touches an equity curve. The rules follow section 3 of the tax
-# specification document, with the owner's departures listed below.
-#
-# Strategy and buy&hold are taxed by the same rules (lot matching, holding-period
-# test, rates, regime split, annual exemption). The difference between their bills
-# is the tax cost of turnover. The published `bh` line is a daily-rebalanced
-# equal-weight index with no lots, so it cannot be taxed; a held buy&hold portfolio
-# is a different construction, reported beside it and never substituted for it.
-#
-# Holding period is computed per lot, never assumed: positions survive rebalances
-# through the rank buffer, so some lots do become long-term. max_holding_days lets
-# a check watch for it.
-#
-# Two separate keys, which must not be merged:
-#   rate       keyed on the SALE DATE: old before 2024-07-23, new on or after it.
-#   exemption  keyed on the FINANCIAL YEAR: Rs 1,00,000 for FY < 2024, Rs 1,25,000
-#              for FY >= 2024. A lot sold on 2024-05-30 gets the new exemption and
-#              the old rate.
-#
-# Every financial year gets the full annual exemption, including the partial first
-# and last years of the window; the document does not pro-rate. The last year,
-# which section 3(9) would assess after the window ends, is settled on the window's
-# last session after that day's fills (Ledger.due_on, liability_schedule). That
-# settlement date is the owner's decision; the document is silent on it.
-#
-# A taxed run pays less than its own untaxed trade log implies, because each
-# deduction shrinks later positions. Only the taxed run's figure may appear in
-# FY_TAX_STATEMENT; it is what the portfolio paid and it reconciles with FY_EQUITY.
-#
-# Charges are not deducted from the gain (section 3(C), treatment (ii)): the gain is
-# the price difference only. This overstates the tax, so it cannot flatter the
-# strategy. Not modelled: surcharge, s.112A grandfathering, the basic exemption
-# limit, advance-tax timing. The portfolio is treated as a standalone taxpayer,
-# though the exemption is really per person.
+# Computes what is owed and when; portfolio.py deducts the cash. Strategy and
+# buy&hold are taxed by the same rules. The rate is keyed on the SALE DATE (new
+# rate from 2024-07-23); the exemption on the FINANCIAL YEAR (Rs 1,25,000 from
+# FY 2024, Rs 1,00,000 before), so the two must not be merged. Every year gets the
+# full exemption; the last is settled on the window's last session. Charges are
+# not deducted from the gain (overstates tax). Not modelled: surcharge,
+# grandfathering, the basic exemption, advance-tax timing.
 
 # ---------------------------------------------------------------------------
 # SECTION 3, ITEMS 1-8. Every constant below is the document's, not a default.
@@ -597,20 +557,14 @@ def calc_tc(price, qty, side):
 CGT_REGIME_CHANGE = pd.Timestamp("2024-07-23")   # item 8, the transfer-date cut
 
 # ---------------------------------------------------------------------------
-# The owner's rules where the document departs from the Income-tax Act for listed
-# equity under s.111A/112A:
-#   holding period  long-term only when held MORE THAN TWELVE CALENDAR MONTHS
-#                   (sale date after the buy date plus 12 months), not a day
-#                   count; the document's `held_days >= 365` is retired.
+# Rules for listed equity (s.111A/112A) as applied here:
+#   holding period  long-term only when held MORE THAN TWELVE CALENDAR MONTHS.
 #   within a year   a net short-term loss is set off against long-term gains.
-#   carry-forward   a net short-term loss carries forward up to 8 financial
-#                   years against later short- and long-term gains; a net
-#                   long-term loss up to 8 years against later long-term gains
-#                   only; oldest loss first; set off before the LTCG exemption.
-#   cess            4% health and education cess on the tax.
-# STILL LEFT OUT: surcharge (it depends on the person's total income), the basic
-# exemption limit, advance-tax instalment timing; the timely return filing that
-# carry-forward requires is assumed.
+#   carry-forward   net short-term loss: 8 years against later short- and
+#                   long-term gains; net long-term loss: 8 years against later
+#                   long-term gains only; oldest first; before the exemption.
+#   cess            4% on the tax.
+# Timely return filing, which carry-forward requires, is assumed.
 # ---------------------------------------------------------------------------
 LTCG_HOLD_MONTHS = 12
 CARRY_FORWARD_YEARS = 8
@@ -1002,29 +956,10 @@ class Ledger:
 # ======================================================================================
 # PARTICIPATION CAP AND PROFILE NOTICES
 # ======================================================================================
-# What the execution-realism profile (settings.profile_axis) does to a run: the
-# participation cap, the cap keywords for backtest_exposure, and the notices a
-# non-research run carries.
-#
-#     research   participation_cap = None   (the default; reproduces the published
-#                                            history and is what every gate compares)
-#     tradeable  participation_cap = 1.00
-#
-# The cap is opt-in because it changes the strategy being measured, unlike the row
-# rule in reports.py, which removes fills at prices that did not trade. It is passed
-# to backtest_exposure as an argument, never set as a module global, so it cannot
-# leak into a later in-process step.
-#
-# A buy is capped at `participation_cap` x the symbol's prior-20-session median
-# volume. The remainder stays in cash: it is not reallocated to the next name (that
-# would change selection) and not carried to the next session (the engine has no
-# order state).
-#
-# The tradeable profile is not a cost-only transform of the research run; it changes
-# which trades happen. Shrinking an early oversized order frees cash for names
-# further down the score-ordered buy loop, and it can also bring an order the
-# research run refused for cash inside the budget. Capping can therefore raise the
-# number of names held and the return of a cell.
+# research: no cap (default; what every gate compares). tradeable: a buy is capped
+# at 1.00 x the symbol's prior-20-session median volume; the remainder stays in
+# cash. The cap is an argument to backtest_exposure, never a module global. It
+# changes which trades happen: a smaller early order frees cash for later names.
 
 def participation_cap():
     """The cap as a fraction of prior-20-session median volume, or None.
@@ -1170,31 +1105,12 @@ def gate_status():
 # ======================================================================================
 # CAPACITY
 # ======================================================================================
-# Can the universe absorb the orders a run sent? Measured after a run from its own
-# artefacts and the universe's raw price files; it changes no results file. run.py
-# prints it into run.log and RUN.txt, and dashboard.py puts it in each run's
-# "capacity" block.
-#
-#     order % ADV   each buy fill's value (qty x fill price) as a percent of the
-#                   stock's average traded value (close x volume) over the 20
-#                   sessions before the fill, from the raw price files, counting
-#                   NSE rows only (exchange == NSE) and averaging over the NSE rows
-#                   inside those 20 sessions
-#     not measurable  a buy fill with no NSE row in its 20 sessions; never estimated,
-#                   counted and shown as a number and a share of the buy fills
-#     unfilled cap  the buy value the participation cap left unfilled, as a percent of
-#                   the buy value wanted: for each "participation cap" BUY row of
-#                   daily_skipped, (wanted - capped) shares at that day's close, over
-#                   that plus every buy fill's value
-#
-# NSE rows only because the supplier's price files mix NSE and BSE rows, and a BSE
-# row's volume is BSE's alone. The engine, the participation cap and the model
-# features still read every row.
-#
-# A WARNING is given when any threshold below is passed. They say when the run's
-# fills are large next to what the stock trades, which no profile prices in full: the
-# research profile has no cap and no impact, and the tradeable profile's cap allows a
-# whole day's median volume at impact k 0.
+# Measured after a run from its own artefacts; changes no results file. order %
+# ADV is each buy fill's value over the stock's average traded value (close x
+# volume) in the 20 sessions before, NSE rows only (BSE volume is BSE's alone);
+# a fill with no NSE row is counted as not measurable, never estimated. unfilled
+# cap is the buy value the cap left unfilled. A WARNING is printed past a
+# threshold below.
 
 P95_PCT_ADV = 10.0         # 95th-percentile buy fill, percent of 20-day average traded value
 MAX_PCT_ADV = 25.0         # any single buy fill

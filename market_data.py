@@ -32,16 +32,12 @@ from settings import PROJECT_ROOT, list_dir
 # ======================================================================================
 
 # ============================================================================
-# CENTRAL DATE HANDLING -- read every raw data file through this.
-# Whatever the format (ISO / M-D-Y / D-M-Y / D-Mon-Y), it is auto-detected and
-# converted to datetime. For a new data source, use read_price_csv() and nothing
-# else needs to change.
-#
-# Detection is driven by evidence, not by guessing:
+# CENTRAL DATE HANDLING -- read every raw data file through read_price_csv().
+# The date format is detected from the data:
 #   a value above 12 in slot 1  -> that slot is the DAY  -> dayfirst=True
 #   a value above 12 in slot 2  -> that slot is the DAY  -> dayfirst=False
-#   above 12 in both slots      -> corrupt or mixed -> raise (never fail silently)
-#   never above 12 anywhere     -> genuinely ambiguous -> warn and assume DD-MM
+#   above 12 in both slots      -> corrupt or mixed -> raise
+#   never above 12 anywhere     -> ambiguous -> warn and assume DD-MM
 # ============================================================================
 
 
@@ -82,18 +78,10 @@ def smart_parse_dates(s, source=""):
 # ---------------------------------------------------------------------------
 # THE ONE READER FOR TABULAR DATA, AND THE ONE WRITER FOR PANELS
 # ---------------------------------------------------------------------------
-# 2.3.3: pandas' default read_csv float parser returns different last bits for
-# the SAME bytes on macOS and on Linux (over a million cells of midcap50's raw
-# panel), and on either platform it does not return the values the file was
-# written from. float_precision="round_trip" is exact and identical on all
-# three. A second checkout on another OS therefore read different scores from
-# the same score panel. Every read of a CSV in this repository goes through
-# read_table(); csv_reader_check.py fails on any pandas.read_csv call anywhere
-# else.
-#
-# THE PANELS ARE PARQUET, not CSV: a binary column store round-trips float64
-# exactly with no parsing at all. read_table() dispatches on the suffix, so a
-# caller does not need to know which format a file is.
+# pandas' default CSV float parser gives different last bits on macOS and Linux;
+# float_precision="round_trip" is exact on both. Every CSV read goes through
+# read_table() (a check fails on any other pandas.read_csv call). Panels are
+# Parquet, which round-trips float64 exactly; read_table() dispatches on suffix.
 _PARQUET_KW = {"parse_dates", "usecols", "columns", "nrows"}
 
 
@@ -137,28 +125,11 @@ def read_price_csv(path, date_col="date", **kw):
 # ======================================================================================
 # PLATFORM-IDENTICAL VARIANCE.
 # ======================================================================================
-# numerics -- variance and standard deviation that give the same bits on every
-# platform this project is run on.
-#
-# WHY THIS EXISTS.
-#
-#     pandas Series/DataFrame.rolling(w).std() and .var()   differ on amd64
-#     pandas groupby(...).transform("var") and ("std")      differ on macOS
-#     a two-pass variance built from pandas groupby sums    differs on amd64
-#     numpy nanvar along an axis                            identical on all three
-#     the two-pass sliding-window variance below            identical on all three
-#
-# pandas' compiled variance loops update a running sum of squares with a multiply
-# and an add; whether the compiler fuses those into one rounding differs between
-# the builds, which is the likely cause (not proven). numpy's nanvar and the
-# function below compute the mean, then the deviations, then the sum of their
-# squares, as separate array operations, and no fusion can happen across them.
-#
-# SEMANTICS MATCH pandas' defaults: sample variance (ddof=1), NaN ignored inside
-# a window, NaN where fewer than max(min_periods, 2) values are present,
-# min_periods defaulting to the window. The values are not bit-identical to the
-# pandas methods -- the order of operations differs -- which is why every
-# published figure was rebuilt when this module was adopted.
+# pandas' rolling and groupby variance give different bits on amd64 and macOS.
+# These functions compute the mean, the deviations and the sum of squares as
+# separate array operations, which gives the same bits everywhere. Semantics
+# match pandas: ddof=1, NaN ignored inside a window, NaN where fewer than
+# max(min_periods, 2) values, min_periods defaulting to the window.
 
 
 def _rolling_var_1d(x, window, min_periods):
@@ -238,25 +209,12 @@ def group_mean_std(values, groups):
 # ======================================================================================
 # FEATURES.
 # ======================================================================================
-# features_v2 -- Feature set v2: breaking the dependence on momentum
+# Five factor families, so the signal does not rest on momentum alone: momentum,
+# reversal, volatility/risk (idio vol, beta, downside vol), liquidity/volume
+# (Amihud, turnover, vol-price divergence) and quality of trend (consistency,
+# path smoothness). Everything is causal; the market for beta and idio vol is the
+# equal-weight universe built from past prices.
 # =====================================================================
-# The model rested on a single factor, and when momentum broke down in 2022 and
-# 2025 the IC went negative and the strategy died with it.
-#
-# Fix: five distinct factor families. Each measures something different, so when one
-# family fails the others can carry the signal.
-#
-#   A) MOMENTUM (kept, but reduced)          -- trend continuation
-#   B) REVERSAL                              -- short-term overreaction snap-back
-#   C) VOLATILITY / RISK                     -- idio vol, beta, downside vol
-#   D) LIQUIDITY / VOLUME                    -- Amihud illiquidity, turnover, vol-price divergence
-#   E) QUALITY OF TREND                      -- consistency, path smoothness
-#
-# Everything is causal: only data up to time t, no lookahead anywhere.
-# Beta and idiosyncratic vol are measured against the market, where the market is the
-# equal-weight universe built from past prices only -- no external index is used.
-#
-# This file is only the feature builder. The engine imports it.
 
 
 FEATS_V2 = [
@@ -275,22 +233,12 @@ FEATS_V2 = [
 ]
 
 
-# Daily-return bounds beyond which a move is treated as a DATA ARTEFACT, not a
-# price move. Measured on a retired universe: 32 returns across 10 symbols exceed these, and
-# 29 of the 32 fall on the 1st to 3rd of a month -- the signature of a series
-# stitched across sources or frequencies, not of clean corporate actions.
-#
-# No split ratio is inferred. Without corporate-action data that would be
-# guesswork, and a wrong ratio is worse than a gap. The return is set to NaN and
-# the existing NaN handling takes over: vol_20, downside_vol_60, beta_60 and
-# idio_vol_60 all go NaN across their windows, so dropna(subset=FEATS_V2) removes
-# the contaminated rows outright.
-#
-# LIMITATION, STATED RATHER THAN HIDDEN: features built directly from `close`
-# (mom_20, mom_120, mom_12_1, dist_high_252, path_smooth_60) still span the price
-# level shift on rows far enough away to survive the drop. Only return-based
-# features are fully protected. Repairing the level needs the corporate-action
-# data this project does not have.
+# Daily returns beyond these bounds are treated as data artefacts (series
+# stitched across sources), not price moves. No split ratio is inferred; the
+# return is set to NaN, which voids the return-based features over their windows
+# so those rows drop out. Features built directly from close (mom_*,
+# dist_high_252, path_smooth_60) can still span the level shift; fixing that
+# needs corporate-action data.
 EXTREME_RET_HI = 0.55
 
 
@@ -384,29 +332,10 @@ def add_market_relative_features(panel, member_col=None):
     mkt = _in.groupby("date")["ret_1d"].mean().rename("mkt_ret")
     panel = panel.merge(mkt, on="date", how="left")
 
-    # beta = cov(y, x) / var(x) over 60d; idio_vol = std(y - beta*x) over 60d
-    #
-    # THE 60-DAY WINDOW RUNS OVER EACH SYMBOL'S OWN TRADING DATES, NOT THE UNION.
-    #     An earlier version rolled over a wide pivot indexed by the UNION of every
-    #     symbol's dates. On that index a symbol is NaN on any day it did not trade,
-    #     and pandas' rolling(60) needs 60 non-NaN observations, so a single missing
-    #     day voided that symbol's next 60 windows.
-    #
-    #     Harmless on the two retired universes, where essentially every name traded
-    #     every day. Fatal on MidCap150, where median per-symbol coverage of the union
-    #     index is 70.6%: beta_60 survived on 42.1% of rows and idio_vol_60 on
-    #     35.7%, against 93.8-100% for the other fifteen features. Since the panel
-    #     drops any row with a NaN feature, only 32.9% of rows survived, and the
-    #     symbols that fell out were forward-filled to a flat price -- giving them
-    #     exactly zero momentum, which silently pushed breadth from 0.550 to 0.202.
-    #
-    #     Computing per symbol removes the coupling: a gap in one name can no longer
-    #     void windows in that name, and never could in any other. Where a symbol
-    #     trades every union date the two are arithmetically identical, which is why
-    #     a retired universe was the control for this change.
-    #
-    # The formulas, the window and the ddof convention below are unchanged. Only the
-    # index the window runs over is different.
+    # beta = cov(y, x) / var(x) over 60d; idio_vol = std(y - beta*x) over 60d.
+    # The window runs over each symbol's own trading dates, not the union of all
+    # symbols' dates: on the union index one missing day voids the next 60
+    # windows for that symbol.
     W = 60
     y = panel.pivot(index="date", columns="symbol", values="ret_1d")
     x = mkt.reindex(y.index)
@@ -463,49 +392,10 @@ def cross_sectional_normalize(panel, feats):
 # ---------------------------------------------------------------------------
 # THE CANONICAL PRICE COLUMN -- adj_close, repaired, applied at the load boundary
 # ---------------------------------------------------------------------------
-# adj_close IS THE PRICE. close is the fallback and nothing else.
-#
-# WHY THE FALLBACK EXISTS AND WHY IT IS NOT AN INTERPOLATION
-#     adj_close is unusable on exactly 219 rows in three symbols: VEDL (170 rows,
-#     2003, nifty100_benchmark), ASHOKLEY (41 rows, 2003, MidCap150/clean) and
-#     MAZDOCK (8 rows, 2017-12 to 2018-07, nifty100_benchmark). On 216 of those it
-#     is 0.00; on all 219 it sits outside its own session's [low, high], which is
-#     provably wrong from the row alone. Those rows take `close`.
-#
-#     Nothing is interpolated, carried forward, or reconstructed from an inferred
-#     ratio. A repaired price that LOOKS continuous is worse than an honest one:
-#     it would hide the defect from every downstream check instead of surfacing it.
-#     Fallback to close, or nothing.
-#
-# THE WHOLE BAR MOVES TOGETHER, NOT JUST THE CLOSE
-#     `open` has no adjusted counterpart in the source data, and op is the FILL
-#     PRICE for every buy and every sell (portfolio.py) while px is what
-#     the book is VALUED at. Leaving open on the raw basis while close moves to the
-#     adjusted one puts the fill and the valuation on two different bases, and the
-#     same-day open->close return is then wrong by exactly (ratio - 1) on every
-#     affected row -- measured across midcap150 and nifty100: 5,974 rows in full history,
-#     1,907 inside the backtest window, median |ratio-1| 2.18%, p95 10.5%,
-#     max 150.3%. That is a manufactured P&L on any name filled that morning.
-#
-#     So open is scaled by the SAME per-row ratio, and so are high and low.
-#     Scaling open alone would leave it outside its own [low, high] on 275 rows --
-#     re-creating, in the traded column, precisely the defect the fallback above
-#     exists to remove. high and low are loaded but consumed by nothing today
-#     (no feature and no backtest reads them), so scaling them is numerically
-#     inert; it is done anyway so the bar stays internally consistent for whoever
-#     reads it next. Raw `open` lies inside its own [low, high] on 1,546,393 of
-#     1,546,394 rows across all four universes, so a positive per-row scale
-#     preserves that containment exactly.
-#
-# WHERE THE RATIO IS 1, THE ROW IS UNTOUCHED, BIT FOR BIT
-#     ratio = price / close, and price == close on every fallback row and on every
-#     row where the two columns already agree. Multiplying by a literal 1.0 is
-#     exact in IEEE-754.
-#
-# THE COUNT IS LOGGED AT RUN TIME
-#     A data refresh that quietly increased the number of unusable adj_close rows
-#     would otherwise be absorbed in silence. build_panel prints the total and the
-#     per-symbol breakdown, so an increase shows up in the run log.
+# adj_close is the price. Where it is provably wrong (outside its own session's
+# [low, high]) the row takes close; nothing is interpolated. open, high and low
+# are scaled by the same per-row ratio so fill and valuation share one basis;
+# ratio 1 leaves the row unchanged. build_panel logs the fallback count.
 PRICE_COLS = ["date", "open", "high", "low", "close", "adj_close", "volume"]
 
 
@@ -766,48 +656,16 @@ def build_panel(horizon, data_dir, pin_scorable=None):
     p["member"] = member_mask(p, MEMBERSHIP)
     p = add_market_relative_features(p, member_col="member")
 
-    # PRICES ARE NO LONGER FILTERED BY FEATURE AVAILABILITY.
-    #     This used to be `p = p.dropna(subset=FEATS_V2)`, and every consumer then
-    #     built its price panel from the survivors:
-    #         px = p.pivot_table(index=date, columns=symbol, values=close).ffill()
-    #     So a day on which beta_60 happened to be NaN lost its PRICE as well, and
-    #     ffill bridged the hole -- compressing every skipped day of real price
-    #     movement into a single manufactured return when the symbol reappeared.
-    #
-    #     That is where the recurring `span=61, skipped=60` signature came from:
-    #     exactly the 60 rows beta_60 and idio_vol_60 need to respawn after any
-    #     interruption. It is also why the cached panel held 6,322 dates where the
-    #     raw CSV panel holds 6,574.
-    #
-    #     Measured consequences before this change: PATANJALI showed +24,772.7% in
-    #     one panel day against a raw return of -5.0% with 126 of its own trading
-    #     days skipped; LICI's genuine -50.6% was relocated three months and
-    #     amplified to -54.1%; CGPOWER showed +179.0% with no artefact filter
-    #     involved at all. On MidCap150, eight manufactured returns sat next to a
-    #     held or top-8 position.
-    #
-    # THE TWO PANELS ARE NOW SEPARATE, which is what they always should have been:
-    #     price   -- every row with a valid open/close, so px and op are real and
-    #                ffill only ever bridges a symbol's genuine non-trading days.
-    #     score   -- only rows whose 17 features are all present, flagged by
-    #                `scorable`. A symbol with missing features simply has no score
-    #                that day and cannot be ranked, which is correct, while its
-    #                price stays real for valuation, execution, momentum and
-    #                buy&hold.
+    # The price panel and the score panel are separate. Price keeps every row
+    # with a valid open/close, so ffill only bridges genuine non-trading days.
+    # Score uses only rows whose features are all present (`scorable`). Dropping
+    # price rows for a missing feature would make ffill compress real moves into
+    # one manufactured return.
     scorable = p[FEATS_V2].notna().all(axis=1)
 
-    # MEASUREMENT HOOK, INERT BY DEFAULT. `pin_scorable` is a set of (date,
-    # symbol) pairs; when given, a row is scorable only if it is ALSO in that
-    # set.
-    #
-    # IT IS APPLIED HERE, BEFORE THE Z-SCORE, AND THAT IS THE WHOLE REASON IT IS
-    # A PARAMETER RATHER THAN A POST-HOC EDIT. The cross-sectional normalisation
-    # two lines below takes its peer group from `scorable`, so a mask pinned
-    # AFTER build_panel would leave every incumbent name already z-scored against
-    # the wider perturbed peer group -- it would test the selection channel while
-    # silently leaving the larger one in.
-    #
-    # None is identity: no caller that omits it can behave differently.
+    # Measurement hook, inert by default: pin_scorable is a set of (date, symbol)
+    # pairs, and a row stays scorable only if it is also in the set. Applied before
+    # the z-score, because the normalisation's peer group is `scorable`.
     if pin_scorable is not None:
         _pin = pd.Series(
             list(zip(p["date"], p["symbol"])), index=p.index).isin(pin_scorable)
@@ -858,33 +716,13 @@ def precompute(px, vol_win=VOL_WIN):
 # ======================================================================================
 # POINT-IN-TIME MEMBERSHIP.
 # ======================================================================================
-# Static runs use today's index members backfilled over the window (survivorship
-# bias: names dropped or delisted during the window are absent). Pit runs use the
-# membership in force on each date, from the supplier's membership files.
-#
-# SURVIVORSHIP_MODE  "static" (default) or "pit"; set per run with set_mode().
-#
-# load() validates the file and raises on failure rather than warning: anchors such
-# as RELIANCE must be present and inclusions/exclusions must agree with the symbols
-# lists. Pit runs are the exception, by the owner's decision: every supplier file
-# fails validate(), so run.py --survivorship pit loads them with allow_invalid=True
-# and writes the verdict, the residual-survivorship warning and LOOKAHEAD_NOTE into
-# every pit run's log, RUN.txt and params JSON (pit_record). Quote a pit figure with
-# that verdict.
-#
-# A name leaving the index is sold at the open of the first session on or after the
-# effective date of the first row that does not list it (EXIT_POLICY "forced", the
-# default; "buffer" leaves it to the normal buffer rule, for comparison only).
-#
-# File format, one row per reconstitution date:
-#
-#     effective_date,symbols,inclusions,exclusions
-#     2019-03-29,"RELIANCE,TCS,INFY,...","ABC,DEF","XYZ"
-#
-# Only effective_date and symbols are required. Membership is built from the symbols
-# column only, in force from its effective_date until the next row; inclusions and
-# exclusions are only cross-checked by validate(). checks.py test_survivorship
-# exercises validate(), Membership.members_on() and residual_survivorship().
+# Static runs use today's members over the whole window (survivorship bias); pit
+# runs use the membership in force on each date (SURVIVORSHIP_MODE, set_mode()).
+# Every supplier file fails validate(), so pit runs load with allow_invalid=True
+# and record the verdict in each run's log, RUN.txt and params (pit_record). A
+# name leaving the index is sold at the first open on or after the date that drops
+# it. File: effective_date,symbols[,inclusions,exclusions], one row per
+# reconstitution; membership comes from symbols only.
 
 # ---------------------------------------------------------------------------
 # switches
@@ -1129,28 +967,11 @@ def validate(path, index_name: str = "nifty100", price_dir=None,
             "symbols column alone and cannot be cross-checked.")
 
     # --- 4b. cumulative-list detection -------------------------------------
-    # A membership list is a snapshot, not a running total. If each row is a
-    # superset of the one before, the generating script accumulated names instead
-    # of removing exclusions -- the second real file supplied to this project did
-    # exactly that, reaching 854 names for a 100-name index.
-    # AN EARLIER VERSION OF THIS CHECK COUNTED NON-STRICT SUPERSETS AND FIRED ON
-    # LEGITIMATE FILES. Two false positives were measured against it:
-    #   (a) a stable history whose membership barely changes -- consecutive rows are
-    #       IDENTICAL, and a set is a superset of itself, so 9 of 11 transitions
-    #       counted as "cumulative". It reported a file that "grows from 100 to 100
-    #       names" as a running total, which is self-evidently not what it is.
-    #   (b) a genuine index expansion, Nifty 50 -> Nifty 100 partway through the
-    #       history: every transition is a (non-strict) superset, so it fired at
-    #       11 of 11. An index that genuinely widens is not a broken file.
-    #
-    # Three conditions now have to hold together, and they are what actually
-    # distinguishes accumulation from both of those:
-    #   - the list has to GROW substantially end to end (rules out (a));
-    #   - growth has to be SUSTAINED across several separate reconstitutions, not
-    #     one step (rules out (b), which grows exactly once);
-    #   - names must almost never LEAVE. This is the real signature: a snapshot
-    #     history removes roughly as many names as it adds over time, while an
-    #     accumulating script removes almost none.
+    # A membership list is a snapshot. A script that accumulated names instead of
+    # removing exclusions produces lists that only grow. Three conditions must all
+    # hold, so a stable history (identical rows) or a single index expansion does
+    # not fire: substantial growth end to end, growth over several separate
+    # reconstitutions, and names almost never leaving.
     grew = [i for i in range(1, len(lists)) if lists[i - 1] < lists[i]]
     added = sum(len(lists[i] - lists[i - 1]) for i in range(1, len(lists)))
     removed = sum(len(lists[i - 1] - lists[i]) for i in range(1, len(lists)))
@@ -1544,46 +1365,14 @@ def membership_for(u):
 # ======================================================================================
 # TRADABILITY: A NAME TRADES ONLY ON A SESSION WITH A ROW.
 # ======================================================================================
-# tradability -- which (symbol, date) pairs the backtest may transact on.
+# px and op are forward-filled pivots, so a symbol that did not trade still has a
+# price. A name is bought or sold only on a session with a raw row (valid open and
+# close, on the calendar). On other sessions a held name keeps its position at its
+# last close, and a sale waits for the next session with a row.
+# tradeable_on(symbol, dt) looks at dt only, so no decision reads a later row.
 #
-# WHAT THIS EXISTS TO STOP
-#     px and op are pivots with .ffill() applied -- 41 such pivots across 37 files.
-#     A symbol that did not trade on a date still carries a price: the last one it
-#     had. A fill at that price is a fill at a price nobody quoted, and a holding
-#     marked at it is marked at a stale mark.
-#
-#     Measured before this module existed, on MidCap150:
-#       PATANJALI  51 sessions with no raw row, ffill froze it at Rs 1.10, and the
-#                  resumption row is Rs 5.35 -- a +386% single-day return that the
-#                  EXTREME_RET guard flags but that px/op still trade through.
-#       AIIL       73 sessions with no raw row across 44 separate gaps, on a stock
-#                  whose median day is Rs 900,042 of turnover.
-#       HEXT       1,069 sessions -- Hexaware delisted in 2020 and relisted in 2025 --
-#                  and the resumption close is 762.55 against a pre-delisting close
-#                  of 762.55, an exact match across 4.3 years.
-#
-#     NONE of these are visible to the existing guards. They never trip the +-55%
-#     EXTREME_RET scan (AIIL and HEXT move less than that), and they never trip
-#     "no open price (NaN/<=0)" because ffill supplies a price -- that reason fires
-#     ZERO times across every midcap150 and nifty100 trail. Asking whether a RAW ROW EXISTED
-#     is the only thing that finds them.
-#
-# WHY A SEPARATE, PRICE-SIDE FLAG AND NOT bad_ret OR scorable
-#     bad_ret feeds the feature mask and the fwd_ret label; it is return-side.
-#     scorable is deliberately SCORE-side (the panel build in market_data.py) -- the
-#     price/score separation exists because the old `dropna(subset=FEATS_V2)` deleted
-#     PRICES for a feature reason and ffill then bridged the hole, which is where the
-#     +24,772.7% PATANJALI figure came from. Widening scorable would re-introduce
-#     exactly that. This is a third flag and it gates TRANSACTING, not ranking.
-#
-#     A name is traded only on a session that has a row for it: a valid open and
-#     close, on the trading calendar. On any other session nothing in it is bought or
-#     sold. A held name keeps its position, valued at its last close, and a sale due
-#     on such a session waits for the next session with a row, at that session's
-#     open. market_data.tradeable_on(symbol, dt) asks only whether `dt` itself has a
-#     row, so no decision reads a row dated after it.
-#
-# READ-ONLY AGAINST THE RAW DATA. Nothing here changes a price.
+# This is a third flag, separate from bad_ret (return side) and scorable (score
+# side): it gates transacting, not ranking. It changes no price.
 
 
 def sessions_with_row(data_dir, cal):
@@ -1640,19 +1429,10 @@ def median_volume(data_dir, cal, lo=None, hi=None, win=20):
 # ---------------------------------------------------------------------------
 # STUCK POSITIONS.
 # ---------------------------------------------------------------------------
-#
-# Under the row rule (market_data.py) a name is sold only on a session with a row.
-# That value is an assumption: the repository does not record why such a file ends.
-#
-# For every cell that still holds such a name on its last session, this reports the
-# shares and the value they are held at, and the end equity, CAGR and maximum
-# drawdown if the position were valued at zero from the first session after its last
-# row. It is arithmetic on the cell's own daily_holdings and daily_summary files,
-# with the CAGR and drawdown formulas of backtest_runs.metrics; nothing is rerun. Tax
-# already charged is left as it is: the zero valuation changes no realised gain.
-#
-# run.py prints these lines in the run log and writes them to RUN.txt. A cell with no
-# such holding gets no line, so every other RUN.txt is unchanged.
+# A name whose file ends while held is never sold. For each cell still holding
+# one on its last session, this reports the position and the end equity, CAGR and
+# max drawdown if it were valued at zero after its last row, from the cell's own
+# daily files; nothing is rerun. run.py writes the lines to the log and RUN.txt.
 
 def last_rows(u):
     """{symbol: its last session with a row} for universe `u`."""
@@ -1661,27 +1441,12 @@ def last_rows(u):
 
 
 # ---------------------------------------------------------------------------
-# TRADEABILITY -- the third, PRICE-SIDE flag. See market_data.py.
+# TRADEABILITY -- the price-side flag
 # ---------------------------------------------------------------------------
-# {symbol: frozenset(sessions with a row)}, or None for "no rule". Held here, next
-# to MEMBERSHIP, for the same reason and read the same way:
-# portfolio.backtest_exposure consults it directly rather than taking it as an
-# argument, so all 25 of its call sites inherit the rule without a signature
-# change. Threading a parameter through 25 sites is how a rule ends up applied in
-# four places and absent in twenty-one.
-#
-# A name is traded only on a session with a row for it. tradeable_on(symbol, dt)
-# answers that for `dt` alone, so no decision on day i reads a row dated after day
-# i.
-#
-# THE LEAK THIS GUARDS AGAINST. module_state.py records the hazard: a module global
-# set by one in-process step and never restored silently changes every later step.
-# rebal_cadence_sweep.py did exactly that with test_exposure.REBAL, which is why
-# cadence is a parameter and not a global. Tradeability is different in kind -- it
-# is a property of a UNIVERSE's raw data, stable for the whole run, like MEMBERSHIP
-# -- but the leak is still real: midcap150's sets left in place while nifty100 runs
-# would block every nifty100 name, or worse, share a ticker. So the tag is stored
-# beside the sets.
+# {symbol: frozenset(sessions with a row)}, or None for no rule. A module global,
+# like MEMBERSHIP, so every backtest_exposure call site gets the rule without a
+# signature change. It belongs to one universe's data, so the tag is stored beside
+# it and a stale set from another universe is detected.
 TRADEABLE = None
 
 

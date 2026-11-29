@@ -1,30 +1,22 @@
 # predictive-engine
 
-A backtest of a cross-sectional equity ranking strategy on Indian stocks (NSE).
-Every 20 trading days a LightGBM model ranks a universe, the strategy holds the
-top 8 names, and orders fill at the next open with Zerodha delivery charges,
-slippage and, optionally, Indian capital-gains tax. A port of the execution path
-to NautilusTrader checks the engine's bookkeeping. These are backtests, not live
-or paper trading.
+A backtest of a stock-ranking strategy on Indian equities (NSE). Every 20 trading
+days a LightGBM model ranks a universe, the strategy holds the top 8 names, and
+orders fill at the next open with Zerodha delivery charges, slippage and,
+optionally, capital-gains tax. A NautilusTrader port of the execution path checks
+the engine's bookkeeping. These are backtests, not live or paper trading.
 
 ## What it does
 
 - **Universes:** `nifty50`, `nifty100`, `nifty200`, `nifty500`, `midcap50`,
-  `midcap100`, `midcap150`, `smallcap250`, `microcap250`, and three market-cap
-  buckets, `mcap1500to5000`, `mcap5001to10000`, `mcapover10000`.
-- **Model:** LightGBM regressor (`n_estimators=400`, `learning_rate=0.03`,
-  `max_depth=6`, `num_leaves=48`, `subsample=0.8`, `colsample_bytree=0.8`,
-  `min_child_samples=100`), ten seeds averaged, retrained monthly on an expanding
-  window. The target is the 20-session forward return, ranked per date.
-- **Features:** 17, defined as `FEATS_V2` in `market_data.py`: momentum
-  (`mom_20`, `mom_120`, `mom_12_1`), reversal (`rev_5`, `rev_1`), volatility and
-  risk (`vol_20`, `vol_ratio`, `idio_vol_60`, `beta_60`, `downside_vol_60`),
-  liquidity (`amihud_20`, `turnover_z`, `vol_price_div`), trend quality
-  (`trend_consistency_20`, `path_smooth_60`, `dist_high_252`) and `rsi_14`. Each
-  is z-scored across the names of its date (in pit runs, the index members on
-  that date).
-- **Portfolio:** the top 8 names are bought; a held name is sold when it falls
-  out of the top 16. Four arms:
+  `midcap100`, `midcap150`, `smallcap250`, `microcap250`, and the market-cap
+  buckets `mcap1500to5000`, `mcap5001to10000`, `mcapover10000`.
+- **Model:** a LightGBM regressor, ten seeds averaged, retrained monthly on an
+  expanding window. The target is the 20-session forward return, ranked per date.
+  The 17 features (`FEATS_V2` in `market_data.py`) cover momentum, reversal,
+  volatility, liquidity and trend quality, each z-scored across the names of its
+  date.
+- **Portfolio:** buy the top 8; sell a held name when it leaves the top 16.
 
   | arm | sizing | exposure |
   |---|---|---|
@@ -33,27 +25,24 @@ or paper trading.
   | v3 | proportional to volatility | 100% invested |
   | v4 | proportional to volatility | scaled by breadth |
 
-  v5 and v6 (v1 and v3 with a 20% drawdown stop) run only when named; they were
-  tested and rejected.
-- **Execution:** decisions at the close, fills at the next open. A buy's quantity
-  is set from the decision close: book value x exposure x 0.98 x weight, divided
-  by the close x (1 + slippage). The fill price is the open x (1 +/- 0.15%
-  slippage), rounded to the paisa. A buy that cash cannot fully cover is trimmed
-  to what fits if that is at least half the wanted quantity, else refused. A name
-  trades only on a session with a price row. Idle cash earns nothing.
+  v5 and v6 (v1 and v3 with a 20% drawdown stop) were rejected and run only when
+  named.
+- **Execution:** decide at the close, fill at the next open at open x (1 +/- 0.15%),
+  rounded to the paisa. Quantity = book value x exposure x 0.98 x weight / (close x
+  1.0015). A buy cash cannot cover is cut to what fits, or refused if that is under
+  half. A name trades only on a session with a price row. Idle cash earns nothing.
 
 ## Install
 
-Python 3.12 (3.12.13 reproduces the results) and the price data, which is not in
-git: ask the repository owner for a copy and put it under `data/raw/` (see "Price
-data"). Create the venv on an internal disk: macOS `._` files on exFAT or FAT
-drives break installed packages.
+You need Python 3.12 and the price data, which is not in git (ask the owner and put
+it under `data/raw/`). Create the venv on an internal disk; macOS `._` files on
+exFAT or FAT drives break installed packages.
 
 ```bash
 python3.12 -m venv venv
 ./venv/bin/python -m pip install -r requirements.txt -c installed_versions.txt
-./venv/bin/python checks.py check_data          # static price files against data/RAW_DATA_SHA256.txt
-./venv/bin/python checks.py check_data --pit    # pit price and membership files
+./venv/bin/python checks.py check_data          # static price files
+./venv/bin/python checks.py check_data --pit    # point-in-time price and membership files
 ```
 
 ## Run
@@ -64,30 +53,22 @@ python3.12 -m venv venv
 ./venv/bin/python run.py --universe all --arm all                  # everything
 ./venv/bin/python run.py --list                                    # print the plan only
 ./venv/bin/python run.py --report readme_tax_tables                # rewrite the tables below
-./venv/bin/python checks.py                                        # every check
+./venv/bin/python checks.py                                        # every check (about 47 min)
 ./venv/bin/python checks.py --slow                                 # also the checks that refit the model
 ./venv/bin/python checks.py nt_verify --universe=nifty100 --arm=v2 # one check
 ./venv/bin/python dashboard.py export && ./venv/bin/python dashboard.py build
 ```
 
-The first run of a universe builds its score panel (minutes to over an hour,
-depending on its size); later runs reuse it from `cache/`. A run writes its
-outputs to `results_<universe>/metrics/` and a copy to `runs/<timestamp>_<selection>/`
-with `run.log`, `RUN.txt` and a cost summary. Only one `run.py` may run at a time
-in a folder; use separate clones to run in parallel. Each run rebuilds the
-dashboard (`dashboard/dashboard.html`); `dashboard/PUBLISHED_RUNS.txt` names the
-run folders behind the tables below, and every other finished run is shown as ad
-hoc.
+The first run of a universe builds its score panel (minutes to over an hour) and
+caches it in `cache/`. Outputs go to `results_<universe>/metrics/` and to
+`runs/<timestamp>_<selection>/` with `run.log`, `RUN.txt` and a cost summary. Run
+one `run.py` at a time per folder. Each run rebuilds `dashboard/dashboard.html`;
+`dashboard/PUBLISHED_RUNS.txt` lists the runs behind the tables below.
 
-- `run.py --report NAME` runs one report and nothing else: `readme_tax_tables`,
-  `year_by_year`, `capital_ladder`, `cell_reports`, `impact_sweep`. Reports read
-  existing runs and write to `diagnostics/` (not tracked).
-- `checks.py` runs every fast gate and check, each in its own process (about 47
-  minutes); `checks.py TOOL [ARGS]` runs one. The tools are listed at the top of
-  `checks.py`.
-- `nautilus_port.py TOOL` runs a port tool by hand: `nt_data`, `nt_run`,
-  `nt_execute`, `nt_export_scores`, `nt_daily_compare`, `nt_holdings_compare`,
-  `depth_compare`.
+`run.py --report NAME` runs one report from existing runs: `readme_tax_tables`,
+`year_by_year`, `capital_ladder`, `cell_reports`, `impact_sweep`. `checks.py TOOL`
+runs one check (the list is at the top of `checks.py`); `nautilus_port.py TOOL`
+runs a port tool.
 
 ## Options
 
@@ -95,72 +76,60 @@ hoc.
 |---|---|---|
 | `--universe TAG[,TAG]` or `all` | all | universes to run |
 | `--arm NAME[,NAME]` or `all` | all (v1-v4) | arms; v5 and v6 only by name |
-| `--rebal N` | 20 | rebalance cadence in trading days |
+| `--rebal N` | 20 | rebalance every N trading days |
 | `--tax on\|off` | off | capital-gains tax in the loop |
 | `--profile research\|tradeable` | research | tradeable adds the participation cap |
-| `--survivorship static\|pit` | static | pit uses point-in-time index membership and with-survivorship prices |
+| `--survivorship static\|pit` | static | pit uses point-in-time index membership |
 | `--capital RUPEES` | 1000000 | starting capital; other values need `--profile tradeable` and `--impact` |
 | `--impact K` | 0 | square-root market impact (tradeable only) |
-| `--cap F` | profile's own | participation cap as a fraction of 20-session median volume (tradeable only) |
-| `--fixed-capital` | off | size from min(capital, equity); profit is not reinvested |
+| `--cap F` | profile's own | participation cap, fraction of 20-session median volume (tradeable only) |
+| `--fixed-capital` | off | do not reinvest profit |
 | `--buy-shortfall trim\|refuse` | trim | what a buy does when cash is short |
-| `--start YYYY-MM-DD` | 2019-01-01 | backtest start; scoring starts three years earlier |
-| `--dd L`, `--dd-m m`, `--dd-floor F` | off | drawdown limit on exposure; exploratory, not validated |
+| `--start YYYY-MM-DD` | 2019-01-01 | backtest start |
+| `--dd L`, `--dd-m m`, `--dd-floor F` | off | drawdown limit on exposure; not validated |
 | `--steps all\|pipeline\|arms` | all | which steps to run |
-| `--list`, `--dry-run` | | print the plan (and output paths) without running |
+| `--list`, `--dry-run` | | print the plan without running |
 | `--fresh` | | clear caches and rebuild |
 
-A setting other than its default adds a suffix to every output name (`_tax`,
-`_tradeable`, `_pit`, `_cap<rupees>`, ...) and to the run folder name.
+A non-default setting adds a suffix to every output name and to the run folder
+(`_tax`, `_tradeable`, `_pit`, ...).
 
 ## Look-ahead safeguards
 
-- **Training labels:** a row trains the model only if its label ends at least 2
-  sessions before the scored month (`model.training_set`: a label-end purge plus
-  a 2-session embargo on the panel's own calendar).
-- **Features:** computed from rows up to the decision date; in pit runs the
-  cross-section (z-score peers, market return, breadth) is the members on that
-  date only. No price is repaired with later data.
-- **Execution:** decide at the close of t, size from that close, fill at the open
-  of t+1. A name with no row on a session does not trade on it.
-- **Checks:** `checks.py` runs `leakage_check1_causality` (corrupting every row
-  after t leaves every feature at t bit-identical), `leakage_check2_trading_purge`
-  (the purge gap holds in every trained month), `check_b_exec_timing` (every port
-  fill is the next open) and `lookahead_proof` on nifty50 static: removing or
-  adding noise to every input after a cut date leaves every decision, fill and
-  holding up to that date unchanged. Run it on another cell with
-  `checks.py lookahead_proof --universe U --mode static|pit --arms v1,v2,v3,v4 --cut YYYY-MM-DD`.
+- A row trains the model only if its label ends at least 2 sessions before the
+  scored month (`model.training_set`).
+- Features use rows up to the decision date; in pit runs the cross-section is the
+  members on that date. No price is repaired with later data.
+- Decide at the close of t, fill at the open of t+1; no trade on a session without
+  a price row.
+- `checks.py` proves it: `leakage_check1_causality` (features ignore future rows),
+  `leakage_check2_trading_purge` (the purge gap holds every month),
+  `check_b_exec_timing` (every port fill is the next open) and `lookahead_proof`
+  (cutting or randomising all data after a date changes no decision before it).
 
 ## Costs and tax
 
 Charges follow Zerodha's delivery-equity schedule (`costs.py`): brokerage, STT,
-exchange and SEBI fees, stamp duty, GST and the DP charge on sells, plus 0.15%
-slippage. With `--tax on`, short- and long-term capital-gains tax is assessed per
-financial year by sale date (the 2024-07-23 rate change applies by sale date, the
-LTCG exemption by financial year), with the 4% cess, set-off, and 8-year loss
-carry-forward, and deducted from cash in the loop; a year still open at the end of
-the window is settled on its last session. Every run reconciles cash, charges,
-slippage and tax to the paisa and prints the totals at the end of its log.
+exchange and SEBI fees, stamp duty, GST and the DP charge, plus 0.15% slippage.
+With `--tax on`, capital-gains tax is assessed per financial year (rates by sale
+date, exemption by financial year, 4% cess, loss set-off and 8-year carry-forward)
+and deducted from cash. Every run reconciles cash, charges, slippage and tax to the
+paisa.
 
 ## The Nautilus port
 
-`nautilus_port.py` runs the execution path on NautilusTrader with the engine's
-scores as input (`nt_export_scores` writes them to parquet; no model runs in the
-port). It uses the same sizing, exposure and next-open timing and fills each order
-in full at one synthetic opening quote. `checks.py nt_verify --universe=U --arm=A`
-runs the port and the engine for one cell and compares them on every rebalance
-date: the same names and identical share counts. `checks.py` gates 39 of the 48
-default cells this way (static, research, tax off, cadence 20); the 9 it does not
-gate are listed with the reason in `NT_VERIFY_UNGATED` in `checks.py`.
+`nautilus_port.py` runs the execution path on NautilusTrader from the engine's
+exported scores, with the same sizing and next-open timing. To check it against
+the engine for one cell:
 
-## Price data
+```bash
+./venv/bin/python checks.py nt_verify --universe=nifty100 --arm=v2
+```
 
-Static runs read `data/raw/Final_Without_Survivorship_Data/`, one folder per
-universe with one CSV per NSE symbol and one for the index. Pit runs also read
-`data/raw/Final_With_Survivorship_Data/` and `data/raw/Survivorship_Bias/` (the
-membership files). About 3 GB in all; the panels under `cache/` grow to about
-6 GB. `checks.py check_data` verifies every file against the tracked SHA-256
-manifests.
+It passes only if the port and the engine hold the same names and share counts on
+every rebalance date. `checks.py` runs this for 39 of the 48 default cells (static,
+research, tax off, cadence 20); the other 9 are listed with reasons in
+`NT_VERIFY_UNGATED` in `checks.py`.
 
 ## Results
 
@@ -367,48 +336,31 @@ Tax on means the 4% cess, a short-term loss set off against long-term gains with
 | mcapover10000 | v1-v4 | not available: no membership file for this supplier bucket | | | | | | | |
 
 <!-- end of tax-on tables -->
+
 ## What was tested
 
-- Exposure timing (breadth fraction, square-root, median and percentile rules,
-  conditional cuts, breadth delta, panic exit, index trend gate, dispersion tilt):
-  rejected, each fixed against its rule before the run.
-- Holding the top 8 of the top 12 instead of the top 12: accepted, and not
-  contradicted when re-tested against 12 on two universes.
-- Dynamic concentration, EWMA volatility, multi-signal and IC-weighted signal
-  combinations, intraday high/low features, a sign-stability feature filter:
-  rejected.
-- Training schemes: expanding window with uniform weights was already best.
+- Exposure timing rules (breadth variants, panic exit, index trend gate,
+  dispersion tilt): rejected.
+- Holding the top 8 instead of 12: accepted, and not contradicted on re-test.
+- Dynamic concentration, EWMA volatility, combined signals, intraday features, a
+  feature-stability filter, other training schemes: rejected or no better.
 - Tradeability filter, redeploying unfilled cash, a 20% position trim: rejected.
-- Rebalance cadence 5 to 60 days: no cadence beat 20 beyond seed noise.
-- Shuffled scores against the real model: the real model beat all 100 shuffles.
-- Portfolio drawdown exits (three versions) and a 20% drawdown stop on v1 and v3
-  (v5, v6): rejected.
+- Rebalance cadence 5 to 60 days: none beat 20 beyond seed noise.
+- Shuffled scores: the real model beat all 100 shuffles.
+- Drawdown exits and the 20% drawdown stop (v5, v6): rejected.
 
 ## Known limits
 
-- **Survivorship bias in static runs.** A static universe is today's members
-  backfilled over the window. Pit runs use the supplier's membership files, which
-  fail validation (some later joiners appear in early lists) and are used by the
-  owner's decision; some dropped members have no price file. The three
-  market-cap buckets have no membership files and run static only.
-- **One run per cell.** Model seeds alone move a cell's CAGR: over five 10-seed
-  ensembles, nifty50 pit v3 tax off has a standard deviation of 0.41 points.
-  Differences of a point or two between cells are not meaningful on their own. No
-  significance test has been run on the edge over buy & hold.
-- **Capacity.** At Rs 10 lakh, cells in nifty500, smallcap250, microcap250 and the
-  market-cap buckets place fills that are a large share of a name's traded value;
-  each run's log prints a `CAPACITY WARNING` for those cells. The tradeable
-  profile is not gated by any check.
-- **Charges** use one rate table for every fill since 2019; dated changes to
-  exchange, SEBI and stamp-duty rates are not applied.
-- **The Nautilus port** has no tax ledger and applies neither the participation
-  cap nor market impact, so it checks tax-off research cells only, at cadence 20.
-  It fills every order in full at one synthetic quote: it checks bookkeeping and
-  timing, not execution. Pit cells, v5/v6 and most `--dd` cells are not covered.
-- **Prices are adjusted** for later splits and bonuses, so share counts and fill
-  prices are on the adjusted basis and are not placed on NSE's historical tick.
-- **The trading calendar** (`data/nse_trading_calendar.csv`) ends on 2026-06-08
-  and no tool in the repository extends it.
-- **The capital ladder** report reads runs at several capitals that have not been
-  made from the current code, so the dashboard's ladder view is empty.
-- **Not tested on Windows.** See `KNOWN_ISSUES.md` for the full list.
+- **Survivorship bias:** static universes are today's members backfilled. Pit runs
+  use membership files that fail validation; the market-cap buckets have none.
+- **One run per cell:** seeds alone move a cell's CAGR by about 0.4 points (one
+  standard deviation). No significance test has been run.
+- **Capacity:** at Rs 10 lakh, cells in the larger and smaller-cap universes trade a
+  large share of a name's volume; the run log prints a `CAPACITY WARNING`.
+- **Charges** use one rate table for the whole window.
+- **The Nautilus port** has no tax, cap or impact, and fills every order at one
+  quote, so it checks bookkeeping and timing, not execution.
+- **Prices** are split-adjusted, so share counts are on the adjusted basis.
+- **The trading calendar** ends on 2026-06-08.
+- **The capital ladder** view is empty; no current runs exist for it.
+- Not tested on Windows. See `KNOWN_ISSUES.md` for the full list.

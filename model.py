@@ -162,21 +162,9 @@ def score_monthly(raw, seeds, purge_mode="trading", through=None):
         Xtr = p.loc[_tri, FEATS_V2].to_numpy()
         Xte = p.loc[te, FEATS_V2].to_numpy()
         if PARALLEL_SEEDS and len(seeds) > 1:
-            # One process per seed, each single-threaded.
-            #
-            #   this path, 10 procs x 1 thread .............  5.90s
-            #   sequential, 10 fits x n_jobs=10 ............ 23.90s   4.05x slower
-            #   4 procs x 1 thread (P-cores only) ..........  8.72s   1.48x slower
-            #
-            #   ensemble scores identical in both comparisons: max|diff| 0.000e+00
-            #
-            # So the two paths agree exactly and this one is four times faster.
-            # LightGBM's intra-tree threading has almost nothing to parallelise at
-            # 17 features and 48 leaves, so n_jobs=10 buys synchronisation overhead;
-            # training 10 independent models has none of that.
-            #
-            # The numbers above are the re-measurement, kept here so the claim
-            # travels with the code rather than with a file that can vanish.)
+            # One process per seed, each single-threaded: about 4x faster than
+            # ten sequential fits with n_jobs=10, with identical scores. LightGBM
+            # has little to parallelise inside a tree at 17 features and 48 leaves.
             pr = Parallel(n_jobs=min(len(seeds), os.cpu_count() or 1),
                           backend="loky")(delayed(_fit_seed)(sd, Xtr, ytr, Xte)
                                           for sd in seeds)
@@ -193,28 +181,11 @@ def score_monthly(raw, seeds, purge_mode="trading", through=None):
 # ======================================================================================
 # THE SCORE BUILD STEP.
 # ======================================================================================
-# build_scores_step -- the raw panel and monthly score panel, once, for any universe.
+# build_scores_step builds the raw panel and the monthly score panel for a
+# universe. purge_mode comes from the universe (every live universe uses
+# "trading"; "calendar" is defective). The ten seeds are one constant: the same
+# ensemble everywhere keeps universes comparable.
 # ======================================================================================
-#
-# THE PURGE MODE IS A PROPERTY OF THE UNIVERSE, NOT OF THIS FILE
-#     The two deleted retired universes were scored with purge_mode="calendar", which
-#     model.score_monthly documents as DEFECTIVE -- it underflows on a holiday
-#     cluster. They kept it because they were frozen and their published numbers
-#     could not move. Every remaining universe takes the corrected "trading" value.
-#
-#     Before this merge that fact lived as a literal in two files and as an omission
-#     in the other two, with nothing connecting them: a reader had to notice that
-#     build_scores_mid.py did NOT pass purge_mode and know why. It is now read from
-#     u.purge_mode, so the setting travels with the universe rather than with
-#     whichever file happens to score it.
-#
-#     midcap150 and nifty100 must resolve "trading". That is
-#     asserted explicitly, per universe, rather than left to be inferred.
-#
-# SEEDS ARE UNIVERSE-INVARIANT
-#     All four files listed the same ten seeds. That is not a universe property -- it
-#     is the production ensemble, identical everywhere so the comparison between
-#     universes stays fair -- so it is one constant here rather than a registry field.
 
 
 warnings.filterwarnings("ignore")
@@ -306,20 +277,11 @@ def run(u):
 # ---------------------------------------------------------------------------
 # CACHE RESOLUTION -- one place, so a stale or missing cache fails loudly
 # ---------------------------------------------------------------------------
-# A PANEL'S IDENTITY IS THE CONTENT OF THE CSVs IT WAS BUILT FROM.
-#
-# SO THE SIDECAR RECORDS model.source_key() OVER THE CONSTITUENT FARM:
-# every CSV name and the sha256 of its bytes. The farm is what build_panel
-# globs, so it is exactly the set of files scored. A panel is current only if
-# that key matches the farm as it is now. The directory is recorded beside it
-# for a reader and is not compared: the same bytes in another checkout are the
-# same panel, which is what lets a copied tree reuse its cache.
-#
-# WHAT A MISS DOES DEPENDS ON WHO ASKED. The builder (build_scores_step) prints
-# the reason and rebuilds. A reader raises CacheSourceError naming the reason and
-# the command that rebuilds: a reader that rebuilt a 70-minute panel in passing
-# would hide the fact that its input changed. There is no flag to accept a stale
-# panel.
+# A panel's identity is the content of the CSVs it was built from: the sidecar
+# records source_key() over the constituent farm (every name and the sha256 of
+# its bytes). The directory is recorded but not compared, so a copied tree reuses
+# its cache. On a miss the builder rebuilds; a reader raises CacheSourceError with
+# the reason and the rebuild command. There is no flag to accept a stale panel.
 SOURCE_SIDECAR_SUFFIX = ".source"
 
 
@@ -511,27 +473,12 @@ def _verified(cache_path, what):
 
 
 # ---------------------------------------------------------------------------
-# THE SAME QUESTION, ONE LAYER UP: WHAT DATA DID A PUBLISHED ARTEFACT COME FROM
+# WHAT DATA DID A PUBLISHED ARTEFACT COME FROM
 # ---------------------------------------------------------------------------
-# The sidecar above protects CACHES. _cache_owner() matches only score_cache,
-# raw_cache, score_tmp and raw_tmp, so a daily_trades or a v34_params -- the files
-# people read and quote -- is covered by nothing.
-#
-# Neither artefact said which source it came from, no gate compared one against
-# the other, and the only reason it surfaced at all was someone reconstructing a
-# median by hand. All seven gates were green throughout.
-#
-# WHOLE FILE, NOT A ROW COUNT. A row count catches a truncated or extended
-# history and nothing else. The participation cap eats the VOLUME column, and a
-# supplier that revised volume while leaving dates and prices untouched would pass
-# a row count, pass a date-range check and pass a re-derivation of fill prices --
-# every test available before this one. Hashing every byte catches it. It costs
-# 0.11 s over midcap150's 96 MB and 0.30 s over nifty500's 312 MB, measured, which
-# is small enough that there is no argument for a cheaper and weaker answer.
-#
-# THE LINK FARM IS WHAT IS HASHED, not raw_data_dir, because the farm is what
-# build_panel globs. raw_data_dir is recorded beside it: if the two ever disagree
-# the artefact carries both halves and the difference is readable.
+# Published artefacts record a sha256 over every byte of the constituent farm
+# (what build_panel globs), not a row count: a supplier revision of the volume
+# column alone would pass a row count and a date-range check. raw_data_dir is
+# recorded beside it.
 def root_relative(p):
     """`p` resolved, as a path relative to the project root when it is inside it.
     A relative `p` is taken as already relative to the root, not to the cwd."""
@@ -615,49 +562,11 @@ def require_cache(path, what="score panel"):
 # ======================================================================================
 # FIT-CACHE AND SOURCE-DATA KEYS.
 # ======================================================================================
-# seed_cache_key -- the keys for cached model fits and cached panels, in one place.
-#
-# Two keys live here: seed_cache_key() for a cached fit, and source_key() for the
-# price CSVs a score or raw panel is built from (see the block above
-# source_key()). Both hash content, never a path or an mtime.
-#
-# WHY THIS EXISTS. Two scripts cache score_monthly's output under /tmp and read it
-# back on a later run: checks.py validate_sizing's T2 and checks.py validate_engine's T2.
-# Both were keyed on the universe and the INDEX into SEED_SETS and nothing else --
-# no code hash, no panel hash -- so neither could miss on a code change or a panel
-# change. A cache written by any earlier engine against any earlier panel landed on
-# the path a later run reads and was read back as current, with no warning.
-#
-#     validate_sizing  /tmp/VALSIZE_{universe}_seed{i}.csv
-#     validate_engine  /tmp/V2VAL_{tag}_seed{i}.csv
-#
-# Both now carry the key in the name: /tmp/VALSIZE_{universe}_seed{i}_{key}.csv and
-# /tmp/V2VAL_{tag}_seed{i}_{key}.csv.
-#
-# The first was fixed with a private copy of this logic. The second needed the same
-# thing, and a second copy is how this repository already lost four tables to
-# drift -- REQUIRED_INPUTS, PIPELINE_ORDER, REPORT_ORDER and FILES. One definition,
-# both callers.
-#
-# WHAT A CALLER MUST PASS, AND WHY EACH ONE.
-#     code_files  every source file whose contents can change the fit. Both callers
-#                 pass model.py (score_monthly IS the computation),
-#                 market_data.py (the readers), settings.py (the backtest window), and
-#                 THEIR OWN FILE, because each
-#                 chooses the seed sets and the columns written to the cache.
-#     panel_path  the data fit against. Hashed by CONTENT, streamed. Not by path
-#                 and not by mtime: two panels at one path is how this repository
-#                 lost track of which source produced midcap150's artefacts.
-#     parts       everything else that selects the computation -- the universe tag,
-#                 the seed list, the purge mode. Values, not indices: "seed set 1"
-#                 is not a fact about the seeds.
-#
-# This file hashes ITSELF as well. It cannot change the fit, but a key function
-# that can be edited without invalidating the keys it already issued is the same
-# defect one level up.
-#
-# THERE IS NO OVERRIDE FLAG AND THERE SHOULD NOT BE. An escape hatch on a
-# correctness key is the silent reuse this replaces. A miss is a refit.
+# seed_cache_key() keys a cached model fit; source_key() keys the price CSVs a
+# panel is built from. Both hash content, never a path or an mtime. Callers pass
+# code_files (every source file that can change the fit; this file is added
+# automatically), panel_path (hashed by content) and parts (the values that
+# select the computation: universe tag, seeds, purge mode). A miss is a refit.
 
 
 _SELF = Path(__file__).resolve()
@@ -690,20 +599,12 @@ def seed_cache_key(code_files, panel_path, parts, length=16):
 
 
 # ---------------------------------------------------------------------------
-# THE SOURCE-DATA KEY. Same rule as the fit key above -- content, never a path or
-# an mtime -- applied to the directory of price CSVs a panel is built from.
+# THE SOURCE-DATA KEY
 # ---------------------------------------------------------------------------
-# Removing SUZLON.csv from midcap50's source left the directory name unchanged,
-# the cached panel passed its check, and the run exited 0 trading SUZLON 38
-# times under a header that said "48 constituents".
-#
-# THE ALGORITHM IS model.data_fingerprint's, MOVED HERE, NOT A SECOND ONE. For
-# each file in name order: the stem, then the sha256 of its bytes. Every
-# published v34_params*.json records a digest computed this way, and GATE 8
-# compares against it, so changing the algorithm would fail every artefact on
-# disk. This function does NOT hash its own source, unlike seed_cache_key: its
-# output is a fingerprint of data recorded in published artefacts, and it must
-# stay stable across edits to this file.
+# For each file in name order: the stem, then the sha256 of its bytes. Published
+# v34_params*.json files record this digest and GATE 8 compares against it, so
+# the algorithm must not change. Unlike seed_cache_key, it does not hash its own
+# source.
 _FILE_HASHES = {}      # (resolved path, size, mtime_ns) -> hex, per process
 
 

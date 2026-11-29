@@ -24,17 +24,12 @@ HERE = Path(__file__).resolve().parent / "dashboard"
 # ======================================================================================
 # EXPORT THE DASHBOARD DATA.
 # ======================================================================================
-# Writes dashboard/dashboard_data.json (gitignored) from what is already on disk; runs
-# nothing. Every figure is read from a run's own files or computed the way the
-# repository's code computes it.
-#
-# A run is a directory runs/<timestamp>_<selection>/runs/<universe>/<seg>/ holding
-# params.json and comparison.csv, in a run folder whose RUN.txt has a "finished" line.
-#
-# dashboard/PUBLISHED_RUNS.txt lists the published run folders and the ones they
-# superseded. Published runs go in "runs" and alone feed check f and the ladder;
-# superseded folders are skipped; any other folder goes in "ad_hoc" and never replaces
-# a published cell.
+# Writes dashboard/dashboard_data.json from what is on disk; runs nothing. A run
+# is runs/<timestamp>_<selection>/runs/<universe>/<seg>/ with params.json and
+# comparison.csv, in a folder whose RUN.txt has a "finished" line. Folders listed
+# under [published] in dashboard/PUBLISHED_RUNS.txt go in "runs" and alone feed
+# check f and the ladder; [superseded] folders are skipped; any other folder goes
+# in "ad_hoc".
 
 DEFAULT_REPO = HERE.parent
 PUBLISHED_LIST = HERE / "PUBLISHED_RUNS.txt"

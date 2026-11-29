@@ -1,27 +1,15 @@
 """
 run.py -- one entry point: choose the universe and the arm, everything runs for it.
-==================================================================================
 
-    ./venv/bin/python run.py --universe midcap150 --arm v3
-    ./venv/bin/python run.py --universe all --arm all
-    ./venv/bin/python run.py --universe nifty100 --arm v1 --rebal 5
-    ./venv/bin/python run.py --list                 # resolve and print, run nothing
-    ./venv/bin/python run.py --dry-run              # same, with output paths
+    python run.py --universe midcap150 --arm v3
+    python run.py --universe all --arm all
+    python run.py --universe nifty100 --arm v1 --rebal 5
+    python run.py --list                 # resolve and print, run nothing
+    python run.py --dry-run              # same, with output paths
 
-Use ./venv/bin/python: the system `python3` may lack lightgbm and be below
-nautilus_trader's 3.12 floor.
-
-TWO KINDS OF STEP
-    ARM STEPS: backtest_runs.run_arm takes one Universe and one Arm. Adding a
-    universe or an arm to the registries makes new combinations available with no
-    code change.
-
-    PIPELINE STEPS: the steps backtest_runs.PIPELINE_ORDER lists. The per-universe
-    ones take a Universe, so a new universe is one row in settings.py.
-
-OUTPUT
-    results*/metrics/ holds each universe's artefacts. runs/{universe}/{arm}/ holds
-    the per-combination output.
+Arm steps (backtest_runs.run_arm) take one Universe and one Arm; pipeline steps
+(backtest_runs.PIPELINE_ORDER) take a Universe or none. A new universe is one row
+in settings.py. Output: results*/metrics/ per universe, runs/ per run.
 """
 # ---------------------------------------------------------------------------
 # DETERMINISM PIN -- SET BEFORE ANY NUMERIC LIBRARY IS IMPORTED.
@@ -132,13 +120,9 @@ def pinned(report=None, on_uncovered=None):
 # ---------------------------------------------------------------------------
 # THE INVOCATION CONTRACT
 # ---------------------------------------------------------------------------
-# A step declares its arity in its signature:
-#
-#     def main()      whole-run step. Invoked once. Decides from the selection.
-#     def main(u)     per-universe step. Invoked once per universe, given it.
-#
-# Which universe comes from backtest_runs.PIPELINE_ORDER's third field.
-#
+#     def main()      whole-run step, invoked once.
+#     def main(u)     per-universe step, invoked once per universe
+#                     (backtest_runs.PIPELINE_ORDER's third field).
 # Arity is read with ast, without importing the step, so --list does not load
 # nautilus_trader.
 ALL_UNIVERSES = tuple(REGISTRY)          # NOT a literal list. See the check below.
@@ -1569,25 +1553,11 @@ def _execute(plan, args, state):
     state["t_start"] = t_start
     for label, scr, tag in plan["pipeline"]:
         state["step"] = f"{label} {scr}" + (f" [{tag}]" if tag else "")
-        # THE SKIP IS NOT DECIDED HERE ANY MORE. cached_panel() and
-        # SCORE_BUILD_STEPS retired with the contract: the step that owns the panel
-        # owns the decision not to rebuild it, so model.run() returns
-        # early and prints its own line. --fresh still works, and works for a
-        # better reason -- it unlinks the panel above, so the step finds no cache
-        # rather than being told to ignore one.
-        #
-        # THE DESIGN PREDICTED A COST HERE THAT DOES NOT EXIST, and the prediction
-        # was never checked before it was stated: --list was said to lose its
-        # advance notice of which score steps would skip. It never had any. The
-        # skip was only ever printed at run time, so the before/after --list diff
-        # is the 13 bracket fields and nothing else.
-        #
-        # SAFETY 4 -- fail by filename and owing step, not from inside pandas.
-        # THE INVOCATION'S UNIVERSE GOES WITH IT. `tag` is this row's third field
-        # and was bound by the loop above and dropped here, so the guard evaluated
-        # every `u:` qualifier against the RUN's selection instead of against the
-        # step being started. Under `--universe all` that made STEP 10d, midcap150's
-        # chart, demand nifty100's trade logs -- written at STEP 10f and 10g, after it.
+        # The step that owns a panel decides whether to rebuild it (model.run
+        # returns early); --fresh unlinks the panel above so the step finds no
+        # cache. The input guard is evaluated against this row's universe (`tag`),
+        # not the run's selection, so a per-universe step never demands another
+        # universe's files.
         mod["check_inputs"](label, scr, tag)
         print("\n" + "=" * 90); print(f">>> {label}  {scr}"); print("=" * 90, flush=True)
         t0 = time.time()
