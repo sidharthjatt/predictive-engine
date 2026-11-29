@@ -5,7 +5,7 @@ Sections, in order:
   1. the pipeline: PIPELINE_ORDER (one row per step invocation), the input guard
      (REQUIRED_INPUTS, check_inputs), the step table (STEP_HOME, step_source,
      step_function) and the naming gate
-  2. the steps that run a universe: build_scores, engine_v2_final
+  2. the steps that run a universe: build_scores, backtest_v1_v2
   3. the arm runner: run_arm, run_v34 and the v34 writers; fixed-capital figures;
      buy-and-hold holdings
   4. the steps that audit it: audit_step, bh_lots_after_tax
@@ -14,10 +14,10 @@ run.py is the entry point. Reports and charts are in reports.py, the dashboard i
 dashboard.py, the strategy itself in portfolio.py.
 """
 # ---------------------------------------------------------------------------
-# DETERMINISM PIN -- SET BEFORE ANY NUMERIC LIBRARY IS IMPORTED.
+# Determinism pin, set before any numeric library is imported.
 # ---------------------------------------------------------------------------
-# run.py sets the same values at its top, before any numeric import; this copy
-# covers an import of this file from anywhere else. See run.py for the reasons.
+# run.py sets the same values first; this copy covers an import of this file from
+# anywhere else. See run.py for the reasons.
 import os as _os
 for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
            "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS"):
@@ -79,7 +79,7 @@ def metrics(eq, label, tc=0, ntr=0):
 
 
 # ======================================================================================
-# THE PIPELINE: STEP TABLE, INPUT GUARD, NAMING GATE.
+# The pipeline: step table, input guard, naming gate.
 # ======================================================================================
 #     python run.py --universe all --arm all            # uses cache if present
 #     python run.py --universe all --arm all --fresh    # everything from scratch
@@ -92,13 +92,12 @@ ROOT = Path(__file__).resolve().parent
 R = ROOT / "results"
 
 
-# WHERE EACH STEP LIVES. A PIPELINE_ORDER row names a step; this table names the
-# file and the function that runs it. The function takes a universe when the row
-# names one, and nothing when the row names None; run.py checks the two against
-# each other at plan time (run._resolve_arity).
+# Where each step lives: a PIPELINE_ORDER row names a step, this table names the
+# file and function that run it. The function takes a universe when the row names
+# one and nothing when it names None; run._resolve_arity checks this at plan time.
 STEP_HOME = {
     "build_scores":            ("backtest_runs.py", "build_scores"),
-    "engine_v2_final":         ("backtest_runs.py", "engine_v2_final"),
+    "backtest_v1_v2":         ("backtest_runs.py", "backtest_v1_v2"),
     "audit_step":              ("backtest_runs.py", "audit_step"),
     "bh_lots_after_tax":       ("backtest_runs.py", "bh_lots_after_tax"),
     "make_chart":              ("reports.py", "make_chart"),
@@ -111,8 +110,10 @@ STEP_HOME = {
 
 
 def step_source(step):
-    """(file, function name) of a step, without importing anything. run.py reads
-    the function's signature from the file, so --list never loads nautilus_trader."""
+    """(file, function name) of a step, without importing anything.
+
+    run.py reads the function's signature from the file, so --list never loads
+    nautilus_trader."""
     if step not in STEP_HOME:
         raise SystemExit(f"backtest_runs.STEP_HOME has no entry for step {step!r}; "
                          f"known: {', '.join(STEP_HOME)}")
@@ -126,18 +127,14 @@ def step_function(step):
     path, fn = step_source(step)
     return getattr(importlib.import_module(path.stem), fn)
 
-# THE PANEL CACHES ARE REGISTRY ATTRIBUTES, u.score_cache and u.raw_cache under
-# cache/<tag>/. This file used to carry CACHE_TMP -- fourteen /tmp names, eight of
-# them retired universes' and none of them a live universe's -- and
-# CACHE_PERM over every registered universe. `--fresh` cleared both lists, so it
-# deleted seven unselected universes' panels and missed the selected one's /tmp
-# copy, which the next step then reused. run.py now clears the selected
-# universes' panels from the registry and nothing else.
+# The panel caches are registry attributes (u.score_cache and u.raw_cache under
+# cache/<tag>/). `--fresh` makes run.py clear the selected universes' panels only.
 
-# Execution order, declared once so the static checker can read it; run() asserts
-# every step it is handed appears here.
-#   Field 3, invocation: the universe the row runs for (main(u)), or None for a
-#   whole-run step (main()); run.py refuses a mismatch (_resolve_arity).
+# Execution order, declared once so the static checker can read it; run.py runs
+# the steps in this order.
+#   Field 3, invocation: the universe the row runs for (the step function takes
+#   it), or None for a whole-run step (the function takes no argument); run.py
+#   refuses a mismatch (_resolve_arity).
 #   Field 4, span: which metrics directories the step touches, for the order
 #   checker: None (default), an explicit tuple of tags, or SPANS_REGISTRY (paths
 #   built from a loop over the registry; nothing checks that claim, and a false
@@ -148,9 +145,9 @@ SPANS_REGISTRY = "__spans_registry__"
 def row_span(row):
     """The universe tags a PIPELINE_ORDER row's step touches, resolved.
 
-    INDEXED, NEVER UNPACKED, and absent means None -- the same contract field 3
-    arrived under. Every consumer of this table reads by index behind a length
-    guard, so a row that does not carry a fourth element is unaffected.
+    The field is read by index, never unpacked, and an absent field means None,
+    as for field 3. Every consumer of the table reads by index behind a length
+    guard, so a row without a fourth element is valid.
     """
     span = row[3] if len(row) > 3 else None
     if span is None:
@@ -180,95 +177,69 @@ def _registry_tags():
 # derived from the table would agree with any table.
 PIPELINE_ROW_COUNT = 76
 
+# Labels must be unique (a dict key in the checks) and are never reused, so logs
+# already written stay unambiguous. Order comes from list position; nothing parses
+# or sorts a label.
 PIPELINE_ORDER = [
     ("STEP 10a", "build_scores",            "midcap150"),
-    ("STEP 10b", "engine_v2_final",         "midcap150"),
+    ("STEP 10b", "backtest_v1_v2",         "midcap150"),
     ("STEP 10c", "audit_step",              "midcap150"),
     ("STEP 10d", "make_chart",              "midcap150"),
     ("STEP 10e", "build_scores",            "nifty100"),
-    ("STEP 10f", "engine_v2_final",         "nifty100"),
+    ("STEP 10f", "backtest_v1_v2",         "nifty100"),
     ("STEP 10g", "audit_step",              "nifty100"),
     ("STEP 10h", "make_chart",              "nifty100"),
-    # NEW LABELS, NOT 10i-10l.
     ("STEP 10m", "build_scores",            "nifty50"),
-    ("STEP 10n", "engine_v2_final",         "nifty50"),
+    ("STEP 10n", "backtest_v1_v2",         "nifty50"),
     ("STEP 10o", "audit_step",              "nifty50"),
     ("STEP 10p", "make_chart",              "nifty50"),
-    # NEW LABELS AGAIN, 10q-10t, and not 10i-10l for the reason the nifty50
-    # block states: a reused label makes every log written before the reuse
-    # ambiguous.
     ("STEP 10q", "build_scores",            "midcap50"),
-    ("STEP 10r", "engine_v2_final",         "midcap50"),
+    ("STEP 10r", "backtest_v1_v2",         "midcap50"),
     ("STEP 10s", "audit_step",              "midcap50"),
     ("STEP 10t", "make_chart",              "midcap50"),
-    # NEW LABELS AGAIN, 10u-10x, same rule: a reused label makes every log
-    # written before the reuse ambiguous.
     ("STEP 10u", "build_scores",            "midcap100"),
-    ("STEP 10v", "engine_v2_final",         "midcap100"),
+    ("STEP 10v", "backtest_v1_v2",         "midcap100"),
     ("STEP 10w", "audit_step",              "midcap100"),
     ("STEP 10x", "make_chart",              "midcap100"),
-    # 10y and 10z are the last single-letter suffixes, and a universe needs FOUR.
-    # 10i-10l are burnt -- they were make_combined_universes' labels before it
-    # moved to STEP 12b, and the nifty50 block above states why a reused label
-    # makes every log written before the reuse ambiguous.
-    #
-    # SO THE LAST TWO CARRY A SECOND CHARACTER, WHICH SORTS CORRECTLY:
-    # "10y" < "10z" < "10za" < "10zb" < "12b" lexicographically, so no label
-    # sorts after something it precedes. It is not pretty. THE SEVENTH UNIVERSE
-    # NEEDS A DECISION RATHER THAN ANOTHER SUFFIX -- there is no third character
-    # that keeps this readable, and smallcap250 is next.
     ("STEP 10y",  "build_scores",           "nifty200"),
-    ("STEP 10z",  "engine_v2_final",        "nifty200"),
+    ("STEP 10z",  "backtest_v1_v2",        "nifty200"),
     ("STEP 10za", "audit_step",             "nifty200"),
     ("STEP 10zb", "make_chart",             "nifty200"),
-    # ---------------------------------------------------------------------
-    # Labels must be unique (a dict key in the checks) and readable; order comes
-    # from list position, and nothing parses or sorts a label.
-    # ---------------------------------------------------------------------
     ("STEP 10.01", "build_scores",           "smallcap250"),
-    ("STEP 10.02", "engine_v2_final",        "smallcap250"),
+    ("STEP 10.02", "backtest_v1_v2",        "smallcap250"),
     ("STEP 10.03", "audit_step",             "smallcap250"),
     ("STEP 10.04", "make_chart",             "smallcap250"),
-    # THE EIGHTH AND LAST SUPPLIER FOLDER.
     ("STEP 10.05", "build_scores",           "nifty500"),
-    ("STEP 10.06", "engine_v2_final",        "nifty500"),
+    ("STEP 10.06", "backtest_v1_v2",        "nifty500"),
     ("STEP 10.07", "audit_step",             "nifty500"),
     ("STEP 10.08", "make_chart",             "nifty500"),
     ("STEP 10.09", "build_scores",           "microcap250"),
-    ("STEP 10.10", "engine_v2_final",        "microcap250"),
+    ("STEP 10.10", "backtest_v1_v2",        "microcap250"),
     ("STEP 10.11", "audit_step",             "microcap250"),
     ("STEP 10.12", "make_chart",             "microcap250"),
     # Static only: the supplier delivered no membership files for them
     # (settings.py).
     ("STEP 10.13", "build_scores",           "mcap1500to5000"),
-    ("STEP 10.14", "engine_v2_final",        "mcap1500to5000"),
+    ("STEP 10.14", "backtest_v1_v2",        "mcap1500to5000"),
     ("STEP 10.15", "audit_step",             "mcap1500to5000"),
     ("STEP 10.16", "make_chart",             "mcap1500to5000"),
     ("STEP 10.17", "build_scores",           "mcap5001to10000"),
-    ("STEP 10.18", "engine_v2_final",        "mcap5001to10000"),
+    ("STEP 10.18", "backtest_v1_v2",        "mcap5001to10000"),
     ("STEP 10.19", "audit_step",             "mcap5001to10000"),
     ("STEP 10.20", "make_chart",             "mcap5001to10000"),
     ("STEP 10.21", "build_scores",           "mcapover10000"),
-    ("STEP 10.22", "engine_v2_final",        "mcapover10000"),
+    ("STEP 10.22", "backtest_v1_v2",        "mcapover10000"),
     ("STEP 10.23", "audit_step",             "mcapover10000"),
     ("STEP 10.24", "make_chart",             "mcapover10000"),
-    # MOVED FROM STEP 10i, and the move is load-bearing rather than cosmetic. At
-    # 10i those logs did not exist, which is why the old step could only ever
-    # combine midcap150 and nifty100. Its midcap150 and nifty100 inputs are
-    # written at 10c and 10g, so they are still upstream; nothing consumes the
-    # chart, so nothing downstream moved. Output verified byte-identical across
-    # the move. FIELD 4: this step is generic over the registry -- it loops the
-    # selected tags rather than naming any. Field 3 stays None: main() takes no
-    # universe.
+    # Runs after every universe's block because it reads each selected
+    # universe's trade log. Field 3 is None (the step takes no universe); field 4
+    # is SPANS_REGISTRY because it loops over the selected tags.
     ("STEP 12b", "make_combined_universes", None, SPANS_REGISTRY),
     ("STEP 15", "make_daily_log",           None),
-    # It copied the /tmp panels to results*/metrics/; there is one panel per
-    # universe now, written by build_scores where STEP 16 reads it.
+    # Reads the one score panel per universe that build_scores writes.
     ("STEP 16", "nt_export_scores",         None),
-    # STEP 17 IS THE EXECUTION HALF OF THE NAUTILUS STORY. STEP 16 exports the
-    # score parquet the port READS; nothing in the pipeline ever ran the port
-    # itself, so a normal run produced Nautilus input and no Nautilus output.
-    # It must follow 16, which writes the parquet it loads.
+    # Runs the Nautilus port on the score parquet STEP 16 exports, so it must
+    # follow 16.
     ("STEP 17", "nt_execute",               None),
     # bh_lots_after_tax (17e onward) and the tax report (18) run per universe,
     # because their artefacts carry the tag. Their rows are unconditional and the
@@ -303,21 +274,20 @@ PIPELINE_ORDER = [
 
 
 # ---------------------------------------------------------------------------
-# INPUT GUARD -- ordering bugs must fail by name, not as a pandas traceback
+# Input guard: an ordering error fails by name, not as a pandas traceback.
 # ---------------------------------------------------------------------------
-# consumer -> [(file it reads, the step that writes it, qualifiers[, axes])].
-# Only dependencies a reader would not catch by grepping are listed (helpers that
-# take a path argument). A missing input stays fatal; the guard only names the
-# file and the step that owes it. Paths come from settings.py's composers and
-# labels are looked up from PIPELINE_ORDER by (script, universe), never restated.
+# consumer -> [(file it reads, the step that writes it, qualifiers, axes)].
+# Only dependencies a reader would not find by grepping are listed (helpers that
+# take a path argument). A missing input is fatal; the guard names the file and
+# the step that owes it. Paths come from settings.py's composers and labels are
+# looked up from PIPELINE_ORDER by (script, universe), never restated.
 # check_pipeline_order does not read this table.
 def _step_label(script, tag):
     """The PIPELINE_ORDER label for one invocation: "STEP 10c audit_step".
 
     `tag` is the universe the producing invocation runs for, or None for a
-    whole-run step. Raises rather than defaulting, because a producer that is not
-    in PIPELINE_ORDER cannot be named in a guard that exists to say who owes a
-    file.
+    whole-run step. Raises SystemExit if no row matches: a producer missing from
+    PIPELINE_ORDER cannot be named as the step that owes a file.
     """
     for row in PIPELINE_ORDER:
         if row[1] == script and (row[2] if len(row) > 2 else None) == tag:
@@ -329,34 +299,26 @@ def _step_label(script, tag):
         f"case it never runs for that universe -- or this dependency is stale. "
         f"Do not write the label in by hand; fix the row.")
 # ---------------------------------------------------------------------------
-# WHICH AXES AN INPUT'S NAME CARRIES -- THE FOURTH FIELD
+# Which axes an input's name carries (the fourth field)
 # ---------------------------------------------------------------------------
 # Not every input's name carries every run axis. The score panel does not vary
-# with cadence or profile (byte-identical panels at r20 and r200; nothing in its
-# build reads the profile), so demanding a suffixed copy would block every
+# with cadence or profile (panels at r20 and r200 are byte-identical and nothing
+# in its build reads the profile), so demanding a suffixed copy would block every
 # non-default run. AXIS_FREE marks such inputs.
-# build_scores_step already declared `# naming: axis-free` on both writes. That was
-# a claim; the measurement above backs it.
+# build_scores declares both of its writes axis-free, as measured above.
 AXIS_FREE = ()                      # the name carries no run axis at all
-# Every axis the writers put in a name, taken from settings.AXES. The arm is left
-# out because it is part of the stem (daily_trades_v1_<tag> against
-# daily_trades_<tag>), not of the tail.
-#
-# This was a hand-kept string, "cadence,profile,tax,survivorship", and it fell
-# behind settings.AXES when dd, capital, impact, pcap and fixed were added. A v1 or
-# v2 run with any of those five asked for the default cell's unsuffixed trade
-# file, so on a fresh clone it stopped at STEP 10p, and where that file existed
-# the check passed without looking at the file the run had written.
+# Every axis the writers put in a name, taken from settings.AXES so the guard
+# cannot fall behind it. The arm is left out because it is part of the stem
+# (daily_trades_v1_<tag> against daily_trades_<tag>), not of the tail.
 RUN_AXES = tuple(a for a in settings.AXES if a != "arm")
 
 
 def _required_inputs():
-    """The guard table, per registered universe. See the block above.
+    """The guard table, per registered universe.
 
-    EVERY ENTRY IS A 4-TUPLE and the fourth field is compulsory. A default would
-    reproduce exactly the defect being closed: the whole failure was a rule applied
-    uniformly to inputs that do not all carry the same axes, so "unspecified" must
-    not be spellable.
+    Every entry is a 4-tuple and the fourth field (the axes the name carries) is
+    compulsory. There is no default, because inputs do not all carry the same
+    axes and one rule applied to all of them asks for the wrong file.
     """
     import settings
     from settings import REGISTRY
@@ -364,32 +326,29 @@ def _required_inputs():
            "nt_execute": [], "nt_export_scores": [], "tax_report": [],
            "bh_lots_after_tax": []}
     for u in REGISTRY.values():
-        # ARM-TAGGED. daily_trades_<tag>.csv is v2's audit trail and a selection
-        # without v2 writes no v2 trail at all; daily_trades_v1_<tag>.csv exists
-        # only when v1 is selected. Demanding either unconditionally made
-        # `--arm v1,v3` impossible from a cold tree, and it only ever passed
-        # because an earlier default run had left the file on disk.
+        # Arm-tagged: daily_trades_<tag>.csv is v2's audit trail and exists only
+        # when v2 is selected; daily_trades_v1_<tag>.csv only when v1 is.
+        # Demanding either unconditionally would make `--arm v1,v3` fail from a
+        # cold tree.
         out["make_chart"].append(
             (settings.tagged_artefact(u, "daily_trades"),
              _step_label("audit_step", u.tag), f"u:{u.tag},v2", RUN_AXES))
         out["make_chart"].append(
             (settings.tagged_artefact(u, "daily_trades_v1"),
-             _step_label("engine_v2_final", u.tag), f"u:{u.tag},v1", RUN_AXES))
+             _step_label("backtest_v1_v2", u.tag), f"u:{u.tag},v1", RUN_AXES))
         # The combined step reads each selected universe's trade log. The entry
         # names its universe (u:) as well as its arm, so it drops when that
-        # universe is not selected. STEP 12b is still a whole-run step, so u: is
+        # universe is not selected. STEP 12b is a whole-run step, so u: is
         # resolved against the run's selection.
         out["make_combined_universes"].append(
             (settings.tagged_artefact(u, "daily_trades"),
              _step_label("audit_step", u.tag), f"u:{u.tag},v2", RUN_AXES))
-        # UNIVERSE-TAGGED. The port loads the parquet for each SELECTED universe,
-        # and a run that selected one universe has one of these.
+        # Universe-tagged: the port loads the parquet for each selected universe.
         out["nt_execute"].append(
             (settings.nautilus_scores(u),
              _step_label("nt_export_scores", None), f"u:{u.tag}", AXIS_FREE))
-        # STEP 16 reads the score panel build_scores wrote. Named so that if the
-        # two are ever re-ordered the run stops with the missing filename and the
-        # step that owes it, instead of dying inside pandas.
+        # STEP 16 reads the score panel build_scores wrote. If the two are
+        # re-ordered the run stops with the missing file and the step that owes it.
         out["nt_export_scores"].append(
             (settings.score_cache(u),
              _step_label("build_scores", u.tag), f"u:{u.tag}", AXIS_FREE))
@@ -404,9 +363,8 @@ def _required_inputs():
 
 REQUIRED_INPUTS = _required_inputs()
 
-# DECLARE OR FAIL, CHECKED AT IMPORT. The table is derived, so this can only fire
-# on an edit to _required_inputs() -- which is the point: the next person adding a
-# consumer is stopped here rather than inheriting a silent default.
+# Checked at import: an entry added to _required_inputs() without its fourth field
+# stops here instead of getting a silent default.
 _undeclared = [(c, e[0].name) for c, lst in REQUIRED_INPUTS.items() for e in lst
                if len(e) < 4]
 if _undeclared:
@@ -415,15 +373,15 @@ if _undeclared:
         "name carries:\n"
         + "\n".join(f"    {c}  {n}" for c, n in _undeclared)
         + "\n  Add AXIS_FREE or RUN_AXES as the fourth field. There is no "
-          "default, because the defect this closes was a rule applied uniformly to "
-          "inputs that do not all carry the same axes.")
-# Kept as the canonical set of pipeline script names. run()'s membership guard used
-# it; run.py needs the same answer when it maps a step to its universe.
+          "default, because inputs do not all carry the same "
+          "axes.")
+# The set of pipeline step names; run.py uses it when it maps a step to its
+# universe.
 _PIPELINE_SCRIPTS = {row[1] for row in PIPELINE_ORDER}
 
 
 def entry_applies(e, tag, usel, asel, label="", script=""):
-    """Is this REQUIRED_INPUTS entry required by THIS INVOCATION?
+    """Whether this REQUIRED_INPUTS entry is required by this invocation.
 
     Called by check_inputs() at run time and by the plan check at plan time, so
     both apply the same rule.
@@ -437,11 +395,9 @@ def entry_applies(e, tag, usel, asel, label="", script=""):
     else an arm that must be selected. A u: qualifier is checked against the
     invocation's universe, not the run's selection.
     """
-    # ----------------------------------------------------------------------
-    # DECLARE OR FAIL. A per-universe invocation reaching an entry without a u:
-    # qualifier is refused: skipping would fail later inside pandas, and assuming
+    # A per-universe invocation reaching an entry without a u: qualifier is
+    # refused: skipping it would fail later inside pandas, and assuming a universe
     # would demand another universe's files.
-    # ----------------------------------------------------------------------
     # Imported locally: the plan check imports this module and must not pull an
     # axis module in at import time.
     from settings import tax as _tax
@@ -468,16 +424,12 @@ def entry_applies(e, tag, usel, asel, label="", script=""):
             continue
         if q.startswith("tax:"):
             # tax: is checked against the run, unlike u:, because no script serves
-            # both a taxed and an untaxed invocation. No entry uses it yet; a
-            # consumer of a tax-only artefact would.
+            # both a taxed and an untaxed invocation. No entry uses it.
             ok = (_tax.selected() if q[4:] == "on" else not _tax.selected())
         elif q.startswith("u:"):
-            # THE tag-IS-None BRANCH IS THE WHOLE-RUN CONTRACT, NOT A FALLBACK.
-            # PIPELINE_ORDER's third field is None for a step whose main() takes no
-            # universe (reports.py; likewise STEP 12b, 16, 17). Such a
-            # step is invoked ONCE and legitimately reads every SELECTED universe,
-            # so the run's selection is the correct scope for it -- the only scope
-            # it has. A per-universe invocation has a narrower one and must use it.
+            # tag is None for a whole-run step (STEP 12b, 15, 16, 17): it runs once
+            # and reads every selected universe, so the run's selection is its
+            # scope. A per-universe invocation is scoped to its own universe.
             ok = (q[2:] == tag) if tag is not None else (q[2:] in usel)
         else:
             ok = q in asel
@@ -489,18 +441,9 @@ def entry_applies(e, tag, usel, asel, label="", script=""):
 def check_inputs(label, script, tag):
     """Fail by name before a step runs, rather than from inside pandas.
 
-    AN ENTRY MAY CARRY A THIRD FIELD, the arm it belongs to. That input is
-    required only when the arm is selected: daily_trades_v1_midcap150.csv is not
-    written by `--arm v2`, and demanding it there turned a correct selective run
-    into a hard stop. Entries with no third field are required unconditionally,
-    which is all of them but two.
-
-    THE STATIC INVENTORY IS UNAFFECTED, AND NOT FOR THE REASON THIS DOCSTRING
-    USED TO GIVE. It said check_pipeline_order reads the literal paths out of
-    REQUIRED_INPUTS, so they had to stay literal. It does not: analyse() scans
-    PIPELINE_ORDER's step scripts and their STEP_HELPERS, and run.py is never
-    among them. The edge inventory is unaffected because this table was never part
-    of it -- which is what made step 8 possible.
+    Exits with a report of every missing input that this invocation requires
+    (see entry_applies() for the qualifier rules). The static ordering check does
+    not read REQUIRED_INPUTS; it scans the step scripts and their STEP_HELPERS.
     """
     import portfolio as _ar
     _sel = set(_ar.selected_names())
@@ -509,19 +452,11 @@ def check_inputs(label, script, tag):
         """Exactly the name this run's axes produce, or the run does not start.
 
         No fallback to the canonical name or a cadence sibling: either could be
-        satisfied by another profile's file and attribute the input to the
-        wrong file. The name is built the way the producers build it.
+        satisfied by another profile's file. The name is built the way the
+        producers build it.
         """
-        # ONLY THE AXES THIS INPUT'S NAME ACTUALLY CARRIES. This used to compose
-        # both suffixes onto every input, which is how a correct refusal came to
-        # be raised against a file that does not and should not exist: the score
-        # panel is invariant to both axes, so there is no _r200 or _tradeable copy
-        # of it for build_scores to have written. Measured; see the block above
-        # _required_inputs(). An input that DOES carry an axis is unchanged, and
-        # the substitution refusal below is unchanged with it.
-        #
-        # settings.tail composes the suffixes the writers use, in their order, so
-        # the check cannot list a different set of axes from the writers.
+        # Only the axes this input's name carries. settings.tail composes the
+        # suffixes the writers use, in their order.
         _sfx = settings.tail(axes)
         want = f if not _sfx else f.with_name(f.stem + _sfx + f.suffix)
         if want.exists():
@@ -535,8 +470,8 @@ def check_inputs(label, script, tag):
     _usel = set(settings.universe_axis.selected_tags())
 
     def _wanted(e):
-        """This invocation's view of one entry. See entry_applies() above -- ONE
-        definition, shared with check_pipeline_order.plan_analyse()."""
+        """This invocation's view of one entry, by the rule in entry_applies(),
+        which the plan check shares."""
         return entry_applies(e, tag, _usel, _sel, label, Path(script).name)
 
     _found = []
@@ -573,17 +508,8 @@ def check_inputs(label, script, tag):
     sys.exit(1)
 
 
-# THE SUBPROCESS RUNNER IS GONE, AND SO IS THE GUARD IT CARRIED.
-# run() used to spawn each step with sys.executable and refuse any script absent
-# from PIPELINE_ORDER -- a step added to main() but not to the list would otherwise
-# have been invisible to the static ordering check. main() no longer names steps at
-# all: run.py iterates PIPELINE_ORDER itself, so a step outside the list cannot run
-# in the first place and the guard has nothing left to catch. It is removed rather
-# than kept as unreachable code that reads like it is still protecting something.
-
-
 # ======================================================================================
-# STEP: BUILD THE SCORE PANEL.
+# Step: build the score panel.
 # ======================================================================================
 # One universe's raw panel and monthly scores; the body is model.py's. build_panel
 # is pointed at a constituents-only directory (u.prepare_data_dir()), and the
@@ -591,63 +517,48 @@ def check_inputs(label, script, tag):
 # u.score_cache, each with a .source sidecar.
 
 def build_scores(u):
-    """The step, as a function, so run.py can call it in process.
-
-    NO TRANSITIONAL ASSERT AND NO REGISTRY SUBSCRIPT.
-    """
+    """Build one universe's score panel; run.py calls this in process."""
     model.run(u)
 
 
 # ======================================================================================
-# STEP: THE ENGINE RUN PER UNIVERSE (v1, v2, buy-and-hold).
+# Step: the engine run per universe (v1, v2, buy-and-hold).
 # ======================================================================================
 # Same strategy, features and hyperparameters for every universe. What differs
 # per universe in the published artefacts (params keys and order, chart title,
 # validation_status) is data in settings.py, not code here.
 
 warnings.filterwarnings("ignore")
-# midcap150 has run under the SAME static-membership bias as nifty100 since it existed --
-# 148 of TODAY'S index members backfilled to 2019 -- and said nothing about it in any
-# output it wrote. nifty100's engine has reported it all along. The bias was never
-# universe-specific; only the disclosure was.
 
+# REBAL is the default cadence; a run's cadence is cadence.selected().
 REBAL, VOL_WIN = 20, 60
-# REBAL ABOVE IS THE DEFAULT AND STAYS 20.
 TOP_N, BUFFER = settings.TOP_N, settings.BUFFER
-# THE DEFAULT, defined once in settings.capital_axis. A run's capital is
-# capital_axis.selected(); this name stays for callers that want the default.
+# The default capital, defined in settings.capital_axis. A run's capital is
+# capital_axis.selected(); this name is for callers that want the default.
 START_CAPITAL = _capital_axis.DEFAULT
-# Date-based and inclusive.
 
 
-# The paths this run composed, in write order, for the report lines at the end of
-# main(). Deduplicated when reported: a name composed twice (once for the write,
+# The paths this run composed, in write order, for the report line at the end of
+# backtest_v1_v2. Deduplicated when reported: a name composed twice (once for the write,
 # once for the print) is one file.
 _WROTE = []
 
 
 def _c(path):
-    """This run's name for an output whose content depends on the cadence.
+    """This run's name for an output whose content depends on the run axes.
 
-    THE LITERAL STAYS IN THE CALL. Writers are spelled `_c(M / "<name>.csv")`
-    rather than routed through a precomputed variable, because check_pipeline_order
-    reads the `M / "<literal>"` shape out of the source to resolve this step's
-    edges -- and a computed name made three of them vanish once already.
+    With every axis at its default the path is returned unchanged; otherwise the
+    axis suffixes are appended (v2FINAL_equity_r40.csv), so a non-default run
+    never overwrites the published file. Each axis changes every number this step
+    writes (the `tradeable` profile caps fills by volume, tax=on deducts tax from
+    cash, and so on). The composed path is recorded in _WROTE.
 
-    At the default cadence this returns the path unchanged, so every published
-    filename is exactly what it has always been. A non-default cadence gets
-    v2FINAL_equity_r40.csv beside it and never replaces the published file.
-
-    THE PROFILE IS PART OF THIS NAME. `tradeable` caps fills at the symbol's
-    prior-20-session median volume, which changes every number this step writes.
+    Writers keep the literal in the call, `_c(M / "<name>.csv")`, because
+    check_pipeline_order reads that shape from the source to resolve this step's
+    edges; a computed name hides the edge.
     """
     import settings
     from settings import tax as _tax
-    # tax=on deducts a lump sum from cash on a payment date, which changes
-    # the cash path, the integer share counts sized from it and therefore
-    # every number this step writes -- exactly the way `tradeable` does.
-    # Writing those into the canonical filenames would be the same defect on
-    # a fourth axis.
     from settings import survivorship_axis as _sva
     from settings import dd_axis as _dda
     from settings import capital_axis as _capa
@@ -662,86 +573,66 @@ def _c(path):
             else (cadence.suffix() + settings.profile_axis.suffix() + _tax.suffix() + _sva.suffix()
                   + _dda.suffix() + _capa.suffix() + _impa.suffix() + _pca.suffix() + _fxa.suffix() + _sta.suffix() + settings.shortfall_axis.suffix()))
     out = path if not _sfx else path.with_name(path.stem + _sfx + path.suffix)
-    # Record the composed name here, so the closing report lists what this run
-    # wrote rather than the canonical names. Every caller is <writer>(_c(...)),
-    # and a write that raises stops the step before the report.
+    # Recorded here so the closing report lists the names this run wrote. Every
+    # caller is <writer>(_c(...)), and a write that raises stops the step before
+    # the report.
     _WROTE.append(out)
     return out
 
 
-def engine_v2_final(u):
-    # EVERY PER-UNIVERSE VALUE COMES FROM THE REGISTRY, none from this file.
-    # `tag` is spelled as a plain local and used in f-strings as "{tag}" because
-    # check_pipeline_order substitutes THAT placeholder and no other: an f-string
-    # written "{u.tag}" is not a word-character placeholder and every path built
-    # from it would fall into unresolved, taking this step's producer edges with it.
+def backtest_v1_v2(u):
+    """Run v1, v2 and buy-and-hold for one universe and write the v2FINAL_* files.
+
+    Writes v2FINAL_comparison, _yearly, _equity, _params.json and chart_v2FINAL,
+    plus daily_trades_v1_<tag>.csv when v1 is selected, then runs the v3/v4 arms
+    through run_v34 and prints the verdict. Every per-universe value comes from
+    the registry.
+    """
+    # `tag` is a plain local used in f-strings as "{tag}" because
+    # check_pipeline_order substitutes that placeholder and no other; a path built
+    # from "{u.tag}" would be unresolved and lose this step's producer edges.
     tag = u.tag
     M = Path(u.metrics_dir)
     _T = u.engine_text
-    # ONE UNIVERSE'S WRITES PER CALL. run.py calls main() once per universe in one
-    # process, and module_state restores globals a step reassigns, not a list it
-    # appends to. So nifty100's "Saved ->" line listed midcap150's
-    # daily_trades_v1_midcap150.csv, written by the call before it.
+    # run.py calls this once per universe in one process, and module_state
+    # restores reassigned globals, not appended lists, so clear the previous
+    # universe's writes.
     _WROTE.clear()
-    # ONE BANNER, FROM THE LABEL. It was registry text followed by this fixed
-    # line, so midcap150, whose registry banner was the fixed line, printed it
-    # twice.
     print("=" * 100)
     print(f"ENGINE v2 FINAL -- {u.label}: cross-sectional ranking + inverse-vol + "
           f"breadth scaling")
     print("=" * 100)
     print(f"  SURVIVORSHIP: {market_data.describe_state()}")
 
-    # nifty100's engine has always used model.require_cache with the permanent copy
-    # as the fallback; this now matches it. Pre-existing bug, not introduced by the
-    # V34 work. Guard loaded per universe -- see market_data.set_tradeability.
+    # The tradeability guard is loaded per universe (market_data.set_tradeability).
     market_data.set_tradeability(u)
     src = model.require_cache(u.score_cache, what=_T["panel_what"])
     p = read_table(src, parse_dates=["date"])
-    # THE INDEX MUST NOT BE IN THE PANEL AS A TRADABLE NAME, where the universe
-    # declares that check. nifty100's engine has always asserted it; midcap150's never did.
-    # Preserved as declared per-universe data rather than switched on for both --
-    # turning it on for midcap150 is a behaviour change and belongs in its own commit.
+    # The index must not be in the panel as a tradable name. The check runs only
+    # where the universe's engine_text declares it.
     if _T.get("assert_index_absent") and u.index_name:
         assert u.index_name not in set(p["symbol"].unique()), \
             "the index is in the score panel as a tradable name"
     px = p.pivot_table(index="date", columns="symbol", values="close").ffill()
     op = p.pivot_table(index="date", columns="symbol", values="open").ffill()
     sc = p.pivot_table(index="date", columns="symbol", values="score")
-    # THE UNIVERSE'S WINDOW: settings.BT_START_DATE..BT_END_DATE for every static row;
+    # The universe's window: settings.BT_START_DATE..BT_END_DATE for every static row;
     # a pit row starts at its first membership row when that is later.
     bd = u.trading_days(px.index)
     pc = precompute(px)
     mom20 = px / px.shift(20) - 1
 
-    # baseline (inv-vol, always invested) and final (breadth-scaled) The
-    # baseline's per-trade log is captured and persisted below. v1 rebalances
-    # every 20 days and pays real costs -- more than v2 does, because it is always
-    # 100% invested and so trades in larger size -- but only its TOTALS used to
-    # survive, in v2FINAL_comparison.csv. `audit` only appends to lists; it
-    # changes no arithmetic, and the equity curve is asserted identical to the
-    # un-audited baseline below.
+    # v1 baseline (inverse-vol, always invested) and v2 final (breadth-scaled).
+    # v1's per-trade log is captured through `audit`, which only appends to lists
+    # and changes no arithmetic.
     base_audit = {k: [] for k in
                   ("holdings", "summary", "trades", "ranking", "decisions", "skipped")}
-    # THE RUN'S CADENCE, PASSED AS AN ARGUMENT. `_reb` is 20 by default, which is
-    # what REBAL already was, and `_rebal = REBAL if rebal is None else int(rebal)`
-    # resolves both to the same 20 -- so the default path is byte-identical.
+    # Cadence, tax selection and the profile's volume cap are read once and passed
+    # as arguments; backtest_exposure takes them as parameters (portfolio.py gives
+    # the reason). The cap is None under profile="research", so `q` is untouched.
     _reb = cadence.selected()
-    # THE TAX SELECTION, READ ONCE AND PASSED AS AN ARGUMENT -- exactly as _reb
-    # above and participation_cap below. backtest_exposure's tax_enabled is a
-    # PARAMETER by design (portfolio.py gives the reason: same as rebal
-    # and participation_cap), so it stays one; what was missing was any caller on
-    # the PUBLISHED path passing it.
-    #
-    # tax_enabled defaulted to False at every one of the 31 call sites except
-    # reports.py's and backtest_runs.py's, so `--tax on` moved filenames and
-    # nothing else: 36 of 40 suffixed artefacts were BYTE-IDENTICAL to their
-    # untaxed twins and the other 4 differed only in a header label. The axis
-    # renamed; it did not charge.
     from settings import tax as _tax_axis
     _taxon = _tax_axis.selected()
-    # THE PROFILE'S CAP, RESOLVED ONCE AND PASSED AS AN ARGUMENT. None under
-    # profile="research", so `q` is untouched and the published history is exact.
     import costs
     import settings
     _capkw = costs.cap_kwargs(u)
@@ -774,8 +665,8 @@ def engine_v2_final(u):
     print(yr.to_string())
     yr.to_csv(_c(M / "v2FINAL_yearly.csv"))
 
-    # Arm-keyed columns (Arm.equity_column, as in v34_equity.csv). Older files
-    # use strategy/baseline_invvol; equity_series reads both.
+    # Arm-keyed columns (Arm.equity_column, as in v34_equity.csv). equity_series
+    # also reads the strategy/baseline_invvol column names.
     pd.DataFrame({"date": fin_eq.index,
                   "v1_invvol_none": base_eq.values,
                   "v2_invvol_breadth": fin_eq.values,
@@ -799,33 +690,27 @@ def engine_v2_final(u):
         print(f"   v1 baseline: {len(bt)} trades, TC Rs {bt['tc'].sum():,.0f} "
               f"-- trade log NOT WRITTEN, v1 is not in this run's arm selection")
 
-    # THE KEY SET AND KEY ORDER ARE PER-UNIVERSE DATA, and json.dumps preserves
-    # insertion order, so this loop is what keeps v2FINAL_params.json byte-identical
-    # across the merge. midcap150 writes no "universe" and no "n_symbols"; nifty100 writes
-    # both and writes no "validated"/"rejected". Neither set is more correct --
-    # they are what the two engines happened to write. Unifying them would move a
-    # published artefact, which is a judgement and belongs in its own commit.
+    # The key set and key order of v2FINAL_params.json are per-universe data
+    # (u.engine_params_keys); json.dumps preserves insertion order. Unifying them
+    # would change a published artefact.
     _vals = {
         "model": "cross-sectional LightGBM, 17 feats, 10-seed, monthly, 32d purge",
         "sizing": "inverse-volatility (1/vol60)",
         "exposure": "breadth scaling = fraction of positive-20d-momentum stocks",
-        # THE CADENCE THIS RUN ACTUALLY USED, not the module default. Writing
-        # REBAL here produced v2FINAL_params_r40.json saying rebalance_days: 20 --
-        # a file named for one cadence whose contents claimed another, which is
-        # the worst of the two possible errors because the name looks right.
+        # The cadence this run used, not the module default, so the contents
+        # match the cadence in the file name.
         "top_n": TOP_N, "buffer": BUFFER, "rebalance_days": _reb,
         "avg_exposure_pct": round(expo*100),
         "n_symbols": int(p["symbol"].nunique()),
         "sharpe": mfin["Sharpe"], "maxdd_pct": mfin["MaxDD%"], "cagr_pct": mfin["CAGR%"],
         "cash_yield": CASH_YIELD,
-        # STATED IN THE ARTEFACT, not only on the chart, so a reader of
+        # Stated in the file, not only on the chart, so a reader of
         # v2FINAL_params.json alone knows which membership basis produced it.
         # In a pit run, the whole pit record: verdict, residual survivorship and
-        # the look-ahead note. The static value is unchanged.
+        # the look-ahead note.
         "survivorship": (market_data.params_fields(u.tag)["survivorship"] if market_data.is_pit()
                          else market_data.describe_state()),
-        # THE DRAWDOWN-LIMIT AXIS: present only with --dd, so this file is
-        # unchanged without it.
+        # Each axis key is present only when that axis is off its default.
         **({} if dd_axis.is_default() else {"dd": dd_axis.params()}),
         **({} if _capital_axis.is_default() else {"capital": _capital_axis.selected()}),
         **({} if impact_axis.is_default() else {"impact_k": impact_axis.selected()}),
@@ -833,9 +718,8 @@ def engine_v2_final(u):
         "vs_buyhold": (f"Sharpe {mfin['Sharpe']} vs {mbh['Sharpe']}, "
                        f"MaxDD {mfin['MaxDD%']}% vs {mbh['MaxDD%']}%, "
                        f"CAGR {mfin['CAGR%']}% vs {mbh['CAGR%']}%"),
-        # A DICT MEANS MEASURED, A STRING MEANS NOT MEASURED ON THIS UNIVERSE.
-        # The asymmetry is the record of which universe got the validation work;
-        # see settings.py, where it is kept deliberately un-flattened.
+        # A dict means measured, a string means not measured on this universe
+        # (settings.py keeps the two forms distinct).
         "validation_status": u.validation_status,
     }
     _vals.update(u.engine_params_static or {})
@@ -858,9 +742,7 @@ def engine_v2_final(u):
     ax[0].axhline(0, color="k", lw=.7, alpha=.5)
     ax[0].set_ylabel("Cumulative return (%)")
     ax[0].yaxis.set_major_formatter(PercentFormatter(decimals=0))
-    # It was registry text, and midcap150's carried a fixed performance claim
-    # ("~half the drawdown, higher Sharpe") that no longer matched its own
-    # numbers.
+    # The title states no performance claim; the figures are in the legend.
     ax[0].set_title(settings.run_label(u.label, ["v1", "v2"]) + "\n"
                     + f"{u.label} -- ranking + inverse-vol + breadth-scaled exposure\n"
                     + market_data.describe_state(), fontsize=10)
@@ -881,10 +763,8 @@ def engine_v2_final(u):
 
     # ------------------------------------------------------------------ V3/V4
     # v1 and v2 above are passed in rather than recomputed, so the arms in
-    # v34_comparison.csv are the same curves that wrote v2FINAL_equity.csv. Same
-    # process, same panel, same dates, same seeds -- which is what the spec
-    # requires. Nothing above this line is altered; v2FINAL_* keeps its names and
-    # columns.
+    # v34_comparison.csv are the same curves as v2FINAL_equity.csv: same process,
+    # panel, dates and seeds.
     _arm_audits = {}
     v34_comp, v34_subs, _ = run_v34(
         M, u.label, tag, px, op, sc, bd, pc, mom20,
@@ -903,22 +783,13 @@ def engine_v2_final(u):
     print(v34_comp.to_string(index=False))
     print("\n SUB-PERIODS")
     print(v34_subs.to_string(index=False))
-    # NO "saved ->" LINE FOR THE v34 FAMILY HERE. Those five files are written by
-    # backtest_runs.run_v34, which composes their names over THREE axes -- arm,
-    # cadence and profile -- none of which this step can see from the literals it
-    # used to print. run_v34 reports its own writes; a step reporting another
-    # step's output was how the wrong five names came to be printed.
+    # No "saved ->" line for the v34 files here: run_v34 composes their names over
+    # the arm and run axes and reports its own writes.
 
-    # THE VERDICT AND THE SELECTIVITY NOTE ARE COMPUTED FROM THIS RUN. Until
-    # every run, tax on included; nifty100's before- and after-tax edge (+0.46,
-    # -1.59) in every universe's verdict; and a TOP_N comparison against two
-    # retired universes of 58 and 74 names. Every figure below now comes from
-    # this universe, cadence, profile and tax setting, or from the registry.
-    #
-    # THE VERDICT COVERS THE ARMS THE RUN SELECTED. It reported v2 on every run,
-    # because this step always computes v1 and v2, so `--arm v1,v3` printed a v2
-    # verdict. Each selected arm's row is in v34_comp, which run_v34 built from
-    # the same curves this step published, and its audit holds the tax it paid.
+    # The verdict and the selectivity note are computed from this run's universe,
+    # cadence, profile and tax setting, or from the registry. The verdict covers
+    # the arms the run selected; each one's row is in v34_comp and its audit holds
+    # the tax it paid.
     _sel = arm_reg.selected()
     _rows = v34_comp.set_index("Config")
     _bhm = _rows.loc["buy & hold equal-weight"]
@@ -950,7 +821,7 @@ def engine_v2_final(u):
         print("  Where an arm holds cash, raw CAGR is not the right comparison on its own --\n"
               "  return per deployed rupee and drawdown are.")
     print(f"  Idle cash earns {CASH_YIELD*100:g}%, so none of the return above comes from interest.")
-    # THE STOP ARMS' EXITS AND RE-ENTRIES, from the audit of the run above.
+    # The stop arms' exits and re-entries, from the audit of the run above.
     for a in [x for x in _sel if x.stop is not None]:
         _ev = pd.DataFrame(_arm_audits[a.name].get("stop_events", []))
         _st = a.kwargs["drawdown_stop"]
@@ -976,8 +847,8 @@ def engine_v2_final(u):
                   f"{r['peak']:>14,.2f} {r['equity']:>14,.2f} {_dd:>9} {_br:>8}")
     if _taxon:
         _paid = [f"{a.name} Rs {_arm_audits[a.name]['tax']['cum_tax']:,.2f}" for a in _sel]
-        # THE LAST-DAY FIGURE IS backtest_runs.held_lots', the one COST_SUMMARY and
-        # BH_LOTS report for the buy & hold sold on the last day.
+        # The last-day figure is held_lots', the one COST_SUMMARY and BH_LOTS
+        # report for the buy & hold sold on the last day.
         _bh_tax = held_lots(px, op, bd)["detail"]["tax"]
         print(f"  Capital-gains tax was charged in this run and every figure above is after it.\n"
               f"  Tax paid: {', '.join(_paid)}.\n"
@@ -1000,9 +871,8 @@ def engine_v2_final(u):
     print("=" * 100)
     print(f"\n  TOP_N is {TOP_N} for every universe. The share of each registered "
           f"universe that it buys:\n")
-    # A UNIVERSE WITH NO PRICE FILES ON DISK HAS NO NAMES, so it is listed last
-    # and said so. A data folder copied for some universes only divided by zero
-    # here and failed the step.
+    # A universe with no price files on disk has no names; it is listed last and
+    # skipped, instead of dividing by zero.
     for _v in sorted(_REG.values(), key=lambda v: (not v.symbol_list, len(v.symbol_list), v.tag)):
         _n = len(_v.symbol_list)
         if not _n:
@@ -1018,34 +888,33 @@ def engine_v2_final(u):
   is a separate pre-registered experiment. Choosing it after seeing these numbers
   would be fitting the parameter to the result.
 """)
-    # WHAT WAS WRITTEN, NOT WHAT IS USUALLY WRITTEN. Under the default axes this
-    # prints exactly the five names it always did, plus daily_trades_v1_<tag>.csv
-    # when v1 is selected -- which this step writes and the old line never
-    # mentioned. Under `--rebal 200` it prints the _r200 names, which are the files
-    # that exist.
+    # The names this run composed and wrote, e.g. the _r200 names under
+    # `--rebal 200`.
     print("Saved -> " + ", ".join(dict.fromkeys(q.name for q in _WROTE)))
 
 
 # ======================================================================================
-# THE ARM RUNNER: run_arm, run_v34 AND THE v34 WRITERS.
+# The arm runner: run_arm, run_v34 and the v34 writers.
 # ======================================================================================
-# The four-arm measurement on one already-built panel, dates and seeds. v1 and v2
-# are the curves the engine run already produced, passed in, so v34_comparison
-# and v2FINAL_equity hold the same series. Only v3 and v4 are computed here.
-# metrics() is not changed (v2FINAL_comparison.csv's columns must not move); the
-# extra columns (volatility, average deployed, final equity) are added here.
+# The arm measurement on one already-built panel, dates and seeds. v1 and v2 are
+# the curves the engine run produced, passed in, so v34_comparison and
+# v2FINAL_equity hold the same series. The extra columns (volatility, average
+# deployed, final equity) are added here so metrics(), and with it
+# v2FINAL_comparison.csv's columns, stay fixed.
 
 def deployed_none(expo):
-    """Deployed% of a mode-"none" arm. 100 without the drawdown limit, as it always
-    was. With it, the engine's fourth return value, which is then the mean
-    invested fraction at the close after the limit (test_exposure)."""
+    """Deployed% of a mode-"none" arm.
+
+    100 without the drawdown limit. With it, the engine's fourth return value,
+    the mean invested fraction at the close after the limit (test_exposure)."""
     from settings import dd_axis as _dda
     return 100.0 if _dda.is_default() else float(expo) * 100
 
 
 def _dd_params():
-    """{"dd": ...} when the drawdown-limit axis is on, {} when off, so a params
-    file from a run without --dd is the file it always was. The other axes
+    """Params entries for the axes that are off their default.
+
+    {"dd": ...} when the drawdown-limit axis is on, {} when off; the other axes
     likewise, except buy_shortfall, which is written for every run."""
     from settings import dd_axis as _dda
     from settings import capital_axis as _capa
@@ -1066,12 +935,8 @@ def _dd_params():
 def _window_label(eq=None):
     """One line naming the window every figure on the chart belongs to.
 
-    Three different trade counts on three different windows once appeared on one
-    chart with none of them labelled: 981 research fills on the 1,836-day window,
-    978 port fills on the same window, and 997 fills from a depth study on the
-    retired 1,842-day window. A trade count without its window is not checkable,
-    and a CAGR without its window has already been quoted against the wrong one
-    in this project.
+    A trade count or CAGR without its window cannot be checked or compared.
+    `eq`, when given, adds its number of trading days.
     """
     import settings
     n = f", {len(eq):,} trading days" if eq is not None else ""
@@ -1089,7 +954,7 @@ def ann_vol_pct(eq):
 
 
 def arm_row(eq, label, tc=0, ntr=0, deployed_pct=100.0):
-    """metrics() plus the three columns the spec asks for that it does not carry."""
+    """metrics() plus AnnVol%, Deployed% and FinalEquity."""
     m = metrics(eq, label, tc, ntr)
     m["AnnVol%"] = ann_vol_pct(eq)
     m["Deployed%"] = round(float(deployed_pct), 1)
@@ -1100,14 +965,11 @@ def arm_row(eq, label, tc=0, ntr=0, deployed_pct=100.0):
 def held_and_skips(audit, halves=None):
     """(mean names held per rebalance, cash-short skip count) from an audit dict.
 
-    THESE TWO COLUMNS EXIST BECAUSE SIZING TURNED OUT TO CHANGE THE PORTFOLIO.
-    Selection is rank-based and identical across arms -- verified, the top-8 target
-    sets match on all 92 rebalances. But `invest_val` is computed over the WHOLE
-    portfolio while new entrants are funded from CASH ALONE, so when the new names'
-    combined target exceeds available cash the tail of the score-descending buy
-    loop is skipped. Pro-vol hits that more often than inverse-vol. Without these
-    columns a reader of v34_comparison.csv would assume v1 and v3 held the same
-    names. They did not.
+    Selection is rank-based and identical across arms, but sizing changes what is
+    held: `invest_val` is computed over the whole portfolio while new entrants are
+    funded from cash alone, so when their combined target exceeds available cash
+    the tail of the score-descending buy loop is skipped. Pro-vol hits this more
+    often than inverse-vol, so v1 and v3 do not hold the same names.
 
     halves=None gives the full period; otherwise (y0, y1) restricts to one half.
     """
@@ -1139,7 +1001,7 @@ def held_and_skips(audit, halves=None):
 def sub_rows(curves, halves, audits=None):
     """One row per (arm, half). Every cell carries CAGR and volatility.
 
-    Each half is sliced FROM THE ARM'S OWN CURVE, which is already restricted to
+    Each half is sliced from the arm's own curve, which is already restricted to
     the backtest window, so the late half ends on the window's last day rather
     than on the last day of the price panel.
     """
@@ -1166,12 +1028,10 @@ def sub_rows(curves, halves, audits=None):
 
 
 def _git_state():
-    """Describe the tree the run actually happened on, dirt included.
+    """Describe the tree the run happened on: commit, dirty flag, changed files.
 
-    Recording a bare commit hash was misleading: the working tree had roughly two
-    dozen modified files, so the hash pointed at a tree that did not describe the
-    run. A field pointing at the wrong tree is worse than an absent field, so this
-    reports the commit AND whether the tree was dirty AND how many files differed.
+    A bare commit hash does not describe a run made on a dirty tree, so the
+    dirty flag and the count of modified or untracked files are recorded with it.
     """
     def _run(args):
         try:
@@ -1198,11 +1058,11 @@ def _git_state():
 
 
 # naming: arm,cadence,profile via SFX -- the caller composes SFX from
-# selection_suffix() + cadence.suffix() + settings.profile_axis.suffix() + tax suffix.
+# selection_suffix() and the run-axis suffixes.
 def _write_core(M, SFX, comp, subs, ARM_ON, bd, bh, curves, universe_label,
                 universe_tag, consts, _reb, _wrote, arm_reg, cadence, costs):
-    """The canonical v34_* files and chart_v34, exactly as run_v34 wrote them
-    inline before the stop arms existed."""
+    """Write the core v34_* files (comparison, subperiods, equity, params) and
+    chart_v34, appending each path to `_wrote`."""
     comp.to_csv(M / f"v34_comparison{SFX}.csv", index=False)
     _wrote.append(M / f"v34_comparison{SFX}.csv")
 
@@ -1223,41 +1083,34 @@ def _write_core(M, SFX, comp, subs, ARM_ON, bd, bh, curves, universe_label,
         "window_start": str(bd[0].date()),
         "window_end": str(bd[-1].date()),
         "trading_days": int(len(bd)),
-        # ONLY THE ARMS THIS RUN ACTUALLY MEASURED. On a full selection this is
-        # the same four entries in the same order it has always carried.
+        # Only the arms this run measured, in ARMS order.
         "arms": {n: f"{arm_reg.ARMS[n].sizing} + mode={arm_reg.ARMS[n].mode}"
                  for n, _, _, _, _, _, _, _ in ARM_ON},
         "reference": "equal-weight buy & hold of the same universe, same panel",
-        # REBAL IS THE CADENCE THIS RUN USED. At the default the value, and so the
-        # file, is unchanged.
+        # REBAL is the cadence this run used.
         "constants": {**consts, "REBAL": _reb},
         "git_state": _git_state(),
-        # WHICH PRICE DATA THIS RUN READ. GATE 8 in checks.py reads this field
-        # back and refuses a mismatch. See model.data_fingerprint for what the
-        # digest covers and why it is the whole file rather than a row count.
+        # The price data this run read. GATE 8 in checks.py reads it back and
+        # refuses a mismatch; model.data_fingerprint says what the digest covers.
         "data_source": model.data_fingerprint(
             settings.REGISTRY[universe_tag].prepare_data_dir(),
             settings.REGISTRY[universe_tag].raw_data_dir),
         "run_date": str(pd.Timestamp.today().date()),
         "spec": "README.md",
-        # THE CAVEAT TRAVELS WITH THE NUMBERS. Present only when the profile is
-        # not `research`, so every research artefact is byte-for-byte what it was
-        # -- which the standing gate proves rather than this comment asserting.
-        # costs.gate_status() returns None under research and the key is
-        # dropped, so the key SET of a gated artefact does not move either.
+        # The profile's caveat travels with the numbers. costs.gate_status()
+        # returns None under `research` and the key is then omitted.
         **({"gate_status": costs.gate_status()}
            if costs.gate_status() else {}),
-        # PIT RUNS ONLY: the validator verdict, residual survivorship and the
+        # Pit runs only: the validator verdict, residual survivorship and the
         # look-ahead note. Absent in a static run.
         **market_data.params_fields(universe_tag),
         **_dd_params(),
     }, indent=2))
 
-    # --- chart: four arms plus the reference on one axis ---
+    # --- chart: the selected arms plus the reference on one axis ---
     fig, ax = plt.subplots(2, 1, figsize=(14, 9), height_ratios=[2, 1])
-    # COLOUR IS KEYED TO THE ARM, NOT TO POSITION. Zipping a fixed five-colour
-    # list against `curves` gave v3 v2's colour the moment v2 was deselected, so
-    # the same arm changed colour between two charts in the same directory.
+    # Colour is keyed to the arm, not to position, so an arm keeps its colour
+    # whatever else is selected.
     ARM_STYLE = {"v1": ("#1f77b4", "-"), "v2": ("#d62728", "-"),
                  "v3": ("#2ca02c", "-"), "v4": ("#9467bd", "-")}
     style = [ARM_STYLE[n] for n, *_ in ARM_ON] + [("#7f7f7f", "--")]
@@ -1269,12 +1122,8 @@ def _write_core(M, SFX, comp, subs, ARM_ON, bd, bh, curves, universe_label,
     ax[0].axhline(0, color="k", lw=.6, alpha=.5)
     ax[0].set_ylabel("Cumulative return (%)")
     ax[0].yaxis.set_major_formatter(PercentFormatter(decimals=0))
-    # THE TITLE DESCRIBES THE ARMS ON THE CHART, DERIVED RATHER THAN ASSERTED.
-    # It used to say "four ... v1/v3 hold 100% invested; v2/v4 scale exposure by
-    # breadth" as a literal, which is a false statement on any subset. Derived
-    # from ARM_ON it reproduces that sentence exactly when all four are present --
-    # the always-invested arms ARE v1 and v3, the breadth-scaled ones ARE v2 and
-    # v4 -- and tells the truth when they are not.
+    # The title is derived from ARM_ON, so it describes whichever arms are on the
+    # chart.
     _CNT = {1: "one", 2: "two", 3: "three", 4: "four"}
     _flat = "/".join(n for n, *_ in ARM_ON if arm_reg.ARMS[n].mode == "none")
     _brd = "/".join(n for n, *_ in ARM_ON if arm_reg.ARMS[n].mode == "breadth")
@@ -1313,9 +1162,10 @@ def _write_core(M, SFX, comp, subs, ARM_ON, bd, bh, curves, universe_label,
 # naming: arm,cadence,profile via SFX -- every artefact here is `v34_fixed<stem>{SFX}`,
 # SFX composed in run_v34 and ending in "_fixed", the only setting that calls this.
 def _write_fixed(M, SFX, ARM_ON, bd, bh, base, u, rebal, _wrote):
-    """The fixed-capital companions: v34_fixed (figures per line), v34_fixed_years
-    (rupee P&L per calendar year) and v34_fixed_equity (the basket's and the
-    index's fixed-capital curves). See backtest_runs.py."""
+    """Write the fixed-capital companions.
+
+    v34_fixed (figures per line), v34_fixed_years (rupee P&L per calendar year)
+    and v34_fixed_equity (the basket's and the index's fixed-capital curves)."""
     w0, w1 = bd[0], bd[-1]
     rows, years = [], []
     for _, lab, _, eq, _, _, _, au in ARM_ON:
@@ -1335,11 +1185,11 @@ def _write_fixed(M, SFX, ARM_ON, bd, bh, base, u, rebal, _wrote):
 
 
 # naming: arm,cadence,profile via SFX -- every artefact here is `v34_stop_<stem>{SFX}`,
-# SFX composed from stop_selection_suffix() + cadence, profile and tax suffixes.
+# SFX composed from stop_selection_suffix() and the run-axis suffixes.
 def _write_stop(M, stop_rows, stop_curves, stop_audits, bd, bh, halves,
                 universe_label, universe_tag, consts, _reb, _wrote, arm_reg, cadence,
                 costs, _tax):
-    """The companion v34_stop_* files: the selected stop arms and the buy & hold."""
+    """Write the v34_stop_* files for the selected stop arms and the buy & hold."""
     from settings import survivorship_axis as _sva
     from settings import dd_axis as _dda
     from settings import capital_axis as _capa
@@ -1379,8 +1229,8 @@ def _write_stop(M, stop_rows, stop_curves, stop_audits, bd, bh, halves,
                               "cooldown_cycles": st.cooldown_cycles,
                               "reentry_breadth": st.reentry_breadth}
                           for n, st in _stop.items()},
-        # A FIXTURE RUN SAYS SO IN ITS OWN RECORD. It tests the wiring and is never
-        # a result (portfolio.FIXTURE_ENV).
+        # A fixture run says so in its own record: it tests the wiring and is
+        # never a result (portfolio.FIXTURE_ENV).
         "test_fixture": arm_reg.fixture_threshold() is not None,
         "reference": "equal-weight buy & hold of the same universe, same panel",
         "constants": {**consts, "REBAL": _reb},
@@ -1392,7 +1242,7 @@ def _write_stop(M, stop_rows, stop_curves, stop_audits, bd, bh, halves,
         "spec": "README.md",
         **({"gate_status": costs.gate_status()}
            if costs.gate_status() else {}),
-        # PIT RUNS ONLY: the validator verdict, residual survivorship and the
+        # Pit runs only: the validator verdict, residual survivorship and the
         # look-ahead note. Absent in a static run.
         **market_data.params_fields(universe_tag),
         **_dd_params(),
@@ -1401,12 +1251,13 @@ def _write_stop(M, stop_rows, stop_curves, stop_audits, bd, bh, halves,
 
 
 # naming: arm,cadence,profile via SFX -- every artefact this step writes is
-# named `<stem>{SFX}.<ext>` with SFX composed at backtest_runs.py from
-# selection_suffix() + cadence.suffix() + settings.profile_axis.suffix().
+# named `<stem>{SFX}.<ext>` with SFX composed in this function from
+# selection_suffix() and the run-axis suffixes.
 def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
             backtest_exposure, v1_eq, v1_tc, v1_n, v2_eq, v2_tc, v2_n, v2_expo,
             start_capital, halves, consts, v1_audit=None, audits_out=None, v1_expo=1.0):
-    """Run v3 and v4, assemble all four arms plus buy & hold, write the outputs.
+    """Run the selected v3/v4 and stop arms, assemble them with v1, v2 and buy &
+    hold, and write the outputs.
 
     `audits_out`, when a dict, receives {arm name: audit} for the selected arms, so
     the engine's verdict can state the tax each one paid."""
@@ -1414,35 +1265,18 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
         return {k: [] for k in ("holdings", "summary", "trades",
                                 "ranking", "decisions", "skipped")}
 
-    # v2 is re-run purely to obtain its audit for the two diagnostic columns. This
-    # is safe: passing an audit dict was verified to leave the equity curve, the
-    # transaction cost and the trade count bit-identical, so the reported v2 row
-    # still comes from the caller's original curve, not from this run.
+    # v2 is re-run, only when selected, to obtain its audit for the MeanNamesHeld
+    # and CashShortSkips columns. Passing an audit leaves the curve, cost and
+    # trade count unchanged, and the reported v2 row comes from the caller's curve.
     import portfolio as arm_reg
     sel = set(arm_reg.selected_names())
 
-    # GATED ON v2 BEING SELECTED, like v3 and v4 below. Its only purpose is v2's
-    # MeanNamesHeld / CashShortSkips columns; with v2 deselected there is no v2
-    # row to carry them and this is a whole backtest run for a discarded result.
-    # THE RUN'S CADENCE, AS AN ARGUMENT. Default 20, which is what these calls
-    # resolved to when they passed nothing, so the default path is unchanged.
+    # Cadence, tax selection and the profile's volume cap are read once and passed
+    # as arguments, as in backtest_v1_v2.
     from settings import cadence
     _reb = cadence.selected()
-    # THE TAX SELECTION, READ ONCE AND PASSED AS AN ARGUMENT -- exactly as _reb
-    # above and participation_cap below. backtest_exposure's tax_enabled is a
-    # PARAMETER by design (portfolio.py gives the reason: same as rebal
-    # and participation_cap), so it stays one; what was missing was any caller on
-    # the PUBLISHED path passing it.
-    #
-    # tax_enabled defaulted to False at every one of the 31 call sites except
-    # reports.py's and backtest_runs.py's, so `--tax on` moved filenames and
-    # nothing else: 36 of 40 suffixed artefacts were BYTE-IDENTICAL to their
-    # untaxed twins and the other 4 differed only in a header label. The axis
-    # renamed; it did not charge.
     from settings import tax as _tax_axis
     _taxon = _tax_axis.selected()
-    # THE PROFILE'S CAP, RESOLVED ONCE AND PASSED AS AN ARGUMENT. None under
-    # profile="research", so `q` is untouched and the published history is exact.
     import costs
     import settings
     from settings import REGISTRY as _REG
@@ -1454,12 +1288,10 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
                           audit=a2, rebal=_reb,
                           tax_enabled=_taxon, **_capkw)
 
-    # --- the two new arms, same panel and dates as v1/v2 ---
-    # COMPUTED ONLY IF SELECTED. A run that asked for v1 and v3 has no use for
-    # v4's curve, and running it would put a number in the process that must then
-    # be filtered out of four separate artefacts -- the kind of thing that leaks.
-    # ARM_SEL is read at CALL time, not at import, so run.py setting it after this
-    # module is imported still takes effect.
+    # --- v3 and v4, same panel and dates as v1/v2 ---
+    # Computed only if selected, so an unselected arm's figures never exist to
+    # leak into an artefact. The selection is read at call time, so run.py can
+    # set it after this module is imported.
     a3, a4 = _blank(), _blank()
     v3_eq = v3_tc = v3_n = None
     v3_expo = 1.0
@@ -1480,9 +1312,9 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
     bh = start_capital * (1 + market_data.buyhold_prices(px, bd[0], market_data.MEMBERSHIP)
                           .pct_change().loc[bd].mean(axis=1).fillna(0)).cumprod()
 
-    # ONE TABLE DRIVES CURVES, AUDITS, ROWS AND THE EQUITY COLUMNS, so an arm
+    # One table drives curves, audits, rows and the equity columns, so an arm
     # cannot be filtered out of one of them and left in another. Order is ARMS
-    # order, which is the order the four-arm table has always been written in.
+    # order.
     ARM_DEF = [
         ("v1", "v1 invvol, 100% invested",  "v1_invvol_none",    v1_eq, v1_tc, v1_n, deployed_none(v1_expo), v1_audit),
         ("v2", "v2 invvol, breadth-scaled", "v2_invvol_breadth", v2_eq, v2_tc, v2_n, v2_expo * 100,  a2),
@@ -1508,7 +1340,7 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
             r["MeanNamesHeld"] = round(mh, 2)
             r["CashShortSkips"] = nsk
             # Under trim, the buys cut to fit. A refuse run trims nothing and has
-            # no such column, so its file is the one the rule always wrote.
+            # no such column.
             if settings.shortfall_axis.selected() == "trim":
                 r["TrimmedBuys"] = audits[r["Config"]].get("buy_shortfall", {}).get("trimmed", "")
         else:
@@ -1519,16 +1351,14 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
             r["CashShortSkips"] = ""
             if settings.shortfall_axis.selected() == "trim":
                 r["TrimmedBuys"] = ""
-    # The canonical v34_* files are written only for the full four-arm, default
-    # selection, because several checks read v34_comparison.csv and assert
-    # against its rows. Every other selection (arm subset, cadence, profile, tax)
-    # writes a suffixed companion beside it.
+    # The canonical (unsuffixed) v34_* files are written only for the full
+    # four-arm, default selection, because several checks read v34_comparison.csv
+    # and assert against its rows. Every other selection (arm subset, cadence,
+    # profile, tax and the other axes) writes a suffixed companion beside it.
     from settings import tax as _tax
-    # Measured, not assumed -- settings.CARRIES records what this expression was
-    # probed to carry. THE CORE PART OF THE SELECTION NAMES THE CORE FILES. A stop
-    # arm never enters v34_comparison.csv: it is written to the companion
-    # v34_stop_* files below, so a run of v1..v4 plus v5 still writes the canonical
-    # files with v1..v4 only.
+    # settings.CARRIES records which axes this expression carries. Only the core
+    # arms name the core files: a stop arm goes to the v34_stop_* files below, so
+    # a run of v1..v4 plus v5 still writes the canonical files with v1..v4 only.
     from settings import survivorship_axis as _sva
     from settings import dd_axis as _dda
     from settings import capital_axis as _capa
@@ -1540,13 +1370,12 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
     SFX = (arm_reg.selection_suffix([n for n, *_ in ARM_ON]) + cadence.suffix()
            + settings.profile_axis.suffix() + _tax.suffix() + _sva.suffix() + _dda.suffix() + _capa.suffix() + _impa.suffix() + _pca.suffix()
            + _fxa.suffix() + _sta.suffix() + settings.shortfall_axis.suffix())
-    # THE PATHS THIS CALL WRITES, IN ORDER. Read only by the report line below, so
-    # that what is printed is derived from what was written rather than restated.
+    # The paths this call writes, in order, for the report line at the end.
     _wrote = []
 
     comp = pd.DataFrame(rows)
     subs = sub_rows(curves, halves, audits)
-    # A SELECTION OF STOP ARMS ONLY HAS NO CORE TABLE TO WRITE.
+    # A selection of stop arms only has no core table to write.
     if ARM_ON:
         _write_core(M, SFX, comp, subs, ARM_ON, bd, bh, curves, universe_label,
                     universe_tag, consts, _reb, _wrote, arm_reg, cadence, costs)
@@ -1554,7 +1383,7 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
             _write_fixed(M, SFX, ARM_ON, bd, bh, start_capital, _REG[universe_tag],
                          _reb, _wrote)
 
-    # --- THE STOP ARMS, v5 AND v6, when selected by name ---
+    # --- the stop arms, v5 and v6, when selected by name ---
     # Same panel, same dates, same cap and tax as the core arms; the stop comes in
     # through Arm.kwargs, which refuses while the stop is sealed unless the
     # DRAWDOWN_STOP_FIXTURE test threshold is set. Written to companion files so
@@ -1580,14 +1409,10 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
                     cadence, costs, _tax)
         comp = pd.concat([comp, pd.DataFrame(stop_rows)], ignore_index=True)
 
-    # THIS STEP REPORTS ITS OWN WRITES, AND IT IS THE ONLY THING THAT CAN. SFX is
-    # composed above from THREE axes -- arm selection, cadence, profile -- so no
-    # caller can name these files from anything it holds. engine_v2_final used to
-    # print the five CANONICAL names on this step's behalf, which under `--rebal
-    # 200` named five gated files nobody had touched and named none of the five
-    # that were written. The names come from the paths, not from a second copy of
-    # the f-strings above.
-    # THE BUY-SHORTFALL TOTALS, one line per arm: buys cut to fit, and buys
+    # This function reports its own writes: SFX is composed here from the arm
+    # selection and the run axes, so no caller can name these files. The names
+    # come from the written paths.
+    # The buy-shortfall totals, one line per arm: buys cut to fit, and buys
     # refused for want of cash (every "cash short" reason but the trim).
     for _lab, _au in audits.items():
         _bs = _au.get("buy_shortfall")
@@ -1601,43 +1426,32 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
 
 
 # ---------------------------------------------------------------------------
-# SINGLE-ARM EXECUTION
+# Single-arm execution
 # ---------------------------------------------------------------------------
 def run_arm(u, arm, rebal=None, out_dir=None):
-    """Run ONE arm on ONE universe and write that combination's own artefacts.
+    """Run one arm on one universe and write that combination's own artefacts.
 
-    WHY THIS EXISTS ALONGSIDE run_v34, NOT INSTEAD OF IT.
-        run_v34 computes all four arms in a single call and writes them as rows of
-        v34_comparison.csv. That file is not just a report: SEVEN scripts read it as
-        an IDENTITY GATE -- purge_fix_measure, seed_noise_measure, seed_noise_report,
-        shuffle_test, validate_topn, drawdown_exit_measure and rebal_cadence_sweep
-        each assert their own control run reproduces its published v2 row exactly,
-        and make_v34_report indexes all five rows by Config. Replacing that table
-        with per-arm files would break all seven.
+    This sits beside run_v34 rather than replacing it: the identity checks read
+    v34_comparison.csv and assert that their control run reproduces its v2 row,
+    so that table stays. run_arm writes one arm's output into its own directory
+    (settings.run_dir, or `out_dir`) and touches nothing else.
 
-        So this is ADDITIVE. run_v34 keeps producing the combined table when all
-        four arms are run; this produces one arm's own output, into its own
-        directory, so a single arm can be run on its own without touching anything
-        the rest of the project reads.
-
-    IT LOADS ITS OWN PANEL. run_v34 is handed already-built objects by an engine
-    that has just used them; this is called directly by run.py for an arbitrary
-    (universe, arm) pair, with no engine in the picture, so it builds what it needs.
-    The construction is the same as the engines': close/open/score pivots, the
-    universe's own window, precompute, 20-day momentum.
+    It loads its own panel, built the same way as in backtest_v1_v2 (close, open
+    and score pivots, the universe's window, precompute, 20-day momentum).
+    Returns (comparison frame, output directory).
     """
     import settings
     from market_data import precompute
     from portfolio import backtest_exposure, START_CAPITAL
 
-    # THE CADENCE IS PART OF THE OUTPUT PATH. Without it a --rebal 40 run wrote
-    # into runs/<uni>/<arm>/ and replaced the published cadence-20 result.
+    # The cadence is part of the output path, so a --rebal 40 run does not
+    # overwrite the cadence-20 result.
     out = Path(out_dir) if out_dir is not None else settings.run_dir(u, arm, rebal)
     out.mkdir(parents=True, exist_ok=True)
 
-    # THE GUARD IS LOADED PER UNIVERSE, HERE, because this is where the
-    # universe is known. engine_core holds it (beside MEMBERSHIP) and
-    # backtest_exposure reads it directly, so every call site inherits it.
+    # The tradeability guard is loaded per universe here, where the universe is
+    # known. market_data holds it beside MEMBERSHIP and backtest_exposure reads
+    # it directly.
     market_data.set_tradeability(u)
     src = model.require_cache(u.score_cache,
                                what=f"{u.label} score panel")
@@ -1649,22 +1463,17 @@ def run_arm(u, arm, rebal=None, out_dir=None):
     pc = precompute(px)
     mom20 = px / px.shift(20) - 1
 
-    # THE PROFILE'S CAP, RESOLVED ONCE AND PASSED AS AN ARGUMENT. None under
-    # profile="research", so `q` is untouched and the published history is exact.
+    # The profile's volume cap and the run's tax selection, passed as arguments
+    # as in run_v34. The cap is None under profile="research".
     import costs
     import settings
     _capkw = costs.cap_kwargs(u)
     audit = {k: [] for k in ("holdings", "summary", "trades",
                              "ranking", "decisions", "skipped")}
-    # THE RUN'S TAX SELECTION, as run_v34 above. run_arm writes
-    # runs/<u>/<arm>/comparison.csv and params.json; without this an arm run under
-    # --tax on reported untaxed numbers under a taxed run folder.
     from settings import tax as _tax_axis
     eq, tc, ntr, expo = backtest_exposure(
         px, op, sc, bd, pc, mom20, audit=audit, **arm.kwargs,
         tax_enabled=_tax_axis.selected(),
-        # EVERY universe is valued at the open. The two that opted out of this
-        # correction were two retired universes, and they are gone.
         rebal=rebal, **_capkw)
 
     from settings import capital_axis as _capital_axis
@@ -1690,7 +1499,7 @@ def run_arm(u, arm, rebal=None, out_dir=None):
     # hold, the reference. Then the same arm with every holding sold on the last
     # day, the investable held-lots buy & hold after tax (held to the end, so
     # nothing realised and nil tax), and that basket sold on the last day with
-    # sell charges and tax. tax=off writes exactly the two rows it always wrote.
+    # sell charges and tax. tax=off writes only the first two rows.
     if _tax_axis.selected():
         eq_l, tc_l, ntr_l, _ = backtest_exposure(
             px, op, sc, bd, pc, mom20, audit=None, **arm.kwargs,
@@ -1721,7 +1530,7 @@ def run_arm(u, arm, rebal=None, out_dir=None):
     pd.DataFrame({"date": bd, arm.equity_column: eq.values,
                   "buyhold": bh.values}).to_csv(out / "equity.csv", index=False)
 
-    # THE FIXED-CAPITAL FIGURES (settings.fixed_axis), in the arm directory beside
+    # The fixed-capital figures (settings.fixed_axis), in the arm directory beside
     # comparison.csv. Written only with --fixed-capital, whose directory ends in
     # "@fixed", so no other directory gains a file.
     from settings import fixed_axis as _fxa
@@ -1780,7 +1589,7 @@ def run_arm(u, arm, rebal=None, out_dir=None):
     ax[1].set_ylabel("Drawdown (%)")
     ax[1].yaxis.set_major_formatter(PercentFormatter(decimals=0))
     ax[1].legend(loc="lower left", fontsize=8); ax[1].grid(alpha=.3)
-    # THE RUN LABEL TRAVELS IN THE PNG'S Title METADATA, so a script can check
+    # The run label travels in the PNG's Title metadata, so a script can check
     # which run drew a chart without reading pixels.
     # naming: delegated -- out is settings.run_dir(u, arm, rebal), named by settings.path_tail; run.py passes no out_dir
     plt.tight_layout(); plt.savefig(out / "chart.png", dpi=140, bbox_inches="tight", metadata={"Title": ax[0].get_title().split("\n")[0]})
@@ -1789,7 +1598,7 @@ def run_arm(u, arm, rebal=None, out_dir=None):
 
 
 # ======================================================================================
-# FIXED-CAPITAL FIGURES.
+# Fixed-capital figures.
 # ======================================================================================
 # CAGR understates a run that does not reinvest; these figures describe it (base
 # is --capital): AvgAnnRet% = (end equity - base) / base / years; Year% <y> = that
@@ -1964,7 +1773,7 @@ NOTES = (
 
 
 # ======================================================================================
-# BUY-AND-HOLD HOLDINGS.
+# Buy-and-hold holdings.
 # ======================================================================================
 # The investable buy & hold: equal-rupee lots of every symbol priced on the first
 # session, bought at its open with slippage and the buy charge, never rebalanced.
@@ -1999,7 +1808,7 @@ def held_lots(px, op, bd):
     qty = np.array([shares[s][0] for s in shares], dtype=float)
     eq_headline = (held * qty).sum(axis=1) + cash
 
-    # THE LAST-DAY SALE, at the last session's open with the usual slippage.
+    # The last-day sale, at the last session's open with the usual slippage.
     gain = proceeds = sell_tc = 0.0
     oN = op.loc[dN]
     for s, (q, bp) in shares.items():
@@ -2031,7 +1840,7 @@ def held_lots(px, op, bd):
 
 
 # ======================================================================================
-# STEP: THE DAILY AUDIT TRAIL.
+# Step: the daily audit trail.
 # ======================================================================================
 # The daily audit trail for any universe; window, score panel, output directory
 # and tag come from the universe. Sizing is at the decision close, as in the
@@ -2043,15 +1852,13 @@ warnings.filterwarnings("ignore")
 
 
 def panel_path(u):
-    """The score panel, through model.require_cache.
-
-    It now goes through the same content-key check as every other.
-    """
+    """The score panel, through model.require_cache and its content-key check."""
     return model.require_cache(u.score_cache, what=f"{u.tag} score panel")
 
 
 def prices(u):
     """(close, open, score, trading days) from the score panel, as run() replays them.
+
     make_daily_log reads the buy & hold's prices through this too."""
     p = read_table(panel_path(u), parse_dates=["date"])
     px = p.pivot_table(index="date", columns="symbol", values="close").ffill()
@@ -2061,25 +1868,17 @@ def prices(u):
 
 
 def artefact_tag(u, arm):
-    """The filename tag for one (universe, arm, cadence) -- THE ONE DEFINITION.
+    """The filename tag for one (universe, arm, run axes): the one definition.
 
-    WHY THIS IS A FUNCTION AND NOT A LINE INSIDE run().
-        It used to be two lines in run(), and run() is the WRITER. make_daily_log
-        is a READER of the same files and had no way to ask for the rule, so it
-        hardcoded the unsuffixed `daily_*_{u.tag}.csv` names instead and returned
-        early whenever they did not exist -- which is every selection except v2 at
-        the default cadence. A reader that reconstructs a writer's naming rule
-        drifts from it the moment either changes. There is now one rule and both
-        sides call it.
+    run() writes the daily_* files under this tag and make_daily_log reads them
+    under it, so neither side reconstructs the other's naming rule.
 
-    v2 KEEPS THE UNSUFFIXED FILENAMES. checks.py nt_verify, nautilus_port.py nt_daily_compare and
-    nautilus_port.py nt_holdings_compare read daily_summary_{tag}.csv, daily_holdings_{tag}.csv
-    and daily_trades_{tag}.csv by those exact names, and they are the 92-of-92
-    correctness gate. Suffixing v2 would break the gate that certifies the engine.
-    DAILY_LOG_{tag}.txt inherits the same rule. Every other arm is suffixed.
-
-    THE CADENCE JOINS THE FILENAME, empty at the default, so v2's unsuffixed names
-    are untouched by a default run.
+    v2 keeps the bare universe tag: checks.py nt_verify, nautilus_port.py
+    nt_daily_compare and nautilus_port.py nt_holdings_compare read
+    daily_summary_{tag}.csv, daily_holdings_{tag}.csv and daily_trades_{tag}.csv
+    by those exact names, and they are the 92-of-92 correctness gate.
+    DAILY_LOG_{tag}.txt follows the same rule. Every other arm adds its name.
+    The run-axis suffixes follow, each empty at its default.
 
     `arm` may be an Arm or a bare name, because callers hold both.
     """
@@ -2087,14 +1886,9 @@ def artefact_tag(u, arm):
     from settings import tax as _tax
     name = getattr(arm, "name", arm)
     tag = u.tag if name == "v2" else f"{u.tag}_{name}"
-    # THE PROFILE JOINS THE TAG for the same reason the cadence does: a
-    # profile="tradeable" run must not overwrite the research trail that the
-    # Nautilus comparison scripts and the daily log read by name. Empty at the
-    # default, so v2's unsuffixed names are untouched.
-    # AND THE TAX AXIS, for the same reason again: a tax=on run must not
-    # overwrite the trail the Nautilus comparison scripts and the daily log read
-    # by name. Empty at tax=off, so the unsuffixed names are untouched.
-    # AND THE SURVIVORSHIP AXIS, appended after tax: "" at static.
+    # Every run axis joins the tag, so a non-default run (profile="tradeable",
+    # tax=on, ...) never overwrites the default trail that the Nautilus
+    # comparisons and the daily log read by name.
     from settings import survivorship_axis as _sva
     from settings import dd_axis as _dda
     from settings import capital_axis as _capa
@@ -2109,36 +1903,24 @@ def artefact_tag(u, arm):
 def _reference_curve(M, arm_name):
     """The engine's own recorded equity curve for this arm, or None.
 
-    THE AUDIT IS A CHECK, NOT A DUMP, and this is what it checks against. The
-    trail is produced by re-running the backtest with logging on; if that re-run
-    disagreed with the curve the engine published, the trail would describe a
-    portfolio nobody reported. So every arm's trail is reconciled against the
-    engine's own number for that arm.
+    The audit trail is a re-run of the backtest with logging on, and it is
+    reconciled against this curve so it never describes a portfolio the engine
+    did not report.
 
-    TWO FILES, BECAUSE THE ENGINE WRITES TWO. v1 and v2 are the shipping strategy
-    and its control and live in v2FINAL_equity.csv; v3 and v4 are measurement arms
-    and live in v34_equity.csv. Both are written by the engine step that runs
-    immediately before this one, so both are on disk by now.
-
-    None means the engine did not record that arm on this run -- a frozen
-    universe has no v3/v4 at all, and an arm-subset run has no file for an arm it
-    did not measure. The caller reports that rather than asserting against nothing.
+    v1 and v2 are read from v2FINAL_equity.csv, v3 and v4 from v34_equity.csv,
+    stop arms from v34_stop_equity.csv; the engine step writes them just before
+    this one. None means the engine did not record that arm on this run (for
+    example an arm-subset run); the caller reports it instead of asserting.
     """
     import portfolio as _ar
-    # SPELLED `M / "..."`, NOT `Path(M) / "..."`. check_pipeline_order matches the
-    # bare `<dir> / "<literal>"` shape; wrapping the directory in Path() made this
-    # read invisible to the scanner and the edge vanished from its inventory.
+    # Paths are spelled `M / "..."`, not `Path(M) / "..."`: check_pipeline_order
+    # matches the bare `<dir> / "<literal>"` shape.
     M = Path(M)
-    # The reference curve is the one this run's cadence and profile wrote, with no
-    # fallback to the unsuffixed file: reconciling against another cadence's or
-    # profile's curve would report a false mismatch. None means there is no
-    # reference for this arm here, and nothing is written.
+    # The reference is the curve written under this run's axes, with no fallback
+    # to the unsuffixed file: another cadence's, profile's or tax setting's curve
+    # would make the reconciliation meaningless.
     import costs
     import settings
-    # The comments above record the identical mispairing being fixed for cadence
-    # and then for profile; nobody added the fourth axis, and the reconciliation
-    # below therefore compared an untaxed re-run against an untaxed curve left on
-    # disk by an EARLIER, DIFFERENT run and reported MATCH. It could not fail.
     from settings import tax as _tax_axis
     from settings import survivorship_axis as _sva
     from settings import dd_axis as _dda
@@ -2148,7 +1930,7 @@ def _reference_curve(M, arm_name):
     from settings import fixed_axis as _fxa
     from settings import start_axis as _sta
     _cad = cadence.suffix() + settings.profile_axis.suffix() + _tax_axis.suffix() + _sva.suffix() + _dda.suffix() + _capa.suffix() + _impa.suffix() + _pca.suffix() + _fxa.suffix() + _sta.suffix() + settings.shortfall_axis.suffix()
-    # A STOP ARM'S CURVE IS IN THE COMPANION FILE, and only there.
+    # A stop arm's curve is in the companion file, and only there.
     if arm_name in _ar.STOP_ARMS:
         g = M / f"v34_stop_equity{_ar.stop_selection_suffix()}{_cad}.csv"
         if g.exists():
@@ -2176,82 +1958,59 @@ def _reference_curve(M, arm_name):
 
 
 # naming: arm,cadence,profile via artefact_tag -- every daily_* artefact is
-# artefact_tag() (backtest_runs.py), which appends cadence.suffix() and
-# settings.profile_axis.suffix(); the arm is in the tag body. nt_verify and make_daily_log
+# artefact_tag(), which appends the run-axis suffixes; the arm is in the tag
+# body. nt_verify and make_daily_log
 # read these by the same rule.
 def run(u, arm=None):
     """Write the daily audit trail for one universe and one arm.
 
-    arm=None means v2 -- the arm this step has always audited, and the one whose
-    filenames the Nautilus verification reads. Passing None reproduces the old
-    behaviour exactly, which is why every existing caller keeps working.
-
-    FILENAMES. v2 writes the unsuffixed daily_*_{tag}.csv it always has, because
-    checks.py nt_verify, nautilus_port.py nt_daily_compare and nautilus_port.py nt_holdings_compare read those exact
-    names and they are the 92-of-92 correctness gate. Every other arm writes
-    daily_*_{tag}_{arm}.csv. v2 is therefore NOT special-cased in what it
-    measures, only in what its files are called -- and that is a compatibility
-    fact about the Nautilus port, recorded here rather than inferred.
+    arm=None means v2, the arm whose files the Nautilus verification reads.
+    File names come from artefact_tag(): v2 writes daily_*_{tag}.csv and every
+    other arm daily_*_{tag}_{arm}.csv. v2 differs only in its file names, not in
+    what is measured. Nothing is written if the re-run does not match the
+    engine's recorded curve.
     """
     _hdr = u.tag if (arm is None or (arm.name if hasattr(arm, "name") else arm) == "v2") \
         else f"{u.tag} / {arm.name if hasattr(arm, 'name') else arm}"
     print(f"\n{'='*74}\n{_hdr} UNIVERSE\n{'='*74}")
-    # THE TRAIL MUST BE PRODUCED UNDER THE SAME GUARD AS THE CURVE IT IS CHECKED
-    # AGAINST. This step re-runs the backtest with logging on and reconciles the
-    # result against the engine's published curve to within a paisa, refusing to
-    # write anything if it disagrees. The engine loads the row rule (no trade in a
-    # name on a session without a row); a trail built without it would differ by
-    # every owed sale and refused buy, and this step would
-    # correctly refuse to write -- so the audit would vanish for a reason that is
-    # not a fault.
+    # The trail is produced under the same tradeability guard as the engine's
+    # curve (no trade in a name on a session without a row); without it the
+    # re-run would differ by every owed sale and refused buy and fail the
+    # reconciliation below.
     import market_data
     market_data.set_tradeability(u)
     px, op, sc, bd = prices(u)
     pc = precompute(px)
     mom20 = px / px.shift(20) - 1
 
-    # THE ARM'S OWN PARAMETERS, not a hardcoded breadth/invvol pair. The default
-    # is v2, which is the arm this step has always run, so mode and sizing below
-    # are the same two values it always passed.
+    # The arm's own parameters; the default arm is v2.
     _arm = arm_reg.ARMS["v2"] if arm is None else (
         arm if hasattr(arm, "name") else arm_reg.get(arm))
     audit = {"holdings": [], "summary": [], "trades": [],
              "ranking": [], "decisions": [], "skipped": [],
-             # THE COST TRAIL for reports.py: every fill and every
-             # day's cash at full precision. Recording only; the curve is unchanged.
+             # The cost trail for reports.py: every fill and every day's cash at
+             # full precision. Recording only; the curve is unchanged.
              "costs": {"fills": [], "days": []}}
-    # THE CAP AND THE DATA IT NEEDS, TOGETHER. backtest_exposure applies the cap only
-    # where vol20 supplies a prior-20-session median, so a tradeable audit replayed the
-    # RESEARCH strategy and reconciled it against the TRADEABLE curve: "v1 MISMATCH Rs
-    # 3,851,027.09" on midcap150, which is the cap's whole effect to the paisa. The
-    # trail was then refused -- correctly, for the wrong reason -- and midcap150, the
-    # only universe where the cap binds, has never had a tradeable audit.
-    #
-    # THE SAME EXPRESSION THE ENGINES USE, deliberately. engine_v2_final_*.py and
-    # backtest_runs.py build vol20 exactly this way; the audit must replay what the
-    # engine ran, so it reads the volume from the same place by the same call
-    # rather than by an equivalent-looking one.
+    # The profile's cap and the volume data it needs (vol20), from the same call
+    # the engine uses, so a tradeable audit replays the tradeable strategy.
+    # backtest_exposure applies the cap only where vol20 supplies a
+    # prior-20-session median.
     _capkw = costs.cap_kwargs(u)
-    # THE RUN'S TAX SELECTION.
+    # The run's tax selection.
     from settings import tax as _tax_axis
     eq, tc, ntr, expo = backtest_exposure(
         px, op, sc, bd, pc, mom20, audit=audit, **_arm.kwargs,
         tax_enabled=_tax_axis.selected(),
-        # THE RUN'S CADENCE. A trail built at 20 while the engine ran at 40 would
-        # fail the reconciliation below -- which is the check working, but the fix
-        # is to audit the cadence that was actually run.
+        # The run's cadence, so the trail replays the cadence the engine ran.
         rebal=cadence.selected(), **_capkw)
 
-    # ---- SAFETY: does this match the official equity curve FOR THIS ARM? ----
-    # The check is the point of the step. Auditing an arm against another arm's
-    # curve would report MATCH only by accident, so the reference is looked up by
-    # arm name -- v1/v2 from v2FINAL_equity.csv, v3/v4 from v34_equity.csv.
+    # ---- Does this match the engine's equity curve for this arm? ----
+    # The reference is looked up by arm name (see _reference_curve).
     M = Path(u.metrics_dir)
     _ref = _reference_curve(M, _arm.name)
     if _ref is None:
-        # NOT AN ASSERTION FAILURE, AND NOT SILENT EITHER. It means the engine did
-        # not record this arm on this run, so there is nothing to reconcile
-        # against and writing an unchecked trail would be worse than writing none.
+        # The engine did not record this arm on this run. Reported, not asserted;
+        # an unchecked trail is not written.
         print(f"  {u.tag}/{_arm.name}: the engine recorded no equity curve for this "
               f"arm, so its trail cannot be checked -- not written")
         return
@@ -2262,13 +2021,10 @@ def run(u, arm=None):
         print("  !! audit logging changed something -- do not go further")
         return
 
-    # The naming rule lives in artefact_tag() above, so make_daily_log reads the
-    # same files this writes instead of reconstructing the rule and drifting.
+    # The naming rule is artefact_tag(), shared with make_daily_log.
     tag = artefact_tag(u, _arm)
-    # AN EMPTY TABLE KEEPS ITS HEADER. pd.DataFrame([]) has no columns and writes a
-    # one-byte file that no reader can parse: a run with no skipped order (nifty500
-    # v2 at cadence 30) failed in make_daily_log on exactly that. A non-empty table
-    # is built exactly as before, so its file is unchanged.
+    # An empty table keeps its header: pd.DataFrame([]) has no columns and writes
+    # a one-byte file that no reader can parse.
     def _frame(rows, cols):
         return pd.DataFrame(rows) if rows else pd.DataFrame(columns=cols)
     h = _frame(audit["holdings"], ["date", "symbol", "qty", "price", "value", "weight_pct"])
@@ -2287,7 +2043,7 @@ def run(u, arm=None):
     dcdf.to_csv(M / f"daily_decisions_{tag}.csv", index=False)
     skdf = _frame(audit["skipped"], ["date", "side", "symbol", "reason", "detail"])
     skdf.to_csv(M / f"daily_skipped_{tag}.csv", index=False)
-    # A STOP ARM'S EXITS, COOLDOWNS, WAITS AND RE-ENTRIES, one row per event.
+    # A stop arm's exits, cooldowns, waits and re-entries, one row per event.
     if _arm.stop is not None:
         stdf = pd.DataFrame(audit.get("stop_events", []),
                             columns=["date", "event", "state", "peak", "peak_date",
@@ -2296,7 +2052,7 @@ def run(u, arm=None):
         print(f"  stop events: {len(stdf)} "
               f"({int((stdf['event'] == 'trigger').sum())} exits, "
               f"{int((stdf['event'] == 're-entry filled').sum())} re-entries)")
-    # THE DRAWDOWN-LIMIT AXIS: one row per order and per fill. Only with --dd.
+    # The drawdown-limit axis: one row per order and per fill. Only with --dd.
     if "dd_events" in audit:
         from portfolio import EVENT_COLUMNS
         dddf = pd.DataFrame(audit["dd_events"], columns=EVENT_COLUMNS)
@@ -2329,9 +2085,9 @@ def run(u, arm=None):
           f"avg cash {s['cash_pct'].mean():.1f}% | final Rs {s['total'].iloc[-1]:,.0f}")
     print(f"\n  saved -> daily_holdings_{tag}.csv / daily_summary_{tag}.csv / daily_trades_{tag}.csv")
 
-    # CHARGES, SLIPPAGE AND TAX, reconciled to the paisa, for every run this step
-    # audits. Raises reports.CostReconciliationError, naming the check, the
-    # first day and the gap, and so fails the run, if any figure does not reconcile.
+    # Charges, slippage and tax, reconciled to the paisa, for every run this step
+    # audits. Raises reports.CostReconciliationError (naming the check, the first
+    # day and the gap) and fails the run if any figure does not reconcile.
     import reports as cost_report
     from settings import capital_axis as _capital_axis
     cost_report.write(u, _arm, tag, audit, eq, tc, px, op, bd, float(_capital_axis.selected()),
@@ -2346,7 +2102,7 @@ def run(u, arm=None):
 
 
 # ---------------------------------------------------------------------------
-# THE PIPELINE STEP.
+# The pipeline step.
 # ---------------------------------------------------------------------------
 # Outputs per selected arm, named by artefact_tag(u, arm):
 #   daily_holdings_<tag>.csv   every position, every day
@@ -2358,20 +2114,16 @@ def run(u, arm=None):
 # The order checker scans comments too: never write a universe's registry subscript here.
 
 def audit_step(u):
-    """The step, as a function, so run.py can call it in process."""
-    # ONE TRAIL PER SELECTED ARM. This step wrote exactly one, v2's, because
-    # audit_step hardcoded breadth+invvol.
-    #
-    # A FROZEN UNIVERSE IS NOT REACHED FROM HERE.
+    """Write one audit trail per selected arm; run.py calls this in process."""
     for _a in arm_reg.selected():
         run(u, _a)
 
 
 # ======================================================================================
-# STEP: BUY-AND-HOLD LOTS AFTER TAX.
+# Step: buy-and-hold lots after tax.
 # ======================================================================================
-# v2 after tax against a genuine buy & hold after tax (bh_lots: equal-rupee lots,
-# no rebalance, same slippage and charges as v2). The published daily-rebalanced
+# Each selected arm after tax against a buy & hold after tax (bh_lots: equal-rupee
+# lots, no rebalance, same slippage and charges as the arm). The published daily-rebalanced
 # bh line is shown for reference only. Where one name dominates the basket the
 # edge is withheld (CONC_LIMIT below): a static universe's buy & hold includes
 # names because they went up, so a concentrated basket is not a usable benchmark.
@@ -2382,7 +2134,7 @@ os.environ["PYTHONHASHSEED"]="0"
 HALVES=[("2019-2022",2019,2022),("2023-2026",2023,2026)]
 
 # ---------------------------------------------------------------------------
-# THE CONCENTRATION LIMIT
+# The concentration limit
 # ---------------------------------------------------------------------------
 # The top-name weight at which dropping that one name moves the benchmark CAGR by
 # the effect size being measured (2.05 points):
@@ -2399,8 +2151,10 @@ def cagr(s):
     return ((s.iloc[-1]/s.iloc[0])**(1/y)-1)*100
 
 def bh_lots(px,op,bd):
-    """-> (headline equity, last-day tax row, detail). Thin wrapper over
-    backtest_runs.held_lots, kept so the name and its callers survive.
+    """-> (headline equity, last-day tax row, detail), from held_lots().
+
+    Also stores the basket's shares in the module global _SH, which the
+    concentration check in bh_lots_after_tax reads.
     """
     r=held_lots(px,op,bd)
     globals()["_SH"]=r["shares"]
@@ -2413,18 +2167,13 @@ def bh_lots(px,op,bd):
 def bh_lots_after_tax(u):
     """One universe's after-tax comparison, and the artefact STEP 18 reads.
 
-    ARITY 1, LIKE tax_report's.
+    Takes the universe, like tax_report. Writes BH_LOTS_<artefact_tag>.csv per
+    selected arm; tax_report composes TAX_TURNOVER from it and its own
+    FY_EQUITY, so the buy & hold side comes from a real taxed run rather than
+    from arithmetic on an untaxed log.
 
-    IT WRITES BH_LOTS_<tag>_tax.csv, which is the whole reason it is a step.
-    tax_report composes TAX_TURNOVER from this plus its own FY_EQUITY, so the
-    buy&hold side of that comparison comes from a REAL RUN rather than from an
-    untaxed log with arithmetic applied -- reports.py records that the
-    implied and charged figures differ by about 4% and that "the implied one
-    describes a run that did not happen".
-
-    THE EARLY RETURN IS THE tax=off CONTRACT, the same one tax_report uses: the
-    row is always in PIPELINE_ORDER and always invoked, and decides at run time
-    to do nothing. The artefact is ABSENT at tax=off, not empty.
+    At tax=off it returns at once, as tax_report does: the row is always in
+    PIPELINE_ORDER and always invoked, and the artefact is absent, not empty.
     """
     from settings import tax as _tax
     if not _tax.selected():
@@ -2432,11 +2181,10 @@ def bh_lots_after_tax(u):
               f"(absent, not empty)")
         return
     tag = u.tag
-    # This compared v2 alone. Each arm now gets the same three backtests and its
-    # own BH_LOTS_<artefact_tag>.csv; the buy & hold rows are the same basket in
-    # every arm's file. v2 keeps its row labels ("v2 after tax" and so on),
-    # which after_tax_noise.published and tax_report read by name; the other
-    # arms' rows carry their own name.
+    # Each selected arm gets the same three backtests and its own
+    # BH_LOTS_<artefact_tag>.csv; the buy & hold rows are the same basket in every
+    # arm's file. Row labels carry the arm name ("v2 after tax"), and tax_report
+    # reads v2's by name.
     import portfolio as arm_reg
     for arm in arm_reg.selected():
         an = arm.name
@@ -2450,7 +2198,7 @@ def bh_lots_after_tax(u):
         op=p.pivot_table(index="date",columns="symbol",values="open").ffill()
         sc=p.pivot_table(index="date",columns="symbol",values="score")
         pc=precompute(px); mom20=px/px.shift(20)-1
-        bd=u.trading_days(px.index)   # the universe's window; see engine_v2_final
+        bd=u.trading_days(px.index)   # the universe's window; see backtest_v1_v2
         kw=dict(rebal=cadence.selected(),
                 **arm.kwargs,**costs.cap_kwargs(u))
         v2_off,_,_,_=backtest_exposure(px,op,sc,bd,pc,mom20,audit=None,tax_enabled=False,**kw)
@@ -2485,12 +2233,11 @@ def bh_lots_after_tax(u):
               f"{costs.LTCG_RATE[det['regime']]*100:g}%), sell charges Rs {det['sell_tc']:,.0f}; "
               f"headline sells nothing and pays neither")
 
-        # THE LABELS SAY *WHEN*, NOT ONLY *WHETHER*. "after tax (settled)" was true
-        # but silent on the thing that separates the two lines: v2 paid across the
-        # window and lost the use of that capital; bh_lots pays once, at the end.
+        # The labels say when tax was paid, not only whether: the arm pays across
+        # the window and loses the use of that capital; bh_lots pays once, at the end.
         _nded=int(stmt["assessed"].sum())
-        # THE LABELS ARE BOUND ONCE AND REUSED as the res{} keys below. Repeating the
-        # literal at the lookup is what broke when the wording changed.
+        # Bound once and reused as the res{} keys below, so label and lookup
+        # cannot diverge.
         L_V2_POST=f"{an}  after tax  ({_nded} deductions in-loop, last FY settled at end)"
         L_BH_POST="bh_lots after tax  (held to the end, nothing realised, nil tax)"
         L_V2_LAST=f"{an}  sold on the last day, after tax"
@@ -2524,18 +2271,16 @@ def bh_lots_after_tax(u):
         e_post=res[L_V2_POST]-res[L_BH_POST]
         e_last=res[L_V2_LAST]-res[L_BH_LAST]
         e_pub =res[L_V2_PRE]-res[L_BH_PUB]
-        # THE GATE. A concentrated basket does not get to print an edge at all.
-        # Annotating the number was not enough: a figure gets copied out of a
-        # terminal far more often than the caveat beside it does, and this file's own
-        # docstring says so. So the number is WITHHELD and the reason takes its place.
+        # A concentrated basket prints no edge: the number is withheld and the
+        # reason takes its place, because a figure gets copied out of a terminal
+        # without the caveat beside it.
         _v={s_:q*float(px.loc[bd[-1],s_]) for s_,(q,_b) in _SH.items()}
         _t=sum(_v.values()); _top=sorted(_v.items(),key=lambda x:-x[1])
         _w=_top[0][1]/_t
         _yrs=(bd[-1]-bd[0]).days/365.25
         _impact=(1+res[L_BH_PRE]/100)*((1-_w)**(1/_yrs)-1)*100
-        # WHAT A NAME AT THE LIMIT WOULD MOVE THIS BASKET BY, the run's own yardstick.
-        # This run's own swing is the withheld TAX_COST_OF_TURNOVER, so it cannot be
-        # the yardstick either.
+        # What a name at the limit would move this basket by. The run's own swing
+        # is the withheld TAX_COST_OF_TURNOVER, so it cannot be the yardstick.
         _lim_impact=(1+res[L_BH_PRE]/100)*((1-CONC_LIMIT)**(1/_yrs)-1)*100
         print(f"\n  bh_lots concentration: top name {_top[0][0]} = {_w*100:.1f}% of terminal "
               f"value, top 3 = {sum(v for _,v in _top[:3])/_t*100:.1f}%")
@@ -2558,14 +2303,12 @@ def bh_lots_after_tax(u):
               f"   [costless daily-rebalanced index, untaxable -- reference only]")
 
         # ------------------------------------------------------------------
-        # THE ARTEFACT. Five measured lines plus the three gap rows, which is
-        # what this whole axis exists to produce.
+        # The artefact: the measured lines, the three gap rows and
+        # TAX_COST_OF_TURNOVER.
         # ------------------------------------------------------------------
-        # WITHHELD IS A ROW, NOT A MISSING ROW. The guard above refuses to PRINT
-        # a number a concentrated basket cannot resolve; the file records the
-        # refusal in its own column rather than omitting the line, because an
-        # absent row reads as "not computed" and this was computed and rejected.
-        # The step does NOT fail: a withheld edge is a correct outcome.
+        # A withheld edge is a row with its reason, not a missing row: an absent
+        # row reads as "not computed", and this was computed and rejected. The
+        # step does not fail; a withheld edge is a correct outcome.
         _withheld = _w > CONC_LIMIT
         _reason = ("" if not _withheld else
                    f"top-name weight {_w*100:.1f}% exceeds the {CONC_LIMIT*100:.2f}% "
@@ -2610,9 +2353,9 @@ def bh_lots_after_tax(u):
         _atag = artefact_tag(u, arm)
         _p = Path(u.metrics_dir) / f"BH_LOTS_{_atag}.csv"
         # naming: arm,cadence,profile,tax via artefact_tag -- `_atag` is
-        # backtest_runs.artefact_tag's output and already carries all four axes, so
-        # the stem is appended and NOTHING else. Same rule, and the same reason,
-        # as reports.py's four artefacts: this file exists only under tax=on.
+        # artefact_tag's output and already carries the run axes, so only the stem
+        # is added. Same rule as reports.py's artefacts: this file exists only
+        # under tax=on.
         pd.DataFrame(_out).to_csv(_p, index=False)
         print(f"\n  saved -> {_p.name}"
               + ("   [TAX_COST_OF_TURNOVER withheld]" if _withheld else ""))

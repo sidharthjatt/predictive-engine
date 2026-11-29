@@ -1,9 +1,10 @@
-# The noise band of experiments/DRAWDOWN_STOP_PREREG.txt, written by
-# results/drawdown_stop_band.py. band = 2 x sqrt(2) x sd(d), ddof=1, over 50 distinct
-# 10-of-20 seed subsets (generator seed 20261002), d = stop arm metric - parent metric,
-# cadence 20. CAGR% and MaxDD% are in percent points, Sharpe and Calmar are ratios.
-# MaxDD% is negative (a 30% drawdown is -30.0), so d > 0 means the stop arm's drawdown is
-# shallower than its parent's and d < 0 means deeper. The band is a width, always >= 0.
+# Noise band for the drawdown-stop arms. band = 2 x sqrt(2) x sd(d), ddof=1, over 50
+# distinct 10-of-20 seed subsets (generator seed 20261002), where d = stop arm metric
+# - parent metric, at cadence 20. CAGR% and MaxDD% are in percent points, Sharpe and
+# Calmar are ratios. MaxDD% is negative (a 30% drawdown is -30.0), so d > 0 means the
+# stop arm's drawdown is shallower than its parent's and d < 0 means deeper. The band
+# is a width, always >= 0. portfolio.py allows a registered stop threshold only while
+# this file is tracked by git.
 universe,profile,tax,comparison,metric,band
 midcap50,research,off,v5 - v1,MaxDD%,2.746812
 midcap50,research,off,v5 - v1,CAGR%,3.882671

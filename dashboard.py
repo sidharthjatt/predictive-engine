@@ -1,11 +1,11 @@
 """
 dashboard.py -- export the dashboard data and build dashboard/dashboard.html.
 
-    python dashboard.py export [--out FILE]          dashboard/dashboard_data.json
+    python dashboard.py export [--repo DIR] [--out FILE]   dashboard/dashboard_data.json
     python dashboard.py build [--data FILE] [--out FILE]   dashboard/dashboard.html
 
-run.py runs both after every run (run.refresh_dashboard). The template, the data
-file and the page stay in dashboard/.
+run.py runs both after every successful run (run.refresh_dashboard). The template,
+the data file and the page live in dashboard/.
 """
 import argparse
 import ast
@@ -22,43 +22,43 @@ HERE = Path(__file__).resolve().parent / "dashboard"
 
 
 # ======================================================================================
-# EXPORT THE DASHBOARD DATA.
+# Export the dashboard data.
 # ======================================================================================
 # Writes dashboard/dashboard_data.json from what is on disk; runs nothing. A run
 # is runs/<timestamp>_<selection>/runs/<universe>/<seg>/ with params.json and
 # comparison.csv, in a folder whose RUN.txt has a "finished" line. Folders listed
 # under [published] in dashboard/PUBLISHED_RUNS.txt go in "runs" and alone feed
-# check f and the ladder; [superseded] folders are skipped; any other folder goes
-# in "ad_hoc".
+# check f and the ladder; other folders go in "ad_hoc".
 
 DEFAULT_REPO = HERE.parent
 PUBLISHED_LIST = HERE / "PUBLISHED_RUNS.txt"
 
 
 def published_list(repo):
-    """(published, superseded): the folder names under the [published] and
-    [superseded] headings of PUBLISHED_RUNS.txt. Blank lines and # lines are skipped."""
-    out, head = {"published": set(), "superseded": set()}, None
+    """The folder names under the [published] heading of PUBLISHED_RUNS.txt.
+
+    Blank lines and # lines are skipped. Raises SystemExit on any other heading or
+    on a name before the heading."""
+    out, head = set(), None
     for line in (Path(repo) / "dashboard" / PUBLISHED_LIST.name).read_text().splitlines():
         s = line.strip()
         if not s or s.startswith("#"):
             continue
-        if s in ("[published]", "[superseded]"):
-            head = s[1:-1]
+        if s.startswith("["):
+            if s != "[published]":
+                raise SystemExit(f"{PUBLISHED_LIST.name}: unknown heading {s}")
+            head = s
             continue
         if head is None:
-            raise SystemExit(f"{PUBLISHED_LIST.name}: {s} comes before any heading")
-        out[head].add(s)
-    both = out["published"] & out["superseded"]
-    if both:
-        raise SystemExit(f"{PUBLISHED_LIST.name}: listed as both published and superseded: "
-                         + ", ".join(sorted(both)))
-    return out["published"], out["superseded"]
+            raise SystemExit(f"{PUBLISHED_LIST.name}: {s} comes before the [published] heading")
+        out.add(s)
+    return out
 
 
 def read_table(path, **kw):
-    """market_data.read_table, the repository's one CSV reader: floats are parsed
-    round-trip, and platform_identity_check fails any other CSV read."""
+    """market_data.read_table, the repository's single CSV reader (round-trip floats).
+
+    platform_identity_check fails any other CSV read."""
     import market_data
     import settings
     return market_data.read_table(path, **kw)
@@ -84,8 +84,8 @@ LABELS = {
     "buy_shortfall": "A buy cash cannot fully pay for (trim or refuse)",
 }
 
-# Named cells for check f: (universe, arm). Setting: pit, tradeable, tax on,
-# cadence 20, Rs 10 lakh, impact 0, the profile's own cap.
+# Cells for check f, as (universe, arm), at pit, tradeable, tax on, cadence 20,
+# Rs 10 lakh, impact 0 and the profile's own cap.
 CHECK_F_CELLS = (("nifty200", "v3"), ("nifty200", "v1"), ("midcap100", "v1"))
 
 
@@ -121,7 +121,7 @@ def read_run_txt(p):
 
 
 # ---------------------------------------------------------------------------
-# The repository's own formulas, copied from where they live.
+# Copies of the repository's formulas, named after their source.
 # ---------------------------------------------------------------------------
 def years_between(d0, d1):
     """backtest_runs.metrics(): calendar days / 365.25."""
@@ -140,8 +140,8 @@ def dd_pct(s):
 
 
 def yearly_pct(s):
-    """reports.py yearly(): each calendar year from the previous year's
-    last close (the window's first value for the first year) to its own last close."""
+    """reports.py yearly(): each calendar year's return from the previous year's last
+    close (the window's first value for the first year) to its own last close."""
     out, prev = {}, s.iloc[0]
     for y, g in s.groupby(s.index.year):
         out[int(y)] = (g.iloc[-1] / prev - 1) * 100
@@ -170,9 +170,10 @@ def deepest_episode(eq):
 # nt_verify coverage.
 # ---------------------------------------------------------------------------
 def nt_verify_cells(repo):
-    """(gated cells, ungated cells) as named in checks.py. The gate runs
-    nt_verify at the default cell only: static, research, tax off, cadence 20,
-    Rs 10 lakh, no drawdown limit, no impact, no cap."""
+    """(gated cells, ungated cells), parsed from checks.py.
+
+    The gate runs nt_verify at the default cell only: static, research, tax off,
+    cadence 20, Rs 10 lakh, no drawdown limit, no impact, no cap."""
     src = (repo / "checks.py").read_text()
     tree = ast.parse(src)
     ungated = set()
@@ -190,12 +191,12 @@ def nt_verify_cells(repo):
 # Published figures for check f.
 # ---------------------------------------------------------------------------
 def published_check_f(repo):
-    """README "pit, tradeable profile" table, tax-on headline CAGR and MaxDD, and the
-    equal-weight basket CAGR from results_<u>/metrics/v34_comparison_tradeable_tax_pit.csv
-    (the canonical output; the README does not print that basket).
+    """Published figures for the check f cells: {(universe, arm): {name: value}}.
 
-    A missing table or comparison file leaves that figure out, and check f then
-    reports the cell as FAIL with "published None"."""
+    cagr and max_dd come from the README "pit, tradeable profile" table;
+    basket_cagr from results_<u>/metrics/v34_comparison_tradeable_tax_pit.csv,
+    since the README does not print the basket. A missing source leaves the figure
+    out, and check f then reports FAIL with "published None"."""
     lines = (repo / "README.md").read_text().splitlines()
     out = {}
     if "**pit, tradeable profile**" in lines:
@@ -223,10 +224,11 @@ ROUNDED = {}  # column -> decimals seen in the source files, filled as runs are 
 
 
 def rounded_to(path):
-    """Decimals of the rounded figures this run reads from comparison.csv. Recorded
-    per run as the most decimals any comparison.csv carries in that column, which is
-    the writer's rounding (backtest_runs.metrics(): round(x, 2)); a single
-    value such as "30.0" has dropped its trailing zero and would understate it."""
+    """Record the decimals in comparison.csv's figure columns; return figure -> column.
+
+    ROUNDED keeps the most decimals seen per column across all runs, which is the
+    writer's rounding (backtest_runs.metrics(): round(x, 2)); a single value such
+    as "30.0" has lost its trailing zero and would understate it."""
     import csv
     with open(path, newline="") as f:
         for row in csv.DictReader(f):
@@ -265,8 +267,8 @@ def run_axes(params, run_txt, seg):
         "pcap": "none" if pc is None else fmt(pc),
         "fixed": "on" if params.get("fixed_capital") or "@fixed" in seg else "off",
         "start": _start_of(params, seg),
-        # Absent from older params files; those runs refused every short buy and
-        # carry no @refuse segment.
+        # A params file without buy_shortfall is from a run that refused every
+        # short buy and has no @refuse segment.
         "buy_shortfall": params.get("buy_shortfall", "refuse"),
     }
 
@@ -282,8 +284,9 @@ def _start_of(params, seg):
 
 def expected_segment(ax, refuse_named=True):
     """The arm directory name settings.path_tail would give these axes.
-    refuse_named=False for an older run that refused short buys without an @refuse
-    segment in its name."""
+
+    refuse_named=False for a run that refused short buys but has no @refuse
+    segment (its params.json has no buy_shortfall)."""
     s = ax["arm"]
     if ax["cadence"] != "20":
         s += f"@r{ax['cadence']}"
@@ -403,8 +406,8 @@ def build_run(repo, folder, udir, seg, run_txt, index_files, checks):
     brow = comp[comp["Config"] == "buy & hold equal-weight"]
     brow = brow.iloc[0] if len(brow) else None
 
-    # The universe's own NSE index, forward-filled onto the run's dates
-    # (reports.py), scaled to the run's start equity.
+    # The universe's NSE index, forward-filled onto the run's dates as reports.py
+    # does, scaled to the run's start equity.
     idx_s = None
     idx_name = None
     if index_files.get(u):
@@ -440,8 +443,8 @@ def build_run(repo, folder, udir, seg, run_txt, index_files, checks):
         names = [n for n in ("brokerage", "stt", "exchange_txn", "sebi", "stamp_duty",
                              "ipft", "dp", "gst") if n in c]
         breakdown = {n: float(c[n].sum()) for n in names}
-    # CAPACITY (costs.py): fills against the stock's 20-day average traded value,
-    # and what the cap left unfilled. None when the run folder holds no COSTS file.
+    # Capacity (costs.py): fills against the stock's 20-day average traded value,
+    # and what the cap left unfilled. None when the run folder has no COSTS file.
     capacity = None
     if costs_f:
         import costs as _costs
@@ -474,12 +477,10 @@ def build_run(repo, folder, udir, seg, run_txt, index_files, checks):
                "tax_paid": paid.get(y, 0.0) if tax_known else None}
               for y in ys]
 
-    # Weekly lists.
     pos, _ = weekly_index(eq.index)
-    # The basket curve is the run's own buyhold column, unscaled: the series the
-    # repository's basket CAGR, MaxDD and FinalEquity are computed from. Its first
-    # value already includes the window's first day return, so it is not exactly
-    # the strategy's start equity.
+    # The basket curve is the run's buyhold column, unscaled, the series the basket
+    # CAGR, MaxDD and FinalEquity come from. Its first value includes the window's
+    # first-day return, so it differs slightly from the strategy's start equity.
     bs = bask
     dd_s, dd_b = dd_pct(eq), dd_pct(bask)
     iso = eq.index.isocalendar()
@@ -498,8 +499,8 @@ def build_run(repo, folder, udir, seg, run_txt, index_files, checks):
         "basket_drawdown": [float(dd_b.iloc[i]) if i == 0 else float(wmin_b[wk.iloc[i]]) for i in pos],
     }
 
-    # FIXED-CAPITAL FIGURES, from the run's own fixed.csv and fixed_years.csv
-    # (backtest_runs.py). Present only in a --fixed-capital arm folder.
+    # Fixed-capital figures from the run's fixed.csv and fixed_years.csv
+    # (backtest_runs.py), present only in a --fixed-capital arm folder.
     fixed = None
     if (rdir / "fixed.csv").exists():
         fx = read_table(rdir / "fixed.csv")
@@ -560,7 +561,7 @@ def build_run(repo, folder, udir, seg, run_txt, index_files, checks):
         "equity": equity,
         "fixed": fixed,
         "capacity": capacity,
-        # THE BIAS LABEL of a static-only universe (settings Universe.bias_note), or None.
+        # The bias label of a static-only universe (Universe.bias_note), or None.
         "bias_note": getattr(REGISTRY_ROWS.get(u), "bias_note", None),
         "fixed_twin": None,  # filled by the caller: the same run with fixed capital flipped
         "nt_verify": None,  # filled by the caller
@@ -572,7 +573,10 @@ def build_run(repo, folder, udir, seg, run_txt, index_files, checks):
 # Known issues and the ladder.
 # ---------------------------------------------------------------------------
 def known_issues(repo):
-    """Section headings (##) open no entry."""
+    """KNOWN_ISSUES.md entries as [{title, text}].
+
+    The `# ` title line is skipped, `## ` section headings open no entry, and each
+    `### ` heading opens an entry whose text runs to the next heading."""
     out, title, buf = [], None, []
     lines = (repo / "KNOWN_ISSUES.md").read_text().splitlines()
     for line in lines:
@@ -629,10 +633,10 @@ def ladder(repo, runs_by_key, checks):
                 row[k] = v if not isinstance(v, float) or not math.isnan(v) else None
         out.append(row)
     checks.append(f"Ladder: {len(out)} rows from {f.name}; the fixed settings (pit, tradeable, "
-                  f"tax on, cadence 20, no drawdown limit) are those tools/capital_ladder.py "
+                  f"tax on, cadence 20, no drawdown limit) are those `run.py --report capital_ladder` "
                   f"reads. basket_cagr is the matching run's basket CAGR; for the {missing} "
                   f"rows with no matching run it is the CSV's cagr minus cagr_minus_basket, the "
-                  f"basket CAGR tools/capital_ladder.py subtracted. On rows that have a run, the "
+                  f"basket CAGR the ladder report subtracted. On rows that have a run, the "
                   f"two agree on {agree} of {len(out) - missing}.")
     return out
 
@@ -686,8 +690,8 @@ def export_dashboard_data():
                  .set_index("date")["close"].sort_index())
             index_files[tag] = (u.index_name, u.index_file, s)
 
-    # Price data end: the last date in the score panels the engine reads (static and
-    # pit), not the index files, which some universes carry further.
+    # Price data end is the last date in the score panels the engine reads (static
+    # and pit), not in the index files, some of which run further.
     from settings import pit_variant, has_pit
     from settings import survivorship_axis as _sva
     panel_dates = set()
@@ -710,7 +714,7 @@ def export_dashboard_data():
     window = {
         "start": bt0.strftime("%Y-%m-%d"), "end": bt1.strftime("%Y-%m-%d"),
         "reason": (f"Every run ends on settings.BT_END_DATE, {bt1.date()}, the one backtest "
-                   f"window end that every live site imports; config.py notes that "
+                   f"window end that every live site imports; settings.py notes that "
                    f"price data runs further and that the cut leaves out the last {len(cut)} trading days"
                    + (f" ({cut[0].date()} to {cut[-1].date()})" if cut else "")
                    + ", and gives no reason for choosing that date."),
@@ -718,12 +722,11 @@ def export_dashboard_data():
 
     gated, ungated = nt_verify_cells(repo)
 
-    published, superseded = published_list(repo)
+    published = published_list(repo)
     runs, ad_hoc, folders = [], [], sorted(p for p in (repo / "runs").iterdir()
                                            if p.is_dir() and re.match(r"^\d{8}T\d{6}_", p.name))
-    skipped_unfinished, skipped_superseded, superseded_dirs = [], [], []
-    skipped_no_arms = []
-    for name in sorted((published | superseded) - {p.name for p in folders}):
+    skipped_unfinished, skipped_no_arms = [], []
+    for name in sorted(published - {p.name for p in folders}):
         checks.append(f"Published list FAIL: {name} is in {PUBLISHED_LIST.name} but there is "
                       f"no such run folder.")
     for folder in folders:
@@ -733,13 +736,8 @@ def export_dashboard_data():
             if folder.name in published:
                 checks.append(f"Published list FAIL: {folder.name} has no finished line.")
             continue
-        if folder.name in superseded:
-            skipped_superseded.append(folder.name)
-            superseded_dirs.append((folder, read_run_txt(rt)))
-            continue
         if not (folder / "runs").is_dir():
-            # A --steps pipeline run has no per-arm results (runs/<universe>/<arm>/),
-            # so there is nothing to show for it.
+            # A --steps pipeline run has no per-arm results to show.
             skipped_no_arms.append(folder.name)
             continue
         run_txt = read_run_txt(rt)
@@ -771,13 +769,11 @@ def export_dashboard_data():
         checks.append(f"Skipped {len(skipped_no_arms)} run folders with no arm results "
                       "(--steps pipeline runs): " + ", ".join(skipped_no_arms))
     checks.append(f"Published list: {len(published)} run folders in {PUBLISHED_LIST.name} hold "
-                  f"the published figures; {len(skipped_superseded)} folders it names as "
-                  f"superseded (earlier runs of published combinations) are not shown; "
-                  f"{len(ad_hoc)} runs from {len({r['id'].split('/')[0] for r in ad_hoc})} other "
+                  f"the published figures; {len(ad_hoc)} runs from {len({r['id'].split('/')[0] for r in ad_hoc})} other "
                   f"folders are shown apart as ad hoc and feed neither check f nor the ladder.")
 
-    # One run per combination among the published folders. Two listed folders that
-    # hold the same combination are a fault in the list: the newer is kept.
+    # One run per combination among the published folders. Two listed folders with
+    # the same combination are a fault in the list; the newer is kept.
     by_key, dropped = {}, []
     for r in sorted(runs, key=lambda r: r["_folder_ts"]):
         k = key_of(r["axes"])
@@ -791,22 +787,10 @@ def export_dashboard_data():
     ad_hoc.sort(key=lambda r: (r["_folder_ts"], key_of(r["axes"])))
     ad_hoc_keys = {key_of(r["axes"]) for r in ad_hoc}
 
-    # STALENESS OF THE PUBLISHED LIST, READ ONLY. For every published combination, any
-    # run of it in a newer folder (ad hoc or listed as superseded) whose headline
-    # figures differ means PUBLISHED_RUNS.txt no longer names the latest result. Only
-    # reported; nothing is replaced. A superseded folder's runs are read only when it
-    # is newer than the published folder of the same combination.
+    # Staleness of the published list, reported only: a newer ad hoc run of a
+    # published combination with different headline figures means
+    # PUBLISHED_RUNS.txt does not name the latest result.
     later = list(ad_hoc)
-    for folder, run_txt in superseded_dirs:
-        ts = folder.name.split("_", 1)[0]
-        for udir in sorted(p.name for p in (folder / "runs").iterdir() if p.is_dir()):
-            for sdir in sorted((folder / "runs" / udir).iterdir()):
-                if not ((sdir / "params.json").exists() and (sdir / "comparison.csv").exists()):
-                    continue
-                pub = by_key.get(key_of(run_axes(json.loads((sdir / "params.json").read_text()),
-                                                 run_txt, sdir.name)))
-                if pub is not None and ts > pub["_folder_ts"]:
-                    later.append(build_run(repo, folder, udir, sdir.name, run_txt, index_files, checks))
     stale = []
     for r in sorted(later, key=lambda r: (key_of(r["axes"]), r["_folder_ts"])):
         pub = by_key.get(key_of(r["axes"]))
@@ -831,9 +815,9 @@ def export_dashboard_data():
                   f"basket CAGR, tax); {len(later)} newer or unlisted runs compared."
                   + "".join(" STALE: " + s for s in stale))
 
-    # THE FIXED-CAPITAL TWIN: the run with every axis the same and fixed capital
-    # flipped. The Return methods view shows a run's fixed-capital figures only when
-    # its twin exists.
+    # The fixed-capital twin: the run with every axis the same and fixed capital
+    # flipped. The Return methods view shows fixed-capital figures only when the
+    # twin exists.
     n_twin = 0
     for r in runs:
         tw = by_key.get(key_of({**r["axes"], "fixed": "off" if r["axes"]["fixed"] == "on" else "on"}))
@@ -844,8 +828,8 @@ def export_dashboard_data():
                   f"with --fixed-capital; {n_twin} runs have a twin with fixed capital flipped "
                   f"and every other setting the same.")
 
-    # Arm directories outside any run folder (runs/<universe>/<seg>/) with a
-    # combination no run folder holds: not exported, listed here.
+    # Arm directories outside any run folder (runs/<universe>/<seg>/) whose
+    # combination no run folder holds are not exported, only listed.
     orphan = []
     for p in sorted((repo / "runs").glob("*/*/params.json")):
         if re.match(r"^\d{8}T", p.parts[-3]):
@@ -859,11 +843,10 @@ def export_dashboard_data():
                       f"params and a summary but belong to no finished run folder (their run "
                       f"folders are gone): " + "; ".join(orphan) + ".")
 
-    # Axes block.
     def seen(name):
         return [v for v in dict.fromkeys(r["axes"][name] for r in runs)]
     uni_vals = list(REGISTRY)
-    # The core arms only. The stop arms (v5, v6) have no finished run folder.
+    # Core arms only: the stop arms (v5, v6) have no finished run folder.
     arm_vals = list(ARMS)
 
     def num_sorted(vals):
@@ -919,12 +902,11 @@ def export_dashboard_data():
                   "pcap is \"none\" under the research profile (no cap) and \"1\" is "
                   "tradeable's own cap; neither takes --cap.")
 
-    # Strip helper fields.
     for r in runs + ad_hoc:
         r.pop("_folder_ts", None)
 
     # ---------------- checks a to f ----------------
-    # Checks a to e run on the published runs and, apart, on the ad hoc runs.
+    # Checks a to e run on the published runs and, separately, on the ad hoc runs.
     for group, rows in (("published", runs), ("ad hoc", ad_hoc)):
         if not rows:
             continue
@@ -974,8 +956,8 @@ def export_dashboard_data():
             else:
                 checks.append(f"Check {k} pass on all {len(rows)} {group} runs: {names[k]}.")
 
-        # Checks a to d on the basket and the index. The index has no drawdown curve in
-        # the export and the repository writes no index max_dd, so b is not run for it.
+        # Checks a to d on the basket and the index. The export has no index drawdown
+        # curve and the repository writes no index max_dd, so b is not run for it.
         for line, curve, dd_key in (("basket", "basket", "basket_drawdown"), ("index", "index", None)):
             f = {"a": [], "b": [], "c": [], "d": []}
             n = 0
@@ -1009,7 +991,7 @@ def export_dashboard_data():
                 else:
                     checks.append(f"Check {k} ({line}) pass on all {n} {group} runs with {"an" if line == "index" else "a"} {line}.")
 
-    # rounded_to: the column names recorded per run become the decimals seen.
+    # Replace each run's rounded_to column names with the decimals seen.
     for r in runs + ad_hoc:
         r["rounded_to"] = {k: ROUNDED[col] for k, col in r["rounded_to"].items()}
     checks.append("rounded_to gives, per run, the decimals of the figures read from "
@@ -1084,18 +1066,18 @@ def export_dashboard_data():
     print(f"repository clean before: {porcelain == ''}, after: {after == ''}")
     for c in checks:
         print(" -", c[:400] + (" ..." if len(c) > 400 else ""))
-    # run.py's refresh passes these lines on to the run's output.
+    # run.refresh_dashboard passes these lines on to the run's log.
     for s in stale:
         print(f"WARNING: {s}")
 
 
 # ======================================================================================
-# BUILD THE DASHBOARD PAGE.
+# Build the dashboard page.
 # ======================================================================================
 # Embeds dashboard/dashboard_data.json in dashboard/dashboard_template.html and writes
 # dashboard/dashboard.html (gitignored). Stops with a list of problems if the JSON does
-# not match the pe-dashboard/1 format. The page is one file with no network access; the
-# page runs the same format check on a file opened with "Open another file".
+# not match the pe-dashboard/1 format. The page is a single file with no network
+# access, and runs the same format check on a file opened with "Open another file".
 
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TOP = ("schema", "generated_at", "repo", "data_end", "command_template", "axes", "runs",
@@ -1174,8 +1156,8 @@ def validate(d):
                     p.append(f"{w} ({a['name']}): cli must map every value to a flag string.")
             else:
                 p.append(f"{w} ({a['name']}): open_number must be true or false.")
-    # ad_hoc is optional: runs from folders not in dashboard/PUBLISHED_RUNS.txt, held
-    # apart from runs and checked by the same rules. An id is unique across both.
+    # ad_hoc is optional: runs from folders not in dashboard/PUBLISHED_RUNS.txt,
+    # checked by the same rules. An id must be unique across runs and ad_hoc.
     ids = set()
     for field in ("runs", "ad_hoc"):
         if field == "ad_hoc" and field not in d:
@@ -1292,7 +1274,7 @@ def build_dashboard():
     if problems:
         sys.exit("STOPPED: dashboard_data.json does not match the pe-dashboard/1 format.\n"
                  + "\n".join(f"  - {x}" for x in problems))
-    # Inside <script>, "</" must not appear, and U+2028/9 are escaped for safety.
+    # Inside <script>, "</" must not appear; U+2028/9 are escaped as well.
     embedded = (json.dumps(d, separators=(",", ":"), allow_nan=False)
                 .replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
     tpl = (HERE / "dashboard_template.html").read_text()

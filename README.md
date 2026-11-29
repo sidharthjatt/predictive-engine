@@ -1,4 +1,4 @@
-# predictive-engine
+# Cross-Sectional Equity Research & Portfolio Construction
 
 A backtest of a stock-ranking strategy on Indian equities (NSE). Every 20 trading
 days a LightGBM model ranks a universe, the strategy holds the top 8 names, and
@@ -25,8 +25,8 @@ the engine's bookkeeping. These are backtests, not live or paper trading.
   | v3 | proportional to volatility | 100% invested |
   | v4 | proportional to volatility | scaled by breadth |
 
-  v5 and v6 (v1 and v3 with a 20% drawdown stop) were rejected and run only when
-  named.
+  v5 and v6 (v1 and v3 with a 20% drawdown stop) are rejected arms and run only
+  when named.
 - **Execution:** decide at the close, fill at the next open at open x (1 +/- 0.15%),
   rounded to the paisa. Quantity = book value x exposure x 0.98 x weight / (close x
   1.0015). A buy cash cannot cover is cut to what fits, or refused if that is under
@@ -34,7 +34,7 @@ the engine's bookkeeping. These are backtests, not live or paper trading.
 
 ## Install
 
-You need Python 3.12 and the price data, which is not in git (ask the owner and put
+You need Python 3.12 and the price data, which is not in git (available on request; put
 it under `data/raw/`). Create the venv on an internal disk; macOS `._` files on
 exFAT or FAT drives break installed packages.
 
@@ -337,16 +337,16 @@ Tax on means the 4% cess, a short-term loss set off against long-term gains with
 
 <!-- end of tax-on tables -->
 
-## What was tested
+## Variants tested
 
 - Exposure timing rules (breadth variants, panic exit, index trend gate,
   dispersion tilt): rejected.
-- Holding the top 8 instead of 12: accepted, and not contradicted on re-test.
+- Holding the top 8 instead of 12: accepted.
 - Dynamic concentration, EWMA volatility, combined signals, intraday features, a
   feature-stability filter, other training schemes: rejected or no better.
 - Tradeability filter, redeploying unfilled cash, a 20% position trim: rejected.
 - Rebalance cadence 5 to 60 days: none beat 20 beyond seed noise.
-- Shuffled scores: the real model beat all 100 shuffles.
+- Shuffled scores: the real model beats all 100 shuffles.
 - Drawdown exits and the 20% drawdown stop (v5, v6): rejected.
 
 ## Known limits
@@ -354,7 +354,7 @@ Tax on means the 4% cess, a short-term loss set off against long-term gains with
 - **Survivorship bias:** static universes are today's members backfilled. Pit runs
   use membership files that fail validation; the market-cap buckets have none.
 - **One run per cell:** seeds alone move a cell's CAGR by about 0.4 points (one
-  standard deviation). No significance test has been run.
+  standard deviation). There is no significance test.
 - **Capacity:** at Rs 10 lakh, cells in the larger and smaller-cap universes trade a
   large share of a name's volume; the run log prints a `CAPACITY WARNING`.
 - **Charges** use one rate table for the whole window.
@@ -362,5 +362,5 @@ Tax on means the 4% cess, a short-term loss set off against long-term gains with
   quote, so it checks bookkeeping and timing, not execution.
 - **Prices** are split-adjusted, so share counts are on the adjusted basis.
 - **The trading calendar** ends on 2026-06-08.
-- **The capital ladder** view is empty; no current runs exist for it.
+- **The capital ladder** view is empty; no runs feed it.
 - Not tested on Windows. See `KNOWN_ISSUES.md` for the full list.

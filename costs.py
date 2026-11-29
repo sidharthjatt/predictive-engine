@@ -30,16 +30,16 @@ import pandas as pd
 from settings import profile_axis
 
 # ======================================================================================
-# SLIPPAGE AND MARKET IMPACT
+# Slippage and market impact
 # ======================================================================================
 # SLIPPAGE is a fraction of the fill price, symmetric and independent of order size:
 # a buy pays price * (1 + SLIPPAGE), a sale receives price * (1 - SLIPPAGE). The
-# engines are reconciled against each other, so every one must read this constant
-# rather than carry its own copy. The size-sensitive model (impact) is added on top
-# only under the `tradeable` profile.
+# engines are reconciled against each other, so every one reads this constant
+# instead of keeping its own copy. The size-sensitive impact is added on top only
+# under the `tradeable` profile.
 #
-# fill_price rounds to the paisa. It does not place the price on NSE's tick: the
-# prices are split and bonus adjusted, so the tick at the time cannot be known.
+# fill_price rounds to the paisa, not to NSE's tick: the prices are split and
+# bonus adjusted, so the tick at the time cannot be known.
 
 # 15 basis points each way.
 SLIPPAGE = 0.0015
@@ -79,12 +79,13 @@ def impact(qty, median_vol, k):
 
 
 def fill_price(raw, rate, buy):
-    """The price a fill trades at: `raw` moved by `rate` against the trade, to the
-    paisa. round(raw x (1 + rate), 2) for a buy, round(raw x (1 - rate), 2) for a
-    sale, in float64 and rounded by NumPy (half to even on the binary value), as
-    predictive-backtest's engine.fill_price does, so the two codebases price the
-    same order the same way. 3450 x 0.9985 = 3444.825 gives 3444.82 here and
-    3444.83 under Python's round."""
+    """The price a fill trades at: `raw` moved by `rate` against the trade, to the paisa.
+
+    round(raw x (1 + rate), 2) for a buy, round(raw x (1 - rate), 2) for a sale,
+    in float64 and rounded by NumPy (half to even on the binary value), as
+    predictive-backtest's engine.fill_price does, so both codebases price an order
+    the same way. 3450 x 0.9985 = 3444.825 gives 3444.82 here and 3444.83 under
+    Python's round."""
     x = np.float64(raw) * (1.0 + rate) if buy else np.float64(raw) * (1.0 - rate)
     return float(np.round(x, 2))
 
@@ -117,14 +118,13 @@ def first_priced_date(vol20):
 
 
 def resolve(sym, dt, vol20, first_priced):
-    """(median, exempt) for one fill, or raise.
+    """(median, exempt) for one fill, or raise MissingVolume.
 
-    Returns (median, False) when the symbol has a usable median on `dt`.
-    Returns (None, True) ONLY when `dt` precedes the symbol's first priced date --
-    the start-of-window boundary, which the caller charges at the flat rate and
-    MUST count.
-    Raises MissingVolume in every other case, including a symbol that never has a
-    median and a hole after the window has started.
+    Returns (median, False) when the symbol has a usable median on `dt`, and
+    (None, True) only when `dt` precedes the symbol's first priced date: the
+    start-of-window boundary, which the caller charges at the flat rate and must
+    count. Raises in every other case, including a symbol that never has a median
+    and a hole after the window has started.
     """
     med = (vol20 or {}).get(sym, {}).get(dt, float("nan"))
     if med == med and med > 0:
@@ -144,7 +144,7 @@ def resolve(sym, dt, vol20, first_priced):
 
 
 # ======================================================================================
-# TRANSACTION CHARGES (Zerodha, Dhan, Upstox; NSE and BSE)
+# Transaction charges (Zerodha, Dhan, Upstox; NSE and BSE)
 # ======================================================================================
 # Broker charges for equity, commodity and currency segments; NautilusFeeModel
 # adapts the core to NautilusTrader. Regulatory legs are the same for every
@@ -210,7 +210,7 @@ def _r_paisa(x: Decimal) -> Decimal:
 
 
 # --------------------------------------------------- regulatory rate card --------
-# Keyed by (Segment, Product). Rates are FRACTIONS of notional (price * qty).
+# Keyed by (Segment, Product). Rates are fractions of notional (price * qty).
 # 'stt_rate'   : STT (equity/currency) or CTT (commodity), applied on 'stt_sides'.
 # 'txn'        : exchange transaction charge per Exchange (both sides).
 # 'sebi'       : SEBI turnover fee (both sides); overridden to 1/cr for agri commodity.
@@ -296,8 +296,8 @@ BROKERAGE: Dict[Broker, Dict[Tuple[Segment, Product], tuple]] = {
     },
 }
 
-# DP (depository) base charge per scrip per day, EQUITY DELIVERY SELL only. Pre-GST.
-# GST on DP is folded into the aggregated GST line (matches contract-note maths).
+# DP (depository) base charge per scrip per day, equity delivery sell legs only,
+# before GST. GST on DP is in the aggregated GST line, as on a contract note.
 DP_BASE: Dict[Broker, str] = {
     Broker.ZERODHA: "13.00",   # 3.50 CDSL + 9.50 Zerodha  (-> 15.34 incl. GST)
     Broker.DHAN:    "12.50",   #                            (-> 14.75 incl. GST)
@@ -379,7 +379,7 @@ def compute_leg_charges(
     segment: Segment,
     product: Product,
     side: Side,
-    price,                       # per-unit price; OPTION PREMIUM for options
+    price,                       # per-unit price; the premium for options
     quantity,                    # total units (lots * lot_size)
     exchange: Exchange,
     *,
@@ -389,13 +389,11 @@ def compute_leg_charges(
     include_ipft: bool = False,  # NSE IPFT (negligible: ~Rs 0.01/crore); off by default
     ipft_rate: str = "0.0000000001",
 ) -> ChargeBreakdown:
-    """
-    Compute all transaction charges for ONE executed leg (single side of a trade).
+    """Every transaction charge for one executed leg (one side of a trade).
 
-    `notional = price * quantity`. For options, pass the PREMIUM as `price`; the
-    statutory legs (STT, txn, SEBI, stamp) are correctly levied on premium turnover.
-
-    Returns a frozen `ChargeBreakdown`. Use `compute_roundtrip()` for buy+sell totals.
+    `notional = price * quantity`. For options pass the premium as `price`; the
+    statutory legs (STT, txn, SEBI, stamp) are levied on premium turnover.
+    Returns a frozen ChargeBreakdown; compute_roundtrip() gives buy+sell totals.
     """
     key = (segment, product)
     if key not in RATE_CARD:
@@ -456,9 +454,9 @@ def compute_roundtrip(
     broker: Broker, segment: Segment, product: Product,
     buy_price, sell_price, quantity, exchange: Exchange, **kw
 ) -> Dict[str, ChargeBreakdown | Decimal]:
-    """
-    Buy + sell round-trip. Returns {'buy', 'sell', 'total_charges', 'net_pnl'}.
-    `net_pnl` = gross P&L (sell - buy on notional) minus all-in charges.
+    """Buy + sell round trip. Returns {'buy', 'sell', 'total_charges', 'net_pnl'}.
+
+    `net_pnl` is the gross P&L (sell - buy on notional) minus all-in charges.
     """
     buy = compute_leg_charges(broker, segment, product, Side.BUY,
                               buy_price, quantity, exchange, **kw)
@@ -476,7 +474,7 @@ def compute_roundtrip(
 
 # ==================================================================== self-test ==
 def _selftest() -> None:
-    """Zero-skip / zero-xfail worked examples cross-checked vs broker calculators."""
+    """Worked examples checked against the brokers' calculators; none is skipped."""
     D = Decimal
 
     # --- Zerodha equity delivery, 10 sh @ 2800, NSE (buy 2800 / sell 2850) ---
@@ -541,24 +539,25 @@ def calc_tc(price, qty, side):
 
 
 # ======================================================================================
-# CAPITAL-GAINS TAX RULES AND THE TAX LEDGER
+# Capital-gains tax rules and the tax ledger
 # ======================================================================================
-# Computes what is owed and when; portfolio.py deducts the cash. Strategy and
-# buy&hold are taxed by the same rules. The rate is keyed on the SALE DATE (new
-# rate from 2024-07-23); the exemption on the FINANCIAL YEAR (Rs 1,25,000 from
-# FY 2024, Rs 1,00,000 before), so the two must not be merged. Every year gets the
+# Computes what is owed and when; portfolio.py deducts the cash. The strategy and
+# buy&hold are taxed by the same rules. The rate is keyed on the sale date (new
+# rate from 2024-07-23) and the exemption on the financial year (Rs 1,25,000 from
+# FY 2024, Rs 1,00,000 before), so the two must stay separate. Every year gets the
 # full exemption; the last is settled on the window's last session. Charges are
-# not deducted from the gain (overstates tax). Not modelled: surcharge,
+# not deducted from the gain, which overstates tax. Not modelled: surcharge,
 # grandfathering, the basic exemption, advance-tax timing.
 
 # ---------------------------------------------------------------------------
-# SECTION 3, ITEMS 1-8. Every constant below is the document's, not a default.
+# Section 3, items 1-8 of the document. Every constant below is the document's,
+# not a default.
 # ---------------------------------------------------------------------------
 CGT_REGIME_CHANGE = pd.Timestamp("2024-07-23")   # item 8, the transfer-date cut
 
 # ---------------------------------------------------------------------------
 # Rules for listed equity (s.111A/112A) as applied here:
-#   holding period  long-term only when held MORE THAN TWELVE CALENDAR MONTHS.
+#   holding period  long-term only when held more than twelve calendar months.
 #   within a year   a net short-term loss is set off against long-term gains.
 #   carry-forward   net short-term loss: 8 years against later short- and
 #                   long-term gains; net long-term loss: 8 years against later
@@ -570,11 +569,11 @@ LTCG_HOLD_MONTHS = 12
 CARRY_FORWARD_YEARS = 8
 CESS_RATE = 0.04
 
-# item 1-4, keyed on the SALE DATE via regime_of()
+# Items 1-4, keyed on the sale date via regime_of().
 STCG_RATE = {"old": 0.15,  "new": 0.20}
 LTCG_RATE = {"old": 0.10,  "new": 0.125}
 
-# item 5-6, keyed on the FINANCIAL YEAR -- a DIFFERENT condition from the rates.
+# Items 5-6, keyed on the financial year, a different condition from the rates.
 LTCG_EXEMPTION_OLD = 100_000.0     # FY < 2024
 LTCG_EXEMPTION_NEW = 125_000.0     # FY >= 2024
 LTCG_EXEMPTION_FY_CUT = 2024
@@ -583,9 +582,8 @@ BUCKETS = ("short_old", "short_new", "long_old", "long_new")
 
 
 def is_long_term(buy_date, sale_date):
-    """True when the lot was held MORE than twelve calendar months: sold after the buy
-    date plus 12 months.
-    """
+    """True when the lot was held more than twelve calendar months (sold after the
+    buy date plus 12 months)."""
     return pd.Timestamp(sale_date) > (pd.Timestamp(buy_date)
                                       + pd.DateOffset(months=LTCG_HOLD_MONTHS))
 
@@ -638,7 +636,7 @@ class CarryForward:
 
 
 def financial_year(ts):
-    """The Indian financial year containing `ts`, as its START year."""
+    """The Indian financial year containing `ts`, as its start year."""
     ts = pd.Timestamp(ts)
     return ts.year - (1 if ts.month < 4 else 0)
 
@@ -649,7 +647,7 @@ def fy_label(fy):
 
 
 def regime_of(sale_date):
-    """'new' on or after the cutoff, else 'old'. Section 3(8), the SALE date."""
+    """'new' on or after the cutoff, else 'old'. Section 3(8), the sale date."""
     return "new" if pd.Timestamp(sale_date) >= CGT_REGIME_CHANGE else "old"
 
 
@@ -665,9 +663,9 @@ def exemption_for_fy(fy):
 def max_holding_days(lots):
     """The longest holding period in a lot frame, or None when it is empty.
 
-    checks.py's LTCG-boundary condition calls this so a universe whose lots cross
-    the long-term threshold is reported, not silently routed to the long-term
-    buckets. Keep it called.
+    checks.py's LTCG-boundary condition calls this, so that a universe whose lots
+    cross the long-term threshold is reported rather than silently routed to the
+    long-term buckets.
     """
     if lots is None or lots.empty:
         return None
@@ -735,14 +733,14 @@ def tax_for_fy(fy, b, cf=None):
     # 4 ---------------------------------------------------------------------
     cf.add("short", fy, st_loss)
     cf.add("long", fy, lt_loss)
-    # 5, 6 -- STCG: no exemption; the old-rate part is taken first, as before
+    # 5, 6: STCG has no exemption; the old-rate part is taxed first
     stcg_taxable = st_left
     stcg_old_t = min(max(b["short_old"], 0.0), stcg_taxable)
     stcg_new_t = stcg_taxable - stcg_old_t
     stcg_tax = stcg_old_t * STCG_RATE["old"] + stcg_new_t * STCG_RATE["new"]
-    # LTCG: the exemption on what set-off left; ltcg_new_t is taken FIRST out of
-    # the taxable remainder, which leaves the exemption against the old-rate
-    # gains (section 3.4, unchanged).
+    # LTCG: the exemption applies to what set-off left; ltcg_new_t is taken first
+    # out of the taxable remainder, which leaves the exemption against the
+    # old-rate gains (section 3.4).
     exemption = exemption_for_fy(fy)
     exemption_used = min(lt_left, exemption)
     ltcg_taxable = max(lt_left - exemption, 0.0)
@@ -841,7 +839,7 @@ def liability_schedule(lots, trading_days):
 
 
 # ---------------------------------------------------------------------------
-# THE IN-LOOP LEDGER
+# The in-loop ledger
 # ---------------------------------------------------------------------------
 # Tax cannot be computed from a finished untaxed run and charged back: each
 # deduction reduces cash, cash sizes the orders, and the orders produce the gains.
@@ -954,7 +952,7 @@ class Ledger:
 
 
 # ======================================================================================
-# PARTICIPATION CAP AND PROFILE NOTICES
+# Participation cap and profile notices
 # ======================================================================================
 # research: no cap (default; what every gate compares). tradeable: a buy is capped
 # at 1.00 x the symbol's prior-20-session median volume; the remainder stays in
@@ -1006,14 +1004,13 @@ def cap_kwargs(u, vol20=None):
 
 
 def research_only(caller):
-    """Declare that `caller` measures the research profile, and REFUSE if the run
-    selected another one. Returns the research cap, which is None.
+    """Declare that `caller` measures the research profile; exit if the run selected
+    another. Returns the research cap, which is None.
 
     A tool that passes no vol20 cannot apply the cap, so under `tradeable` it would
-    measure research under a tradeable label. Declaring it research-only makes it
-    stop instead. Use this only where research is the intended measurement; a
-    caller that should honour the selected profile passes participation_cap() and
-    the vol20 that goes with it.
+    measure research under a tradeable label; this makes it stop instead. A caller
+    that should honour the selected profile passes participation_cap() and the
+    matching vol20 instead of calling this.
     """
     if profile_axis.selected() != profile_axis.DEFAULT:
         raise SystemExit(
@@ -1028,16 +1025,16 @@ def research_only(caller):
 
 
 # ---------------------------------------------------------------------------
-# A NON-RESEARCH PROFILE IS UNGATED, AND MUST SAY SO WHEREVER IT PUBLISHES
+# A non-research profile is ungated and says so wherever it publishes
 # ---------------------------------------------------------------------------
 # No gate cell covers the tradeable profile, so a tradeable run that completes has
 # not been verified. run.py banners this notice at the start and end of a
 # non-default-profile run and it is written into the run's params JSON.
 UNGATED_NOTICE = (
     "UNGATED: no gate cell covers this profile. It completes end to end, which is "
-    "not the same as being verified -- STEP 16 and STEP 17 first ran under it on "
-    "2026-09-16 and nothing replays what they produce. Do not publish these "
-    "numbers as checked."
+    "not the same as being verified -- nothing replays what STEP 16 and STEP 17 "
+    "produce under it. "
+    "Do not publish these numbers as checked."
 )
 
 # Whether the cap bound on a run depends on the cap value, capital, universe and
@@ -1091,19 +1088,18 @@ def gate_status():
     """The gate caveat for this run's profile, or None when it is gated.
 
     `research` is the profile every gate cell uses and every document compares
-    against, so it returns None and nothing is added to a research artefact -- the
+    against, so it returns None and nothing is added to a research artefact. The
     byte-identical gate depends on that.
     """
     return None if profile_axis.is_default() else (
-        f"{UNGATED_NOTICE} THE CAP'S EFFECT ON THIS RUN IS NOT ASSERTED HERE: it "
+        f"{UNGATED_NOTICE} The cap's effect on this run is not asserted here: it "
         f"is counted from this run's own daily_skipped artefacts and printed in "
-        f"the closing banner. No stored sentence in this file says whether the cap "
-        f"bound, because one used to and it was wrong about six runs on "
-        f"2026-09-22.")
+        f"the closing banner. No stored sentence says whether the cap bound, "
+        f"because a fixed sentence cannot describe every run.")
 
 
 # ======================================================================================
-# CAPACITY
+# Capacity
 # ======================================================================================
 # Measured after a run from its own artefacts; changes no results file. order %
 # ADV is each buy fill's value over the stock's average traded value (close x
@@ -1118,11 +1114,12 @@ UNFILLED_CAP_PCT = 5.0     # buy value the participation cap left unfilled
 
 
 def _capacity_raw(raw_dir, sym, cache):
-    """(close, average traded value over the 20 sessions before each date) for one
-    symbol, as Series indexed by date; None when the file is absent. The traded
-    value counts NSE rows only and is averaged over the NSE rows among those 20
-    sessions; it is missing when there is none. A file with no exchange column has
-    no NSE row. The close is every row's."""
+    """(close, average traded value over the 20 sessions before each date) for one symbol.
+
+    Both are Series indexed by date; None when the file is absent. The traded value
+    counts NSE rows only and is averaged over the NSE rows among those 20 sessions;
+    it is missing when there is none. A file with no exchange column has no NSE row.
+    The close is every row's."""
     key = (str(raw_dir), sym)
     if key not in cache:
         import market_data
@@ -1148,9 +1145,11 @@ def _capacity_pct(values, q):
 
 
 def capacity_measure(costs, skipped, raw_dir, cache=None):
-    """The capacity figures of one run. `costs` is its COSTS_<tag>.csv and `skipped`
-    its daily_skipped_<tag>.csv, as DataFrames with dates parsed; `raw_dir` is the
-    universe's raw price directory. `cache` may be shared across runs of one call."""
+    """The capacity figures of one run.
+
+    `costs` is its COSTS_<tag>.csv and `skipped` its daily_skipped_<tag>.csv, as
+    DataFrames with dates parsed; `raw_dir` is the universe's raw price directory.
+    `cache` may be shared across runs within one call."""
     import pandas as pd
     cache = {} if cache is None else cache
     buys = costs[costs["side"] == "BUY"]

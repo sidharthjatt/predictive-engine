@@ -1,20 +1,18 @@
 """python_floor.py -- stop at start-up on a Python older than the pins need.
 
-requirements.txt was resolved on Python 3.12.13 (the repo venv, and
-installed_versions.txt is its `pip freeze`). scipy==1.18.1 and
-nautilus_trader==1.229.0 have no release for 3.11, so on 3.11 pip installs
-nothing and the failure surfaces later as an unrelated ImportError.
+requirements.txt was resolved on Python 3.12.13 (installed_versions.txt is that
+venv's `pip freeze`). scipy==1.18.1 and nautilus_trader==1.229.0 have no release
+for 3.11, so pip installs nothing there and the run later fails with an
+unrelated ImportError.
 
-Call require() and require_drive() before any third-party import. This module
-imports only the standard library so that it runs on the interpreter or
-environment it is meant to reject.
+Call require() and require_drive() before any third-party import. The module
+imports only the standard library so that it runs on the interpreter it rejects.
 
 require_drive(): macOS writes a "._" AppleDouble file beside every file it copies
-to an exFAT or FAT drive. Inside site-packages those files break installed
-packages, so a venv there fails later with an unrelated import or decode error.
-The repository itself may sit on such a drive, since every directory listing in
-the code skips "._" files (settings.list_dir); that case prints a note and the
-run continues.
+to an exFAT or FAT drive. In site-packages those files break installed packages,
+so a venv on such a drive is rejected. The repository itself may sit on one,
+because every directory listing skips "._" files (settings.list_dir); that case
+prints a note and the run continues.
 """
 import os
 import re

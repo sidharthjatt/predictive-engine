@@ -4,7 +4,7 @@ nautilus_port.py -- the strategy on NautilusTrader, the second execution engine.
 Sections, in order:
   1. the Indian fee model the venue charges (QbeastIndianFeeModel)
   2. nt_data      the bars, quotes and book the port reads
-  3. nt_strategy  the strategy (PredictiveEngineStrategy)
+  3. nt_strategy  the strategy (CrossSectionalStrategy)
   4. nt_run       one backtest per (universe, arm, settings)
   5. nt_execute   pipeline STEP 17: run the port for every selected combination
   6. nt_export_scores  pipeline STEP 16: the score parquet the port reads
@@ -12,9 +12,11 @@ Sections, in order:
 
     ./venv/bin/python nautilus_port.py TOOL [ARGS]
 
-Only the two pipeline steps and the checks that compare the port with the engine
-import this file; a run that never reaches STEP 16 never imports nautilus_trader.
-Reports and data stay under nautilus/.
+TOOL is one of nt_data, nt_run, nt_execute, nt_export_scores, nt_daily_compare,
+nt_holdings_compare, depth_compare. Only the two pipeline steps and the checks
+that compare the port with the engine import this file, so a run that never
+reaches STEP 16 never imports nautilus_trader. Reports and data live under
+nautilus/.
 """
 import sys
 from decimal import Decimal
@@ -74,13 +76,12 @@ from costs import (Broker, Exchange, Product, Segment, Side,
 
 
 # ======================================================================================
-# THE FEE MODEL.
+# The fee model.
 # ======================================================================================
-# ============================================================ NautilusTrader =====
 # Adapter so strategies can use Indian charges in the backtest engine via
 # BacktestVenueConfig(fee_model=...). Caveats: get_commission runs per fill, so an
 # order that fills in several partials can over-count the per-order brokerage cap;
-# DP is a per-scrip-per-day charge, so it is off here (include_dp=False).
+# DP is a per-scrip-per-day charge, so the class default is include_dp=False.
 # --------------------------------------------------------------------------------
 try:
     from nautilus_trader.backtest.models import FeeModel  # type: ignore
@@ -115,7 +116,7 @@ class QbeastIndianFeeModel(FeeModel):
         *,
         female: bool = False,
         is_agri: bool = False,
-        include_dp: bool = False,     # OFF in the per-fill path (see caveat 2)
+        include_dp: bool = False,     # off by default: DP is charged per scrip per day
         include_ipft: bool = False,
         currency: str = "INR",
     ):
@@ -160,18 +161,16 @@ class QbeastIndianFeeModel(FeeModel):
 VENUE = Venue("NSE")
 OPEN_TIME = pd.Timedelta(hours=9, minutes=15)    # NSE open
 CLOSE_TIME = pd.Timedelta(hours=15, minutes=30)  # NSE close
-# The bars carry RAW historical prices (see the Bar construction below), and those
-# are not all two-decimal: 10.7% of the MidCap150 panel's opens and closes have more
-# precision than that, and its cheapest observation is 0.0128. A precision of 2 would
-# therefore round the bars, which carry no fill rounding -- and on the same
-# sub-Rs-10 names. 1e-6 is 0.008% of the cheapest price in any panel, i.e.
-# negligible against a daily return. Quote prices are unaffected in value: a
-# paisa-rounded 2.54 expressed at this precision is 2.540000, the identical number.
+# The bars carry raw historical prices, which are not all two-decimal: 10.7% of
+# the MidCap150 panel's opens and closes have more precision, and its cheapest
+# observation is 0.0128. A precision of 2 would round the bars, which must stay
+# unrounded. 1e-6 is 0.008% of the cheapest price in any panel. Paisa-rounded
+# quote prices keep their value at this precision (2.54 is 2.540000).
 PRICE_PRECISION = 6
 QUOTE_DEPTH = 10_000_000   # shares available at the opening quote
 
 # ---------------------------------------------------------------------------
-# DEPTH MODE -- how much size the opening quote offers
+# Depth mode: how much size the opening quote offers
 # ---------------------------------------------------------------------------
 # "unlimited" (default)  every order fills in full at open*(1 +/- SLIPPAGE), as in
 #                        the reference engine. nt_verify must run in this mode.
@@ -187,7 +186,7 @@ DEPTH_VOL_WIN = 20              # trading days in the median-volume lookback
 
 
 def set_depth_mode(mode: str):
-    """Set the depth model. Raises rather than silently accepting a typo."""
+    """Set DEPTH_MODE to "unlimited" or "volume"; raises ValueError otherwise."""
     global DEPTH_MODE
     if mode not in ("unlimited", "volume"):
         raise ValueError(f"depth mode must be 'unlimited' or 'volume', got {mode!r}")
@@ -200,11 +199,10 @@ _VOLUME = {}
 
 
 def set_volume_source(raw_dir, symbols=None):
-    """Load daily volume for the universe from its source CSVs.
+    """Load daily volume for the universe from its source CSVs into _VOLUME.
 
-    Volume is NOT in the price panel -- build_panel keeps open/close and the
-    features and drops it -- so the depth model reads the same source files
-    nt_data already reads bars from.
+    The price panel has no volume column (build_panel drops it), so the depth
+    model reads the raw source files. Returns the number of symbols loaded.
     """
     global _VOLUME
     import market_data
@@ -249,8 +247,8 @@ def bar_type_for(instrument_id: InstrumentId) -> BarType:
 
 
 def load_panel(cache_path):
-    """The engine's price panel: union date index, forward filled, exactly as
-    backtest_runs.py builds it."""
+    """The engine's price panel as (close, open) frames: union date index, forward
+    filled, as backtest_runs.py builds it."""
     p = read_table(cache_path, parse_dates=["date"])
     px = p.pivot_table(index="date", columns="symbol", values="close").ffill()
     op = p.pivot_table(index="date", columns="symbol", values="open").ffill()
@@ -260,10 +258,9 @@ def load_panel(cache_path):
 def _depth_for(symbol, date) -> int:
     """Shares offered at each level: DEPTH_FRACTION of prior-20d median volume.
 
-    Uses days STRICTLY BEFORE `date`, so the depth an order meets is knowable when
-    the order is sent. Falls back to 1 share when a symbol has no volume history --
-    deliberately punitive rather than silently unlimited, and it shows up in the
-    walked/unfilled counts rather than hiding.
+    Uses only days before `date`, so the depth is knowable when the order is sent.
+    A symbol with no volume history gets 1 share, which shows up in the
+    walked/unfilled counts instead of passing as unlimited.
     """
     s = _VOLUME.get(symbol)
     if s is None or not len(s):
@@ -278,10 +275,9 @@ def _depth_for(symbol, date) -> int:
 def quote_frame(symbol, px, op, start, end):
     """The rows the port quotes for one symbol.
 
-    ONE DEFINITION FOR THE PORT AND FOR ITS CHECK. load_symbol_from_panel builds
-    its opening quotes from these rows; checks.py check_b_exec_timing
-    reconstructs the expected fill price from the same rows with
-    costs.fill_price.
+    One definition for the port and its check: load_symbol_from_panel builds its
+    opening quotes from these rows, and checks.py check_b_exec_timing rebuilds the
+    expected fill price from the same rows with costs.fill_price.
     """
     idx = px.index[(px.index >= start) & (px.index <= end)]
     df = pd.DataFrame({"date": idx,
@@ -315,19 +311,15 @@ def load_symbol_from_panel(symbol, px, op, start, end, slippage=0.0):
         o, h, l, c = _px(r.open), _px(r.high), _px(r.low), _px(r.close)
         vol = max(int(r.volume), 1)
 
-        # The tradeable opening quote. Slippage MUST be modelled as a two-sided
-        # spread around the open, not as one price: a single adverse level would be
-        # adverse for buys but FAVOURABLE for sells. Buys lift the ask, sells hit
-        # the bid, so both sides pay, exactly as the reference engine does with
-        # open*(1+s) on buys and open*(1-s) on sells.
+        # The tradeable opening quote. Slippage is a two-sided spread around the
+        # open: a single adverse price would favour sells. Buys lift the ask and
+        # sells hit the bid, as the reference engine charges open*(1+s) on buys
+        # and open*(1-s) on sells.
         if DEPTH_MODE == "unlimited":
             ask = rt(slippage, True)
             bid = rt(slippage, False)
-            # Size deep enough that an order never walks. With a size of 1 share, a
-            # 100-share order consumed the level and then filled at progressively
-            # worse prices, scattering fills up to 5% from the open. Depth here
-            # represents "the open is available in size", which is the same
-            # assumption the reference engine makes -- which is why reconciliation
+            # Deep enough that an order never walks: the open is available in size,
+            # the reference engine's assumption, which is why reconciliation
             # requires this mode.
             events.append(QuoteTick(
                 inst.id, Price.from_str(bid), Price.from_str(ask),
@@ -353,17 +345,15 @@ def load_symbol_from_panel(symbol, px, op, start, end, slippage=0.0):
                                   Quantity.from_int(depth), lv * 10 + int(side)),
                         0, 0, t_open, t_open))
             events.append(OrderBookDeltas(inst.id, deltas))
-            # The strategy still needs a price to size against, and it reads that
-            # from on_quote_tick. It sees the TOP level only -- which is exactly the
-            # real situation: you size against the price on the screen and discover
-            # the rest of the book when you trade.
+            # The strategy sizes against the quote it reads in on_quote_tick, which
+            # shows the top level only; the rest of the book is met when trading.
             events.append(QuoteTick(
                 inst.id,
                 Price.from_str(rt(slippage, False)),
                 Price.from_str(rt(slippage, True)),
                 Quantity.from_int(depth), Quantity.from_int(depth),
                 t_open, t_open))
-        # the daily bar, stamped at the close
+        # The daily bar, stamped at the close.
         events.append(Bar(
             bt, Price.from_str(o), Price.from_str(h), Price.from_str(l),
             Price.from_str(c), Quantity.from_int(vol), t_close, t_close))
@@ -371,7 +361,8 @@ def load_symbol_from_panel(symbol, px, op, start, end, slippage=0.0):
 
 
 def load_universe(cache_path, start, end, symbols=None, slippage: float = 0.0):
-    """Load the whole universe from the engine's price cache.
+    """Load the universe (or `symbols`) from the engine's price cache.
+
     Returns (instruments, events sorted by time)."""
     px, op = load_panel(cache_path)
     syms = sorted(px.columns) if symbols is None else [s for s in sorted(px.columns)
@@ -406,8 +397,8 @@ def _cli_nt_data():
     quotes = [e for e in evs if isinstance(e, QuoteTick)]
     print(f"  bars        : {len(bars)}")
     print(f"  quotes      : {len(quotes)}   (must equal bars)")
-    # One opening QuoteTick per daily Bar. True in BOTH depth modes: "volume" adds
-    # an OrderBookDeltas event per day but still emits exactly one QuoteTick.
+    # One opening QuoteTick per daily Bar in both depth modes; "volume" also adds
+    # one OrderBookDeltas event per day.
     assert len(bars) == len(quotes), "each bar needs exactly one opening quote"
 
     ordered = all(evs[i].ts_init <= evs[i + 1].ts_init for i in range(len(evs) - 1))
@@ -448,7 +439,7 @@ SAFETY = 0.98
 TRADING_DAYS = 252
 
 # ---------------------------------------------------------------------------
-# SIZING AND EXPOSURE MODE -- mirror portfolio.py's `sizing` and `mode` arguments
+# Sizing and exposure mode, mirroring portfolio.py's `sizing` and `mode` arguments
 # ---------------------------------------------------------------------------
 #   sizing  "invvol" w = 1/vol (default)  | "provol" w = vol
 #   mode    "breadth" exposure = fraction with positive 20d momentum | "none" = 1.0
@@ -460,12 +451,10 @@ DEFAULT_MODE = "breadth"
 
 
 def leg_charges(price, qty, side):
-    """Charges for one executed leg, used to keep the strategy's own cash arithmetic
-    in step with what the venue will actually deduct.
+    """Charges for one executed leg, so the strategy's cash arithmetic matches what
+    the venue deducts.
 
-    This is the SAME calculator the venue's QbeastIndianFeeModel calls, with the same
-    include_dp setting, so it is not an estimate or a guessed headroom -- an earlier
-    version of this port guessed a 5% cash buffer and it shrank every buy.
+    Uses the calculator FEE_MODEL calls, with the same include_dp setting.
     """
     if price <= 0 or qty <= 0:
         return 0.0
@@ -477,7 +466,7 @@ def leg_charges(price, qty, side):
     return float(bd.total)
 
 
-class PredictiveEngineStrategy(Strategy):
+class CrossSectionalStrategy(Strategy):
     """Cross-sectional ranking strategy with breadth-scaled exposure."""
 
     def __init__(self, config=None):
@@ -500,8 +489,8 @@ class PredictiveEngineStrategy(Strategy):
         self._exposure = 0.0          # exposure decided at the close, applied at the open
         self.sizing = DEFAULT_SIZING  # set by configure(); "invvol" | "provol"
         self.mode = DEFAULT_MODE      # set by configure(); "breadth" | "none"
-        # What the run ACTUALLY applied, recorded on the branch taken rather than
-        # copied from the config. verify_v34_arms reads this back.
+        # What the run applied, recorded on the branch taken rather than copied
+        # from the config. verify_v34_arms reads it.
         self.applied = {"sizing": None, "mode": None}
         self._open_px = {}            # symbol -> this morning's ask (the BUY fill price)
         self._open_bid = {}           # symbol -> this morning's bid (the SELL fill price)
@@ -524,20 +513,18 @@ class PredictiveEngineStrategy(Strategy):
                   sizing: str = DEFAULT_SIZING, mode: str = DEFAULT_MODE,
                   rebal: int = None, drawdown_stop=None, dd_overlay=None,
                   start_capital=None):
-        """Called before the engine runs. Keeps __init__ free of heavy objects.
+        """Set up the run before the engine starts; keeps __init__ free of heavy objects.
 
-        `sizing` and `mode` default to the values every existing caller relied on
-        when they were module globals, so a caller that passes neither gets exactly
-        the previous behaviour. Both raise on a typo rather than accepting it.
+        `sizing` and `mode` raise ValueError on an unknown value. `drawdown_stop`
+        runs the stop arms' state machine; `dd_overlay` runs the drawdown-limit axis,
+        needs `start_capital` and cannot be combined with a stop.
         """
         if sizing not in ("invvol", "provol"):
             raise ValueError(f"sizing must be 'invvol' or 'provol', got {sizing!r}")
         if mode not in ("breadth", "none"):
             raise ValueError(f"mode must be 'breadth' or 'none', got {mode!r}")
-        # THE CADENCE, AS AN ARGUMENT, for the reason checks.nt_attribution_run states at
-        # length: REBAL stays the module default and is never reassigned, and this
-        # side moves in the same change as the reference so the gate compares two
-        # systems running the same cadence.
+        # The cadence is an argument; REBAL stays the module default and is never
+        # reassigned (see checks.nt_attribution_run).
         self.rebal = REBAL if rebal is None else int(rebal)
         if self.rebal < 1:
             raise ValueError(f"rebal must be >= 1, got {rebal!r}")
@@ -548,8 +535,8 @@ class PredictiveEngineStrategy(Strategy):
                                for d, g in self.scores.groupby("date")}
         self.instruments = list(instruments)
         self.trading_start = pd.Timestamp(trading_start)
-        # THE DRAWDOWN STOP, the same state machine the engine runs
-        # (portfolio.py). None for the core arms: nothing below runs.
+        # The drawdown stop, the state machine the engine runs (portfolio.py).
+        # None for the core arms.
         self.dd_stop = None
         if drawdown_stop is not None:
             from portfolio import StopState
@@ -557,8 +544,8 @@ class PredictiveEngineStrategy(Strategy):
             self._stop_days = _days
             self.dd_stop = StopState(drawdown_stop, self.rebal, len(_days))
             self._held_at_exit = {}
-        # THE DRAWDOWN-LIMIT AXIS (portfolio.py), the class the
-        # engine and nt_attribution also run. None without --dd: nothing below runs.
+        # The drawdown-limit axis (portfolio.py), the class the engine and
+        # nt_attribution also run. None without --dd.
         self.dd = None
         if dd_overlay is not None:
             if drawdown_stop is not None:
@@ -573,14 +560,14 @@ class PredictiveEngineStrategy(Strategy):
             self.series[inst.id.symbol.value] = {}
             self.subscribe_bars(BarType.from_str(f"{inst.id}-1-DAY-LAST-EXTERNAL"))
             self.subscribe_quote_ticks(inst.id)   # the opening quote is the fill price
-        # fire just after every opening quote has landed at 09:15
+        # Fire just after every 09:15 opening quote has landed.
         self.clock.set_timer(
             name="market_open",
             interval=pd.Timedelta(days=1),
             start_time=self.clock.utc_now().normalize() + pd.Timedelta(hours=9, minutes=16),
             callback=self.on_market_open,
         )
-        # fire just after the daily bars land at 15:30
+        # Fire just after the daily bars land at 15:30.
         self.clock.set_timer(
             name="daily_close",
             interval=pd.Timedelta(days=1),
@@ -602,8 +589,8 @@ class PredictiveEngineStrategy(Strategy):
         self.last_close[sym] = c
 
     def _close_at(self, sym, idx):
-        """Close for `sym` at union-date position `idx`, forward filled -- the
-        same value the reference panel would hold at that row."""
+        """Close for `sym` at union-date position `idx`, forward filled, as the
+        reference panel holds it."""
         if idx < 0 or idx >= len(self.dates):
             return None
         ser = self.series.get(sym)
@@ -633,8 +620,8 @@ class PredictiveEngineStrategy(Strategy):
         self._pump()
 
     def on_quote_tick(self, tick):
-        """Record this morning's open. Nothing is submitted here -- see
-        on_market_open for why the plan cannot be flushed one instrument at a time."""
+        """Record this morning's quote. Nothing is submitted here; on_market_open
+        releases the plan."""
         sym = tick.instrument_id.symbol.value
         bid, ask = float(tick.bid_price), float(tick.ask_price)
         self._open_px[sym] = ask
@@ -647,27 +634,14 @@ class PredictiveEngineStrategy(Strategy):
     def on_market_open(self, event):
         """Release the planned orders: every SELL first, then the BUYs.
 
-        SELLS MUST GO FIRST, AND THIS WAS A BUG THAT KILLED THE RUN
-            The earlier version submitted each planned order from on_quote_tick, so
-            the sequence was the order the quotes happened to arrive in, which is
-            alphabetical by instrument. On 2019-10-29 that meant BUY ASIANPAINT,
-            BAJFINANCE, BHARTIARTL and BPCL drained free cash from 208,612.23 to
-            4,760.83 before a single SELL was sent. The venue runs with
-            allow_cash_borrowing=False, so the risk engine then DENIED the sells:
-                CUM_NOTIONAL_EXCEEDS_FREE_BALANCE: free=4760.83, cum_notional=79243.45
-            Denied sells mean the positions were never released, so the cash never
-            came back, so every order from that day to the end of the backtest was
-            denied too: 1,333 orders submitted, 103 filled, the last one in October
-            2019. The reference engine sells first and funds the buys with the
-            proceeds, which is what this release order now does.
+        Sells go first because the venue runs with allow_cash_borrowing=False: buys
+        sent first can drain free cash, the risk engine then denies the sells
+        (CUM_NOTIONAL_EXCEEDS_FREE_BALANCE), and the cash never comes back. The
+        reference engine also sells first and funds the buys from the proceeds.
 
-        WHY 09:16 AND NOT ON THE QUOTE ITSELF
-            A market order fills against the instrument's CURRENT book. Sending a
-            SELL before that instrument's own 09:15 quote has landed would match the
-            STALE book, i.e. the previous day's open -- the exact bug the plan/submit
-            split was introduced to remove. By 09:16 every instrument's opening quote
-            has arrived, so ordering the sells ahead of the buys costs nothing in
-            price: both still fill at today's open.
+        Release is at 09:16 rather than on each quote because a market order fills
+        against the instrument's current book; by 09:16 every opening quote has
+        arrived, so no order can match the previous day's book.
         """
         now = pd.Timestamp(self.clock.timestamp_ns(), tz="UTC").tz_localize(None).normalize()
         if not self._plan and not self._dd_order:
@@ -678,21 +652,17 @@ class PredictiveEngineStrategy(Strategy):
             return
 
         plan, self._plan = self._plan, {}
-        # Sells go first (alphabetically -- they do not compete for cash, so the
-        # order among them cannot change an outcome).
-        #
-        # BUYS GO IN RANK ORDER, HIGHEST SCORE FIRST, AND THAT IS NOT COSMETIC. When
-        # cash runs short the trailing buys are skipped, so the sequence decides
-        # WHICH name gets dropped. The reference engine iterates `top`, which is
-        # score-descending (checks.py nt_attribution,158), so it funds its best ideas
-        # first.
+        # Sells go first, alphabetically: they do not compete for cash. Buys go in
+        # rank order, highest score first: when cash runs short the trailing buys
+        # are skipped, so the order decides which name is dropped. The reference
+        # engine iterates `top`, which is score-descending.
         self._queue = (
             [(sy, OrderSide.SELL, plan[sy][1], 0.0)
              for sy in sorted(sy for sy, p in plan.items() if p[0] == OrderSide.SELL)]
             + [(sy, OrderSide.BUY, 0, plan[sy][2])
                for sy in sorted((sy for sy, p in plan.items() if p[0] == OrderSide.BUY),
                                 key=lambda sy: plan[sy][3])])
-        # THE DRAWDOWN-LIMIT LEGS GO LAST, after the arm's own buys, as in the
+        # The drawdown-limit legs go last, after the arm's own buys, as in the
         # engine. Two markers: the first expands into the trims of the names still
         # held when it is reached; the second, reached once those have settled,
         # sizes the top-ups from free cash.
@@ -702,29 +672,14 @@ class PredictiveEngineStrategy(Strategy):
         self._pump()
 
     def _pump(self):
-        """Submit exactly ONE queued order, then return. The next one goes out when
-        this one reports back.
+        """Submit one queued order, then return; the next goes out when it reports back.
 
-        ONE AT A TIME IS NOT A STYLE CHOICE -- BATCHING BREAKS TWO SEPARATE THINGS
-            Every submit_order issued inside a single callback is QUEUED and only
-            matched once that callback returns. So a batch loses both of the things
-            the cash arithmetic depends on:
-
-            1. The risk engine checks each order against the account as it stands at
-               submit time, which for a batch is the PRE-SELL balance for all of
-               them. On 2020-09-14 that denied five buys with
-               CUM_NOTIONAL_EXCEEDS_FREE_BALANCE: free=108051.34, cum_notional=177919.35
-               even though the sell proceeds landing moments later covered them.
-            2. self.portfolio reports that same stale state, so every buy in the
-               batch is sized off it. On 2020-08-17 all six buys were sized against
-               one pre-sell valuation and the fills drove the account to
-               -77,885.60 INR, which stopped the backtest outright.
-
-            Draining the queue on fills fixes both at once: by the time a buy is
-            submitted, the sells above it have settled in the account, so the risk
-            check and the valuation both see real cash. Fills are instantaneous here
-            (no latency model), so the whole queue still executes at 09:16 against
-            this morning's opens.
+        Orders submitted inside one callback are matched only after it returns, so
+        in a batch every risk check and every self.portfolio valuation would see the
+        pre-sell account: buys would be denied, or sized off stale cash and overdraw
+        it. Draining the queue on fills means each buy sees the settled sells before
+        it. Fills are instantaneous (no latency model), so the whole queue still
+        executes at 09:16 against this morning's opens.
         """
         while self._queue:
             sy, side, qty, weight = self._queue.pop(0)
@@ -737,10 +692,9 @@ class PredictiveEngineStrategy(Strategy):
             inst = self._inst(sy)
             if inst is None:
                 continue
-            # A symbol that did not quote this morning has no book to match against.
-            # Submitting anyway left the order resting with the queue stalled behind
-            # it. The reference engine skips a symbol whose open is NaN, so this does
-            # the same rather than trading it at some other day's price.
+            # A symbol that did not quote this morning has no book: the order would
+            # rest and stall the queue. The reference engine skips a symbol whose
+            # open is NaN, and so does this.
             if self._open_day.get(sy) != self._quote_day:
                 continue
 
@@ -775,11 +729,8 @@ class PredictiveEngineStrategy(Strategy):
             if q < 1:
                 continue
             # A buy cash cannot fully pay for is cut to the largest whole quantity
-            # that fits, or refused, by the reference engine's rule
-            # (portfolio.py, the same trim function). leg_charges is the same
-            # calculator the venue will deduct with, so this is not a guessed
-            # headroom; an earlier version of this port guessed 5% and it shrank
-            # every buy.
+            # that fits, or refused, by the reference engine's rule (portfolio.trim).
+            # leg_charges is the calculator the venue deducts with.
             free = self._free_cash()
             if free < q * px + leg_charges(px, q, "BUY"):
                 if settings.shortfall_axis.selected() != "trim":
@@ -796,13 +747,11 @@ class PredictiveEngineStrategy(Strategy):
                      .balance_free(self.instruments[0].quote_currency).as_double())
 
     def _send(self, inst, side, qty):
-        # SELLS ARE REDUCE-ONLY, and that flag is load-bearing rather than cosmetic.
-        # The venue carries base_currency=INR, so RiskEngine._check_order takes the
-        # `account.base_currency is not None` branch and compares a SELL's notional
-        # against free CASH -- which denies a sale of shares already owned whenever
-        # the account is fully invested. The same function exempts reduce-only
-        # orders from that check (risk/engine.pyx:825), which is the intended escape
-        # hatch: these sells do close an existing long.
+        # Sells are reduce-only. With base_currency=INR, RiskEngine._check_order
+        # compares a sell's notional against free cash, which would deny selling
+        # shares already owned when the account is fully invested. Reduce-only
+        # orders are exempt from that check (risk/engine.pyx:825), and these sells
+        # do close an existing long.
         self.submit_order(self.order_factory.market(
             inst.id, side, Quantity.from_int(int(qty)),
             reduce_only=(side == OrderSide.SELL)))
@@ -812,10 +761,8 @@ class PredictiveEngineStrategy(Strategy):
     def _record_equity(self, day) -> bool:
         """Append one equity row for `day`, valued at that day's closes.
 
-        IDEMPOTENT BY DESIGN. It is called from two places -- the 15:31 daily-close
-        timer and on_stop -- and on_stop must be able to run unconditionally without
-        risking a duplicate final row if the timer did fire. Returns True if a row
-        was actually written."""
+        Idempotent: called from the 15:31 timer and from on_stop, which must not add
+        a duplicate final row. Returns True if a row was written."""
         if self.daily_equity and self.daily_equity[-1]["date"] == day:
             return False
         cash = float(self.portfolio.account(self.instruments[0].id.venue)
@@ -832,24 +779,13 @@ class PredictiveEngineStrategy(Strategy):
         return True
 
     def _record_daily_holdings(self, day):
-        """Append one row per HELD symbol for `day`, valued at that day's closes.
+        """Append one row per held symbol for `day`, valued at that day's closes.
 
-        THE GROUND TRUTH, NOT A RECONSTRUCTION. Daily holdings could be replayed
-        from fills.csv, and that replay would be a second implementation of the
-        thing it is meant to check -- the same trap this project hit when a
-        reference engine was compared against a reimplementation of itself. This
-        reads the EXECUTION ENGINE'S OWN position book, which is what actually
-        settled.
-
-        PURELY ADDITIVE, AND THAT IS DELIBERATE. It appends to a list and touches
-        no decision, no order and no quantity. It is called from the same
-        idempotent daily hook that already writes daily_equity, AFTER that row is
-        written, so it cannot change what the 92-of-92 gate compares. Proven, not
-        argued: the gate was re-run immediately after this went in.
-
-        Shape mirrors the reference engine's daily_holdings_<tag>.csv -- one row
-        per (date, symbol) with qty, price and value -- so the two can be diffed
-        directly rather than through a shim.
+        Read from the execution engine's own position book rather than replayed
+        from fills, which would be a second implementation of what it checks. It
+        only appends and changes no decision, order or quantity. Rows match the
+        reference engine's daily_holdings_<tag>.csv (date, symbol, qty, price,
+        value), so the two diff directly.
         """
         for inst in self.instruments:
             q = self.portfolio.net_position(inst.id)
@@ -871,10 +807,9 @@ class PredictiveEngineStrategy(Strategy):
         if day not in self._scores_by_day:           # not a trading day
             return
 
-        # record equity every trading day so the curve can be compared day by day
+        # Record equity every trading day so the curves can be compared day by day.
         self._record_equity(day)
-        # AND THE HOLDINGS, gated on the equity row having been written so the two
-        # can never disagree about which days exist. Both are pure appends.
+        # Then the holdings, so the two agree on which days exist.
         self._record_daily_holdings(day)
 
         self.day_index += 1
@@ -910,10 +845,11 @@ class PredictiveEngineStrategy(Strategy):
         self.stop_events.extend(st.rows(day, equity))
 
     def _stop_breadth(self):
-        """The stop's re-entry breadth, EXACTLY AS THE ENGINE'S v2 COMPUTES IT.
+        """The stop's re-entry breadth, computed as the engine's v2 computes it.
 
-        _momentum() above drops such a name, which is this port's own breadth for v2
-        and v4 and is left as it is. 1.0 when no name has momentum, as in the engine.
+        A name counts on a forward-filled close with no observation today;
+        _momentum() drops such a name, and that stays this port's own breadth for
+        v2 and v4. 1.0 when no name has momentum, as in the engine.
         """
         i_now = len(self.dates) - 1
         n = pos = 0
@@ -935,7 +871,7 @@ class PredictiveEngineStrategy(Strategy):
         for sym in self.series:
             a = self._close_at(sym, i_now)
             b = self._close_at(sym, i_now - MOM_WIN)
-            # a symbol only counts once it has a real observation on this date
+            # A symbol counts only with a real observation on this date.
             if a is None or b is None or b <= 0:
                 continue
             if self.series[sym].get(self.dates[i_now]) is None:
@@ -971,13 +907,11 @@ class PredictiveEngineStrategy(Strategy):
             return False
         n_pos = sum(1 for v in mom.values() if v > 0)
         breadth = n_pos / len(mom)
-        # THE `if not mom: return` GUARD ABOVE IS DELIBERATELY UNCHANGED. Under
-        # mode="none" test_exposure never consults momentum at all, so on a
-        # rebalance date where no symbol has momentum data it would trade while this
-        # returns early. With WARMUP_DAYS=200 that case is not expected to arise; it
-        # is documented rather than silently altered, because changing the guard
-        # would change WHEN rebalances happen, which is a larger change than adding
-        # the exposure mode.
+        # Known difference, kept: under mode="none" the engine's test_exposure
+        # ignores momentum, so on a rebalance date with no momentum data it would
+        # trade while the `if not mom` guard above returns early. With
+        # WARMUP_DAYS=200 that date is not expected; changing the guard would change
+        # when rebalances happen.
         exposure = 1.0 if self.mode == "none" else max(0.0, min(1.0, breadth))
         self.applied["mode"] = self.mode
 
@@ -1042,11 +976,8 @@ class PredictiveEngineStrategy(Strategy):
             n_sell += 1
 
         # --- buys: targets not already held ---
-        # No cash arithmetic is done here. The venue runs with
-        # allow_cash_borrowing=False, so an order that would overdraw the account is
-        # DENIED by Nautilus rather than silently overdrawing or aborting the run.
-        # An earlier version guessed a 5% headroom instead, which shrank every buy
-        # and pushed the port away from the reference engine.
+        # No cash arithmetic here: buys are sized at the morning release, and the
+        # venue (allow_cash_borrowing=False) denies an order that would overdraw.
         for rank, sy in enumerate(top):        # `top` is score-descending
             if sy in held:
                 continue
@@ -1055,9 +986,8 @@ class PredictiveEngineStrategy(Strategy):
                 continue
             # The quantity is computed at the morning release from this close's
             # book and price (_dec_val, _dec_px), after the drawdown limit's
-            # decision at this close, which sets the entry factor. The rank is
-            # carried through so the morning release can fund the highest-scoring
-            # names first -- see on_market_open.
+            # decision at this close, which sets the entry factor. The rank lets the
+            # morning release fund the highest-scoring names first (on_market_open).
             self._plan[sy] = (OrderSide.BUY, 0, w[sy], rank)
             n_buy += 1
 
@@ -1125,13 +1055,12 @@ class PredictiveEngineStrategy(Strategy):
         now = pd.Timestamp(self.clock.timestamp_ns(), tz="UTC").tz_localize(None).normalize()
         if (self.last_close and now >= self.trading_start
                 and now in self._scores_by_day and self._record_equity(now)):
-            # _record_equity returned True, so this day was NOT already recorded
-            # and the holdings row cannot duplicate either.
+            # This day was not yet recorded, so the holdings rows cannot duplicate.
             self._record_daily_holdings(now)
             self.log.info(f"final trading day {now.date()} recorded on stop "
                           f"(the 15:31 timer cannot fire after the 15:30 close bar)")
-            # THE STOP'S LAST DAY: book this morning's exit or re-entry fills; a
-            # trigger at this close sells nothing, exactly as the engine.
+            # The stop's last day: book this morning's exit or re-entry fills; a
+            # trigger at this close sells nothing, as in the engine.
             if self.dd_stop is not None:
                 self.day_index += 1
                 self._stop_day(now, last=True)
@@ -1143,11 +1072,12 @@ class PredictiveEngineStrategy(Strategy):
 # ======================================================================================
 # nt_run.
 # ======================================================================================
-# nt_run -- assemble and run the Nautilus backtest of the Predictive Engine.
+# Assemble and run the NautilusTrader backtest of the strategy.
 #
 # Usage:
-#     python3 nautilus_port.py nt_run                 # short smoke window
-#     python3 nautilus_port.py nt_run --full          # the full 2019-2026 backtest
+#     python3 nautilus_port.py nt_run                 # one-year smoke window
+#     python3 nautilus_port.py nt_run --full          # the full backtest window
+#     python3 nautilus_port.py nt_run --universe=<tag> [--full]
 
 # One entry per universe from settings.py: price panel (the reference engine's,
 # not raw CSVs), score parquet, metrics folder of the reference audit CSVs, and
@@ -1160,30 +1090,22 @@ UNIVERSES = {
             "end": u.nautilus_end}
     for u in REGISTRY.values()
 }
-# THE DEFAULT UNIVERSE IS THE FIRST REGISTERED ONE, not a literal tag. It was
-# a retired universe's tag, which raised KeyError at IMPORT the moment that
-# universe was deleted --
-# taking nt_verify, nt_daily_compare, nt_holdings_compare and depth_compare with
-# it, none of which mention a universe themselves.
+# The default universe is the first registered one, not a literal tag, so
+# removing a universe cannot break this module's import.
 _DEFAULT_UNIVERSE = next(iter(UNIVERSES))
 PRICE_CACHE = UNIVERSES[_DEFAULT_UNIVERSE]["cache"]
-# THE DEFAULT, defined once in settings.capital_axis. A run's capital is
-# capital_axis.selected(); this name stays for callers that want the default.
+# The default capital (settings.capital_axis). A run's capital is
+# capital_axis.selected().
 START_CAPITAL = _capital_axis.DEFAULT
 WARMUP_DAYS = 200          # calendar days of history before trading begins
-# No latency. The strategy now plans at the close and sends at the next open, so
-# nothing depends on delaying a resting order.
+# No latency: the strategy plans at the close and sends at the next open.
 LATENCY_NS = 0
-# Value unchanged at 0.0015.
 
-# Real Zerodha delivery-equity charges: brokerage, STT, stamp duty, exchange,
-# SEBI turnover fee and GST. Same calculator the reference engine uses, so the
-# two systems are charged identically rather than approximately.
-# include_dp defaults to False in the per-fill path, because the DP charge is
-# levied per scrip per DAY and charging it on every fill could double count. Here
-# each scrip trades at most once per rebalance, so per-fill equals per-scrip-per-day
-# and it must be on -- otherwise every SELL is undercharged by about Rs 15.34
-# against the reference engine, which calls compute_leg_charges with DP included.
+# Zerodha delivery-equity charges (brokerage, STT, stamp duty, exchange, SEBI
+# turnover fee, GST) from the calculator the reference engine uses. DP is charged
+# per scrip per day; here each scrip trades at most once per rebalance, so a
+# per-fill DP equals the daily one and include_dp must be on, or every SELL is
+# undercharged by about Rs 15.34 against the reference engine.
 FEE_MODEL = QbeastIndianFeeModel(
     broker=Broker.ZERODHA, segment=Segment.EQUITY,
     product=Product.DELIVERY, exchange=Exchange.NSE,
@@ -1192,53 +1114,40 @@ FEE_MODEL = QbeastIndianFeeModel(
 
 
 def reports_segment(mode, sizing, rebal=None, drawdown_stop=None):
-    """The leaf directory identifying one (arm, cadence, profile) combination.
+    """The leaf directory for one (arm, cadence, profile) combination.
 
-    A NAMED FUNCTION SO IT CAN BE MEASURED. This was eleven lines inline inside
-    run(), which is why naming_declare_check could not verify it: the check asks
-    which axes a composer carries by varying one axis at a time and watching the
-    output, and it cannot call code buried in the middle of a function that boots
-    a backtest engine. Inline composition is exactly how the profile went missing
-    here for as long as it did -- nothing could interrogate it.
-
-    Registered in settings.CARRIES as carrying all three axes, measured, not assumed.
+    A separate function so naming_declare_check can call it, varying one axis at
+    a time to measure which axes it carries. Registered in settings.CARRIES.
     """
     # Every non-default axis joins the path, as on the research side, so a
-    # cadence or profile run never overwrites the default reports; the default
-    # stays unsuffixed.
+    # non-default run never overwrites the default reports.
     from portfolio import path_segment
     import settings
-    # THE CADENCE, PROFILE AND TAX TAIL COMES FROM settings.path_tail, the one rule
-    # settings.run_dir uses too. The history of each axis joining this path is in
-    # the git log of this function; NOTHING DOWNSTREAM OF IT READS THE PROFILE
-    # (nt_strategy sizes with no participation cap), so `@tradeable` records
-    # which profile the run SELECTED, not which one it APPLIED.
-    # A STOP ARM GETS ITS OWN LEAF. v5 has v1's mode and sizing, so without the
-    # stop in the segment its reports would overwrite v1's.
+    # The axis tail comes from settings.path_tail, the rule settings.run_dir uses.
+    # Nothing downstream reads the profile (nt_strategy applies no participation
+    # cap), so `@tradeable` records the profile selected, not applied.
+    # A stop arm gets its own leaf: v5 has v1's mode and sizing.
     return path_segment(mode, sizing, drawdown_stop) + settings.path_tail(rebal)
 
 
-# WHERE A RUN'S REPORTS GO. ONLY THE PIPELINE WRITES nautilus/reports/.
-# depth_compare and the attribution tools overwrote the pipeline's own fills --
-# at a 0.01 tick grid where the pipeline then used the NSE grid -- and
-# check_b_exec_timing certified whichever program had run last. nt_execute (STEP
-# 17) passes PIPELINE_REPORTS; every other caller gets TOOL_REPORTS by default.
+# Where a run's reports go. Only the pipeline writes nautilus/reports/, which
+# check_b_exec_timing reads: nt_execute (STEP 17) passes PIPELINE_REPORTS, and
+# every other caller gets TOOL_REPORTS by default, so a diagnostic cannot
+# overwrite the pipeline's fills.
 PIPELINE_REPORTS = Path(__file__).resolve().parent / "nautilus" / "reports"
 TOOL_REPORTS = Path(__file__).resolve().parent / "nautilus" / "tool_reports"
 
 
 # naming: arm,cadence,profile via reports_segment -- every report this step
-# writes lands in `out`, which carries the universe as a directory and the
-# arm, cadence and profile as its leaf segment (reports_segment above). The
-# axes are in the PATH here, not in the filenames, which is why the
-# filenames beneath it are bare literals.
+# writes lands in `out`: the universe is a directory and the arm, cadence and
+# profile are its leaf segment, so the filenames beneath it are bare literals.
 def run(trading_start, trading_end, symbols=None, quiet=True,
         universe=None,
         sizing="invvol", mode="breadth", rebal=None, reports_root=None,
         drawdown_stop=None, dd_overlay=None):
-    # THE REPORT DIRECTORY TAKES THE dd SEGMENT FROM THE SELECTION (settings.path_tail),
-    # so an overlay passed without the selection, or the selection without the
-    # overlay, would write a report under the wrong name. Refused.
+    # The report directory takes the dd segment from the selection
+    # (settings.path_tail), so an overlay that does not match the selection would
+    # write under the wrong name. Refused.
     from settings import dd_axis as _dda
     if (dd_overlay is None) != _dda.is_default() or (
             dd_overlay is not None and dd_overlay != _dda.selected()):
@@ -1265,15 +1174,11 @@ def run(trading_start, trading_end, symbols=None, quiet=True,
                   starting_balances=[Money(_capital_axis.selected(), INR)],
                   base_currency=INR,
                   latency_model=LatencyModel(base_latency_nanos=LATENCY_NS),
-                  # Orders execute against the 09:15 QUOTE and nothing else.
+                  # Orders execute against the 09:15 quote only.
                   bar_execution=False,
-                  # A GENUINE L2 BOOK ONLY WHEN THE DEPTH MODEL ASKS FOR ONE.
-                  #   In "unlimited" mode the venue keeps its default L1 book and
-                  #   the run is byte-for-byte what it was, which is what lets
-                  #   nt_verify keep reconciling. In "volume" mode nt_data emits
-                  #   OrderBookDeltas and the venue needs L2_MBP to hold them, so
-                  #   a large order walks the levels natively instead of filling
-                  #   the whole size at top of book.
+                  # "unlimited" keeps the default L1 book, which nt_verify needs.
+                  # "volume" emits OrderBookDeltas, which need L2_MBP, so a large
+                  # order walks the levels instead of filling at top of book.
                   book_type=(BookType.L2_MBP
                              if DEPTH_MODE == "volume" else BookType.L1_MBP),
                   fee_model=FEE_MODEL)
@@ -1281,9 +1186,7 @@ def run(trading_start, trading_end, symbols=None, quiet=True,
         eng.add_instrument(inst)
     eng.add_data(events)
 
-    strat = PredictiveEngineStrategy()
-    # sizing/mode default to what every caller relied on when these were module
-    # globals, so an existing call site behaves exactly as before.
+    strat = CrossSectionalStrategy()
     strat.configure(scores, instruments, trading_start, sizing=sizing, mode=mode,
                     rebal=rebal, drawdown_stop=drawdown_stop, dd_overlay=dd_overlay,
                     start_capital=_capital_axis.selected())
@@ -1292,9 +1195,8 @@ def run(trading_start, trading_end, symbols=None, quiet=True,
     eng.run()
 
     # Nautilus's own reports carry the real order status (FILLED, DENIED,
-    # CANCELED). One directory per universe and per arm (the arm name from the
-    # registry, "{mode}-{sizing}" for anything else), so runs never overwrite
-    # each other.
+    # CANCELED). One directory per universe and per arm segment, so runs never
+    # overwrite each other.
     _seg = reports_segment(mode, sizing, rebal, drawdown_stop)
     out = (TOOL_REPORTS if reports_root is None else Path(reports_root)) / universe / _seg
     out.mkdir(parents=True, exist_ok=True)
@@ -1310,10 +1212,8 @@ def run(trading_start, trading_end, symbols=None, quiet=True,
     fills_rep.to_csv(out / "fills.csv")
     pos_rep.to_csv(out / "positions.csv")
 
-    # THE DAILY PORTFOLIO STATE, PERSISTED. The strategy has recorded one row per
-    # trading day all along -- date, cash, mtm, equity -- and nt_daily_compare
-    # consumed it IN PROCESS and then threw it away. Nothing on disk described
-    # what the execution engine thought the book was worth day by day.
+    # The daily portfolio state as the execution engine saw it: equity (date,
+    # cash, mtm, equity) and holdings, one row per trading day.
     if getattr(strat, "daily_equity", None):
         pd.DataFrame(strat.daily_equity).to_csv(out / "daily_equity.csv", index=False)
     if getattr(strat, "daily_holdings", None):
@@ -1388,9 +1288,8 @@ def nt_execute():
 
     for u in settings.universe_axis.selected():
         for a in arm_reg.selected():
-            # run.py's arm_steps applies no refusals any more -- the two it had
-            # were for the retired universes -- so neither does this, and the two
-            # halves of a run still cannot disagree about what is possible.
+            # run.py's arm_steps refuses no combination, so neither does this; the
+            # two must agree on what can run.
             U = UNIVERSES[u.tag]
             from settings import dd_axis
             strat = run(str(settings.BT_START_DATE.date()), U["end"],
@@ -1424,19 +1323,16 @@ def _cli_nt_execute():
 # so the strategy only sees point-in-time values. Reads only.
 
 OUT_DIR = Path(__file__).resolve().parent / "nautilus" / "data"
-# The old year cut emitted June-2026 rows that nautilus_port.py nt_run then
-# re-filtered by date; one cut in one place is enough.
 
 
 def export(cache_path: Path, out_path: Path, tag: str) -> pd.DataFrame:
-    """`year_end` is gone. It was declared and never read -- the year cut moved to
-    settings.BT_START_DATE/settings.BT_END_DATE ("one cut in one place is enough", above) and
-    the parameter was left behind, so three call sites passed 2026 and one passed
-    2025 to something that ignored all four. A dead argument that looks like a
-    per-universe window is worse than none."""
+    """Write one universe's date/symbol/score rows inside the backtest window as parquet.
+
+    The window is settings.BT_START_DATE to settings.BT_END_DATE. Checks for null
+    and duplicate rows and the parquet round trip. Returns the exported frame."""
     print(f"\n{'=' * 66}\n{tag} UNIVERSE\n{'=' * 66}")
     if not cache_path.exists():
-        raise FileNotFoundError(f"{cache_path} missing -- run run_all.py first")
+        raise FileNotFoundError(f"{cache_path} missing -- run `python run.py --universe {tag} --steps pipeline` first")
 
     df = read_table(cache_path, usecols=["date", "symbol", "score"], parse_dates=["date"])
     print(f"  cache rows        : {len(df):,}")
@@ -1477,24 +1373,14 @@ def export(cache_path: Path, out_path: Path, tag: str) -> pd.DataFrame:
 
 
 def nt_export_scores():
-    """STEP 16. Body moved out of the __main__ guard, unchanged.
+    """STEP 16: export the score parquet for every selected universe.
 
-    See reports.make_daily_log() for why this was missed: a spawned step never needed
-    a main(), so the S4 boundary was invisible-by-absence until run.py ran the
-    pipeline in one process.
-
-    The four hardcoded exports this replaced built their input paths as bare
-    relatives, so this step -- alone in the pipeline -- depended on the working
-    directory being ROOT. The registry's paths are absolute, so that dependency is
-    gone. run.py still chdirs to ROOT, which is now belt and braces rather than the
-    only thing holding this step up.
+    Input and output paths come from the registry and are absolute.
     """
     print("Exporting model scores for the Nautilus execution layer...")
     rows = {}
-    # ONLY THE SELECTED UNIVERSES. Iterating all of REGISTRY meant `--universe
-    # midcap150` tried to export panels for three universes this run never built --
-    # which from a warm tree silently exported STALE parquet from an earlier run,
-    # and from a cold one had nothing to read.
+    # Only the selected universes: an unselected universe's panel was not built
+    # by this run and may be stale or missing.
     import settings
     _sel_u = set(settings.universe_axis.selected_tags())
     for tag, u in REGISTRY.items():
@@ -1528,7 +1414,7 @@ def _cli_nt_export_scores():
 def nt_daily_compare__universe():
     """The universe named by --universe=<tag>; defaults to the first certified one.
 
-    An unknown tag, including a retired short tag, exits 2 with the valid list.
+    An unknown tag exits 2 with the valid list.
     """
     from settings import CERTIFIED, REGISTRY, argv_universes, check_tags
     picked = check_tags(argv_universes(sys.argv), UNIVERSES)
@@ -1578,7 +1464,7 @@ def nt_daily_compare():
         print(f"      {str(d.date()):<12}{r.loc[d]:>14,.0f}{p.loc[d]:>14,.0f}"
               f"{dev.loc[d]:>8.2f}%")
 
-    # what traded, in each system, on and just before that day
+    # What traded in each system on and just before that day.
     lo = common[max(0, i - 3)]
     rt = read_table(settings.tagged_artefact(u, "daily_trades"),
                      parse_dates=["date"])
@@ -1618,7 +1504,7 @@ def _cli_nt_daily_compare():
 def nt_holdings_compare__universe():
     """The universe named by --universe=<tag>; defaults to the first certified one.
 
-    An unknown tag, including a retired short tag, exits 2 with the valid list.
+    An unknown tag exits 2 with the valid list.
     """
     from settings import CERTIFIED, REGISTRY, argv_universes, check_tags
     picked = check_tags(argv_universes(sys.argv), UNIVERSES)
@@ -1670,7 +1556,7 @@ def nt_holdings_compare():
         flag = "" if a == b else "   <--"
         print(f"      {s:<13}{a:>11}{b:>9}{b - a:>9}{flag}")
 
-    # the fills that produced this state, in both systems
+    # The fills that produced this state, in both systems.
     lo = prev if prev is not None else d
     rt = read_table(settings.tagged_artefact(u, "daily_trades"),
                      parse_dates=["date"])
@@ -1710,10 +1596,8 @@ warnings.filterwarnings("ignore")
 
 DEPTH_COMPARE_SLIPPAGE = SLIPPAGE
 
-# THE SOURCE FOLDER, NOT data_dir, AND THE SORTED SYMBOL LIST. Both came from
-# the per-universe config modules until step 7; both are registry fields now and
-# carry the same values. `symbol_list` is the sorted tuple the configs' SYMBOLS_* were,
-# so the volume panel is loaded in the same order it always was.
+# The raw source folder (not data_dir) and the sorted symbol_list, so the volume
+# panel loads in a fixed order.
 UNIV = [(u.tag, u.raw_data_dir, u.symbol_list) for u in certified()]
 
 
@@ -1759,29 +1643,6 @@ def depth_compare():
         _fp = model.data_fingerprint(_u.prepare_data_dir(), _u.raw_data_dir)
         print(f"   {_t}: {_fp.get('n_files')} files, {_fp.get('digest')}")
         print(f"     {_fp.get('raw_data_dir')}")
-    print(" SUPERSEDES THE COPY DATED 2026-09-17, which was produced before the")
-    print(" universes were repointed at Final_Without_Survivorship_Data on")
-    print(" 2026-09-18. That run reported midcap150 unlimited 29.16 / volume 27.36,")
-    print(" a depth cost of 1.80 CAGR points over 985 fills with 19 orders walking,")
-    print(" and nifty100 25.43 / 25.42 over 997 fills. Those figures are superseded.")
-    print(" WHAT MOVED AND WHAT IS NOT KNOWN. The depth cost on midcap150 is now")
-    print(" 0.04 CAGR points, not 1.80. The unlimited BASELINE moved too (29.16 ->")
-    print(" 27.79), so the change is not confined to the depth model: the backtest")
-    print(" underneath it is running on different prices and produces 1,006 fills")
-    print(" rather than 985. The depth model's own volume source is NOT the cause --")
-    print(" measured 2026-09-20, holding today's prices fixed and swapping only the")
-    print(" volume source between the old data/raw/MidCap150/clean and today's")
-    print(" constituents gives 27.75 and 1,020 fill events either way, identical.")
-    print(" Beyond that the move is NOT ATTRIBUTED. Reproducing the 2026-09-17 run")
-    print(" would need both its data and its code, and the code has moved since.")
-    print(" AIIL. The old run's 19 walked orders are not recorded individually, so")
-    print(" this cannot be measured from the depth diagnostic. What is on record:")
-    print(" the liquidity diagnostic of the same era and data listed 22 midcap150")
-    print(" fills above 10% participation and 13 of them were AIIL; today's list has")
-    print(" 12 fills and none is AIIL. AIIL's price file now starts 2024-04-23")
-    print(" against 2015-06-11 before the repoint, so its 2021 orders are gone.")
-    print(" That is consistent with AIIL having driven the old figure and is not a")
-    print(" measurement of it.")
     print("=" * 104)
 
     for u, raw_dir, syms in UNIV:
@@ -1792,17 +1653,13 @@ def depth_compare():
             s = run_mode(u, mode, raw_dir, syms)
             m, e = perf_from_strat(s, u)
             f = pd.DataFrame(s.fills)
-            # COUNTED PER ORDER, NOT PER FILL EVENT.
-            #   A walking order emits one fill event per level it consumes, so
-            #   `orders_submitted - len(fills)` is not an unfilled count -- it went
-            #   NEGATIVE on the first attempt, which is what exposed the error.
-            #   client_order_id from the venue's own fills report is the order
-            #   identity, so distinct ids that produced any fill is what "filled"
-            #   means, and an id appearing more than once is an order that walked.
-            # The arm is part of the reports path now (a run's sizing/mode chose
-            # the directory). This script never passes either, so nt_run's own
-            # defaults apply -- named through arms.registry rather than spelled
-            # "v2" here, so the two cannot drift.
+            # Counted per order, not per fill event: a walking order emits one fill
+            # per level it consumes. client_order_id in the venue's fills report
+            # identifies the order, so distinct ids with any fill are the filled
+            # orders and an id appearing more than once walked.
+            # run() is called without sizing or mode, so its defaults choose the
+            # reports directory; they are read from its signature so the two
+            # cannot drift.
             import inspect
             from portfolio import path_segment
             _d = {k: v.default for k, v in inspect.signature(run).parameters.items()}
@@ -1845,8 +1702,8 @@ def _cli_depth_compare():
 
 
 # ======================================================================================
-# THE COMMAND LINE. `python nautilus_port.py TOOL [ARGS]` runs one tool as its own
-# file used to run, with ARGS as its command line.
+# The command line. `python nautilus_port.py TOOL [ARGS]` runs one tool, with ARGS
+# as its command line.
 # ======================================================================================
 TOOLS = {
     "nt_data": _cli_nt_data,

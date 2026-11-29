@@ -1,5 +1,4 @@
-"""
-checks.py -- every check of this repository, and the command that runs them all.
+"""checks.py -- every check of this repository, and the command that runs them all.
 
     ./venv/bin/python checks.py                 every fast gate and delegate
     ./venv/bin/python checks.py --slow          also the validate_* gates that refit the model
@@ -116,12 +115,8 @@ import urllib.request
 # move by the ledger; 7 the long-term claim matches the lots; 8 every params JSON
 # names its current price data; 9 the four execution-timing and leakage checks.
 
-# Modules that are not this project's code, or that no import can reach without
-# side effects worth avoiding. venv is obvious; the rest are directories this
-# repository does not own or that hold copies rather than source.
-CHECK_ALL_SKIP_DIRS = {"venv", ".git", "__pycache__", "node_modules", "runs",
-             "pre_repoint_baseline"}
-CHECK_ALL_SKIP_PREFIX = ("forensic_snapshot_",)
+# Directories gate 1 does not import from: not this project's source, or copies.
+CHECK_ALL_SKIP_DIRS = {"venv", ".git", "__pycache__", "node_modules", "runs"}
 # Each row is (script, args, slow, blocked).
 #   args     so a one-universe check can appear once per universe.
 #   slow     refits the model; runs only under --slow, otherwise a named skip.
@@ -142,7 +137,7 @@ LIVE_LIKE = (
 # reason. v5 and v6 are outside --arm all and none of their cells is gated.
 NT_VERIFY_UNGATED = (
     ("midcap100", "v3", "holds different names from the open-valued baseline on 7 of 92 rebalances from 2024-10-23"),
-    # THE MARKET-CAP BUCKETS: mcapover10000 verifies on all four arms (92 of 92).
+    # Market-cap buckets: mcapover10000 verifies on all four arms (92 of 92).
     ("mcap1500to5000", "v1", "INCONCLUSIVE, measured 2026-10-17: ARM A holds the engine's own symbol set on 73 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
     ("mcap1500to5000", "v2", "INCONCLUSIVE, measured 2026-10-17: ARM A holds the engine's own symbol set on 80 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
     ("mcap1500to5000", "v3", "INCONCLUSIVE, measured 2026-10-17: ARM A holds the engine's own symbol set on 70 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
@@ -162,10 +157,10 @@ DELEGATES = (
     # No call site may pass an arm's mode and sizing and drop its drawdown stop:
     # v5 and v6 share v1's and v3's mode and sizing. Static; a second.
     ("code_checks", ["stop_callsite"], False, None),
-    # Never run two cases in one process: cache_key changes the state of modules it
-    # imports. The drawdown stop's edge cases on a synthetic panel, engine and reference
-    # copy: exit on a rebalance day, capped and unopened exit sales, the tax assessment
-    # day, the last two days, a re-entry with no fill, low breadth.
+    # The drawdown stop's edge cases on a synthetic panel, engine and reference copy:
+    # exit on a rebalance day, capped and unopened exit sales, the tax assessment day,
+    # the last two days, a re-entry with no fill, low breadth. One case per process,
+    # because cache_key changes the state of modules it imports.
     ("engine_tests", ["drawdown_stop", "--quiet"], False, None),
     # The drawdown-limit axis on a synthetic panel: the partial sells and top-ups
     # it adds, the band, the floor, the cap, a missing open, a gap through the
@@ -230,14 +225,13 @@ DELEGATES = (
     ("code_checks", ["cost_reconcile"], False, None),
     ("code_checks", ["transitional_asserts"], False, None),
 
-    # THE PORT AGAINST THE REFERENCE FOR EVERY ARM, on the certified universes.
+    # The port against the reference for every arm, on the certified universes.
     # About 70 s.
     ("verify_v34_arms",                    [], False, None),
 
-    # ONE UNIVERSE PER INVOCATION, once per registry.CERTIFIED tag. checks.py nt_verify
-    # defaults to the first REGISTERED universe, which is not a statement about what
-    # ships; naming each tag is. nt_verify takes --arm. The cells are named so that a
-    # cell cannot leave the gate without an edit that shows in a diff.
+    # One universe and arm per invocation. nt_verify defaults to the first registered
+    # universe, so each tag is passed explicitly. The cells are listed by hand so that
+    # removing one from the gate shows in a diff.
     *[("nt_verify", [f"--universe={t}"] + ([] if a == "v2" else [f"--arm={a}"]),
        False, None)
       for t, a in (("nifty100", "v1"), ("nifty100", "v2"), ("nifty100", "v3"), ("nifty100", "v4"),
@@ -258,9 +252,8 @@ DELEGATES = (
                    ("mcapover10000", "v3"), ("mcapover10000", "v4"))
       if (t, a) not in {(u, x) for u, x, _ in NT_VERIFY_UNGATED}],
 
-    # SLOW. checks.py validate_engine iterates the certified universes inside one run,
-    # so it is wired ONCE and must not be given a tag. The other two do not, so
-    # they are wired once per tag.
+    # Slow. validate_engine iterates the certified universes inside one run, so it
+    # is listed once with no tag. The other two take one tag each.
     ("validate_engine",            [], True, None),
     *[("validate_sizing", [f"--universe={t}", "--run"], True, None)
       for t in _CERTIFIED],
@@ -271,7 +264,7 @@ DELEGATES = (
                          "--arms", "v1,v2,v3,v4", "--cut", "2022-12-30"], False, None),
     ("costs_selftest", [], False, None),
 
-    # BLOCKED, each with the reason rather than an invented pass condition.
+    # Blocked, each with its reason rather than an invented pass condition.
     ("gate_compare", [], False,
      "cannot run standalone: needs two positional artefact paths plus "
      "--universe, --arm and --since, and this runner has no artefact pair to "
@@ -279,7 +272,7 @@ DELEGATES = (
 )
 
 
-# RETIRED, AND NOT IN THE TABLE ABOVE.
+# Delegates reported with status RETIRED, name -> reason. Not listed in DELEGATES.
 RETIRED_DELEGATES = {}
 
 # The short reason the verdict line prints for each delegate that did not assert.
@@ -327,68 +320,39 @@ def _needs(label):
                                    "daily_trades", "daily_decisions")]
     return []
 
-# naming_declare_check reports a KNOWN, PRE-EXISTING count of undeclared write
-# calls and exits 1 for it. That number was 111 before this checker existed and
-# is not this checker's business to fix; what IS its business is that the number
-# does not GROW unnoticed. The check below ignores the script's exit code and
-# fails only when the count rises above this baseline. A fall is not reported
-# and does not lower the baseline on its own; known-defect markers do not count.
-#
-# THE BASELINE MAY ONLY GO DOWN: lower it by hand when writes are declared, and
-# never raise it to make room for a new undeclared write.
+# naming_declare_check exits 1 for a known count of undeclared write calls. This
+# runner ignores that exit code and fails only when the count rises above the
+# baseline; known-defect markers do not count. Lower the baseline by hand when
+# writes are declared; never raise it to make room for a new undeclared write.
 NAMING_UNDECLARED_BASELINE = 71
 
-# MODULES KNOWN NOT TO IMPORT, EACH WITH ITS REASON. An unlisted failure is a
-# gate-1 failure; so is a LISTED module that starts importing, because an
-# exception nobody removes is how a list like this rots. The whole point of this
-# checker is that a green run means something, and a checker that is permanently
-# red means nothing at all -- but the cure for that is a declaration with a
-# reason, not a lowered bar.
-#
-# A module that fails to import is now a gate-1 failure unless it is added here with
-# its reason.
+# Modules known not to import, name -> reason. An unlisted import failure fails
+# gate 1, and so does a listed module that imports, so the list cannot go stale.
 KNOWN_UNIMPORTABLE = {}
 
 
-# THE SEVEN, BY NUMBER, so the verdict can subtract rather than be told a total.
-# A gate added below without a line here would not be counted, which is the same
-# defect this file exists to catch, so the count is asserted against it in main().
+# Every gate by number, so the verdict subtracts skips rather than being told a
+# total. main() asserts the count, so a gate added without an entry here fails.
 ALL_GATES = (1, 2, 3, 4, 5, 6, 7, 8, 9)
 
 
 class Result:
-    """THE DEFECT THIS FIXES IS NOT A WRONG NUMBER. Every skip below was already
-    printed, honestly, in the body: "GATE 4  SKIPPED -- needs --since ... Not
-    counted as passed." The summary line then said "RESULT: PASS -- all seven
-    gates" over the top of it. Both lines were produced by the same run and only
-    one of them is read, because a verdict line is what a verdict line is for.
+    """Failures, notes, skipped gates and delegate outcomes of one check_all run.
 
-    A CHECK THAT REPORTS HONESTLY IN ITS BODY AND MISREPORTS IN ITS SUMMARY is
-    its own shape, and it is not the "written, declared to be the fix, never
-    wired" class this repository already tracks: the body here was wired, ran,
-    and was correct. Nothing was unwired and no literal was stale. The summary
-    simply did not read what the body had written -- so the cure is to make the
-    verdict a FUNCTION of the recorded skips rather than a constant string.
-
-    A SKIP STAYS LEGITIMATE AND STAYS EXIT 0. Gate 4 and gate 6 cannot assert
-    anything without a run to check against; refusing to run them is correct,
-    and turning a skip into an error would make the checker permanently red,
-    which is the failure mode declared at KNOWN_UNIMPORTABLE above. What is not
-    legitimate is a skip that the verdict line conceals.
+    The verdict line is computed from the recorded skips, so it cannot report a
+    skipped gate as passed. A skip still exits 0: gates 4 and 6 cannot assert
+    anything without a run to check against.
     """
 
     def __init__(self):
         self.failures = []
         self.notes = []
         self.skipped = {}
-        # ONE ROW PER DELEGATE, so gate 5's summary cannot hide a member of it.
-        # The gate-level skip above says how many did not assert; this says
-        # which, and why, by name.
+        # One row per delegate: the gate-level skip says how many did not
+        # assert, this says which and why.
         self.delegates = []
-        # THE SAME NAMES AGAIN, SHORT, FOR THE VERDICT BLOCK. The table above is
-        # printed before the notes and is the full account; this is what travels
-        # with the headline, because a headline read on its own must not be able
-        # to omit them.
+        # The same names with short reasons, printed with the verdict so the
+        # headline read on its own still lists them.
         self.not_asserted = []
         # Per gate, the steps (gate 4) or universe/arm pairs (gates 6, 7) that
         # no run after --since selected: skipped, never passed.
@@ -404,7 +368,7 @@ class Result:
         """Record that gate `gate_no` did not assert, and say so in the body too.
 
         `why` is the short reason the verdict line carries; `text` is the full
-        body line, unchanged from what this file printed before.
+        body line.
         """
         self.skipped[gate_no] = why
         self.notes.append(text)
@@ -412,9 +376,8 @@ class Result:
     def delegate(self, label, status, detail="", short=None):
         """Record one delegate's outcome: PASS, FAIL, SKIP or RETIRED.
 
-        `short` is the reason the VERDICT block carries. It is required for any
-        status other than PASS and FAIL: a delegate that did not assert and
-        cannot say why in one clause is not something to print blank.
+        `short` is the reason the verdict block carries. Give it for any status
+        other than PASS and FAIL.
         """
         self.delegates.append((label, status, detail))
         if status in ("SKIP", "RETIRED"):
@@ -428,17 +391,14 @@ class Result:
 # GATE 1 -- every module imports
 # ---------------------------------------------------------------------------
 def gate_imports(res):
-    """Import every module in the repository and name the ones that refuse.
+    """Import every module in the repository and name the ones that fail.
 
-    THIS IS THE GATE THAT WOULD HAVE CAUGHT seed_noise ON DAY ONE. Those two
-    modules raised SystemExit at import from the moment nifty50 was registered, and
-    nothing imported them: not run_all, not any checker, not any test. They are
-    run by hand, so the failure waited two weeks for a person.
+    Scripts run only by hand are imported too, so one that raises at import
+    (SystemExit included) is caught here rather than when someone runs it.
     """
     mods = []
     for p in list_dir(ROOT, "*.py", recursive=True):
         if any(x in CHECK_ALL_SKIP_DIRS for x in p.parts): continue
-        if any(x.startswith(CHECK_ALL_SKIP_PREFIX) for x in p.parts): continue
         if p.resolve() == Path(__file__).resolve(): continue
         rel = p.relative_to(ROOT)
         mods.append((rel, p.stem if len(rel.parts) == 1
@@ -460,7 +420,7 @@ def gate_imports(res):
                     spec.loader.exec_module(_ilu.module_from_spec(spec))
                 else:
                     importlib.import_module(name)
-            except BaseException as e:               # SystemExit included, on purpose
+            except BaseException as e:               # SystemExit included
                 first = str(e).splitlines()[0] if str(e) else ""
                 if str(rel) in KNOWN_UNIMPORTABLE:
                     known.add(str(rel))
@@ -484,20 +444,14 @@ def gate_imports(res):
 # GATE 2 -- the table is the size it says it is, and every script exists
 # ---------------------------------------------------------------------------
 def gate_table(res):
-    """Row count against backtest_runs.PIPELINE_ROW_COUNT, and every script resolved.
+    """Check the row count against backtest_runs.PIPELINE_ROW_COUNT and resolve every script.
 
-    THE ROW IS READ BY INDEX, NEVER MATCHED. row[1] is the script; nothing here
-    constructs a pattern over the row's text, because a pattern over this table
-    is precisely what matched 12 of 15 rows twice. A checker that re-enacted the
-    defect while checking for it would be worse than no checker.
+    Rows are read by index (row[1] is the script), never matched by a pattern
+    over their text.
     """
-    # THE IMPORT IS GUARDED, because run_all REFUSES AT IMPORT when the table is
-    # half-edited -- _step_label cannot name a producer, and it raises SystemExit
-    # before this gate can look at a single row. That refusal is correct and it is
-    # the thing that caught the 12-of-15 rename twice. What was wrong is that it
-    # killed the checker mid-run, so the operator saw one raw message and no
-    # report. Caught here and reported as a gate-2 failure, with the rest of the
-    # gates still running.
+    # backtest_runs raises SystemExit at import when the table is half-edited
+    # (_step_label cannot name a producer). Catch it and report a gate-2 failure
+    # so the other gates still run.
     try:
         import backtest_runs as run_all
     except BaseException as e:
@@ -516,13 +470,8 @@ def gate_table(res):
                  f"PIPELINE_ORDER has {len(rows)} rows, PIPELINE_ROW_COUNT says "
                  f"{declared}. One of them is wrong; if a row was added, update "
                  f"the constant by hand.")
-    # AND EVERY ROW'S UNIVERSE IS A REGISTERED ONE. This is the half-rename
-    # check, and it is the one that speaks to instance 3 in the header. The row
-    # COUNT does not catch that defect -- a bulk edit that rewrites 12 of 15 tag
-    # values leaves 15 rows -- and run_all already refuses at import when
-    # _step_label cannot name a producer. What this adds is WHERE: the failure
-    # arrives naming the rows that were missed, at the table, instead of naming
-    # the first consumer that could not find a producer.
+    # Every row's universe must be registered. A bulk edit that rewrites some tag
+    # values keeps the row count, so this names the rows it missed.
     from settings import REGISTRY
     missing = stale = 0
     for row in rows:
@@ -549,8 +498,9 @@ def gate_table(res):
 # GATE 3 -- a script the pipeline invokes must do something when invoked
 # ---------------------------------------------------------------------------
 def _has_step_function(path, fn):
-    """True when `path` defines a module-level function `fn`. By ast, as
-    _has_live_main was.
+    """(True, "") when `path` defines a module-level function `fn`, by ast.
+
+    (False, reason) when it does not, (None, reason) when the file does not parse.
     """
     try:
         tree = ast.parse(Path(path).read_text())
@@ -589,16 +539,11 @@ def gate_entry_points(res, rows):
 def gate_outputs(res, rows, since, sel):
     """After a run: every step's declared span must hold a file whose mtime moved.
 
-    See the module docstring for what this is and is not. The span comes from the
-    row itself -- field 3 for a per-universe step, row_span() for a step that
-    declares one -- so there is no second table to go stale.
-
-    WHICH STEPS RAN IS READ FROM THE RUN FOLDERS, NOT ASSUMED. Now the selection
-    comes from RUN.txt of every run folder that finished at or after --since
-    (run.read_run_record). A step of a universe no such run selected is "not
-    selected by this run" and counted as skipped, not passed. If no run folder
-    finished after --since, gate 4 skips rather than assume a full run.
-    --universe no longer narrows this gate.
+    The span comes from the row: its universe tag for a per-universe step,
+    row_span() for a step that declares one. Which steps ran is read from RUN.txt
+    of every run folder that finished at or after --since (run.read_run_record).
+    A step of a universe no such run selected counts as skipped, not passed. With
+    no such run folder the gate skips. --universe does not narrow this gate.
     """
     import datetime
     if not rows:
@@ -675,20 +620,14 @@ def gate_outputs(res, rows, since, sel):
 
 
 # ---------------------------------------------------------------------------
-# GATE 5 -- the four that already existed, run together
+# GATE 5 -- every delegate in DELEGATES, each in its own process
 # ---------------------------------------------------------------------------
 def gate_delegates(res, slow):
-    """Run every wired delegate and record a status for each, by name.
+    """Run every delegate in DELEGATES and record a status for each, by name.
 
-    This ran four scripts with no arguments. The other sixteen gate-like scripts
-    in the tree were never called by anything, and three of them cannot be
-    called without an argument, so no amount of adding filenames to a tuple
-    would have reached them.
-
-    A SKIP IS NOT A PASS AND IS NOT A FAILURE. A blocked or slow-and-not-asked-for
-    delegate is recorded here, counted, and named in the verdict line through
-    res.skip below. The one thing it must never do is leave no trace, which is
-    what "run four of twenty" looked like from the outside: a green run.
+    A blocked delegate, or a slow one without --slow, is a skip: recorded,
+    counted and named in the verdict line, never a pass or a failure. The
+    LIVE_LIKE delegates are tallied as GATE 9.
     """
     ran = skipped = 0
     live = {}                     # GATE 9: name -> PASS / FAIL / SKIP
@@ -735,7 +674,7 @@ def gate_delegates(res, slow):
                            capture_output=True, text=True)
         ran += 1
         if name == "naming_declare_check" and "--gate-declared-only" not in args:
-            # ITS FAILURE IS A KNOWN NUMBER, AND THE CHECK IS THAT IT DOES NOT GROW.
+            # It fails by a known count; the check is that the count does not grow.
             import re
             m = re.search(r"GATE 1 \(blocking\): (\d+) write call", r.stdout)
             n = int(m.group(1)) if m else None
@@ -756,7 +695,7 @@ def gate_delegates(res, slow):
                              f"(baseline {NAMING_UNDECLARED_BASELINE})")
             continue
         if r.returncode == 3 and label == "code_checks platform_identity":
-            # A NAMED SKIP, NOT A PASS: outside a git checkout with no tracked-file
+            # A named skip, not a pass: outside a git checkout with no tracked-file
             # manifest the tracked .py files cannot be listed. The reason is the
             # delegate's last line.
             why = [l for l in r.stdout.splitlines() if l.strip()][-1:] or ["no reason given"]
@@ -787,10 +726,8 @@ def gate_delegates(res, slow):
              f"{n5} delegates ran, {skipped} skipped, "
              f"{len(RETIRED_DELEGATES)} retired")
     if skipped or RETIRED_DELEGATES:
-        # THE TWO COUNTS MUST AGREE. The verdict block below names skipped AND
-        # retired delegates, so the one-line reason says both rather than the
-        # smaller number -- a reason that reads "8" above a list of 9 is the same
-        # concealment one digit smaller.
+        # The verdict block names skipped and retired delegates, so the one-line
+        # reason gives both counts.
         res.skip(5, f"GATE 5  {skipped} skipped + {len(RETIRED_DELEGATES)} "
                     f"retired of {n5 + len(RETIRED_DELEGATES)} delegates did not "
                     f"assert. Not counted as passed.",
@@ -816,7 +753,7 @@ def gate_delegates(res, slow):
 
 
 # ---------------------------------------------------------------------------
-# GATE 6 -- the tax axis CHARGES tax, it does not merely rename files
+# GATE 6 -- the tax axis charges tax, it does not only rename files
 # ---------------------------------------------------------------------------
 
 def _runs_since(since, _cache={}):
@@ -887,10 +824,10 @@ def _tax_ledger(u, M, arm="v2", stems=("FY_EQUITY", "FY_TAX_STATEMENT"), rec=Non
 
 
 def _v34_equity_pair(M, rec, arm=None):
-    """(taxed, untaxed) v34_equity paths at rec's axes, composed as
-    v34_common.write_v34 composes them: arm subset, cadence, profile, tax. A stop
-    arm's curve is in the companion v34_stop_equity file, named the same way from
-    the stop part of the selection."""
+    """(taxed, untaxed) v34_equity paths at rec's axes, named as backtest_runs
+    names them: arm subset, cadence, profile, tax. A stop arm's curve is in the
+    companion v34_stop_equity file, named the same way from the stop part of the
+    selection."""
     from settings import cadence as _cd
     import settings
     from settings import tax as _tx
@@ -992,7 +929,7 @@ def gate_tax(res, since, sel):
            last close_equity, to a paisa (two independent paths).
       (ii) v34_equity<SFX> is below the untaxed v34_equity by at least the
            assessed tax. Not an equality: the gap also includes the compounding
-           the removed cash no longer earns.
+           the removed cash would have earned.
 
     Assessed (deducted), statement total and unassessed tax are printed
     separately; foregone compounding is derived from the assessed figure.
@@ -1009,17 +946,10 @@ def gate_tax(res, since, sel):
     except Exception as e:
         res.fail("GATE 6 tax", "registry", f"{type(e).__name__}: {e}")
         return
-    # This checked every universe and arm with tax artefacts on disk, at the
-    # default cadence and profile, under the four-arm names. After `run.py
-    # --universe nifty50 --arm v2 --tax on` it therefore checked files older
-    # runs had left and missed the one this run wrote, v34_equity_v2_tax.csv. It
-    # now checks the (universe, arm) pairs that runs finishing after --since
-    # selected with tax on, at their cadence and profile, and fails if one of
-    # them did not write its files.
-    #
-    # This checked v2's column and v2's ledger only; tax_report now writes a
-    # ledger per arm, and each is held to the same two identities against that
-    # arm's own column of the taxed v34_equity.
+    # Check the (universe, arm) pairs that runs finishing after --since selected
+    # with tax on, at their cadence and profile, and fail if one did not write its
+    # files. Each arm's ledger is held to both identities against that arm's
+    # column of the taxed v34_equity.
     targets = _tax_targets(res, 6, since)
     if targets is None:
         return
@@ -1029,10 +959,8 @@ def gate_tax(res, since, sel):
         tn = f"{t}/{arm.name}"
         M = Path(u.metrics_dir)
         taxed, plain = _v34_equity_pair(M, rec, arm)
-        # THE LEDGER IS NAMED EXACTLY, FOR THE CADENCE THIS GATE CHECKS. taxed is the
-        # default-cadence, research, four-arm curve, so its ledger is v2's at the
-        # same axes, named by the writer's own rule (backtest_runs.artefact_tag +
-        # reports.artefact_name).
+        # The arm's ledger at the run's axes, named by the writer's own rule
+        # (backtest_runs.artefact_tag + reports.artefact_name).
         fy, stmt = _tax_ledger(u, M, arm, rec=rec)
         if not _written_by_run(res, 6, tn, (taxed, fy, stmt), rec, since):
             continue
@@ -1053,7 +981,7 @@ def gate_tax(res, since, sel):
             fyr = list(csv.DictReader(fh))
         fy_final = float(fyr[-1]["close_equity"])
 
-        # (i) EXACT, to a paisa.
+        # (i) Exact, to a paisa.
         if abs(t_final - fy_final) > 0.01:
             res.fail("GATE 6 tax", f"{tn} taxed equity vs FY_EQUITY",
                      f"{taxed.stem} {arm.name} final Rs {t_final:,.2f} against "
@@ -1072,11 +1000,10 @@ def gate_tax(res, since, sel):
 
         with open(stmt, newline="") as fh:
             srows = list(csv.DictReader(fh))
-        # ASSESSED ONLY, WHICH IS THE CASH THAT ACTUALLY LEFT THE BOOK. A row
-        # with assessed=False is a liability section 3(9) charges after the
-        # window closes; no cash was taken for it, so it cannot be inside an
-        # equity difference measured at the final session. This is the figure
-        # audit["tax"]["cum_tax"] holds and the only one the identity is true of.
+        # Assessed tax only: the cash that left the book. A row with
+        # assessed=False is a liability section 3(9) charges after the window
+        # closes; no cash was taken for it, so it is not in the equity difference
+        # at the final session. This is the figure audit["tax"]["cum_tax"] holds.
         def _f(r, k):
             v = (r.get(k) or "").strip()
             return v.lower() in ("true", "1", "yes")
@@ -1086,7 +1013,7 @@ def gate_tax(res, since, sel):
         total = assessed + unassessed
 
         gap = p_final - t_final
-        # (ii) AT LEAST, never equal -- see the docstring.
+        # (ii) At least, not equal: see the docstring.
         if gap < assessed - 0.01:
             res.fail("GATE 6 tax", f"{tn} taxed equity vs ledger",
                      f"the taxed curve is only Rs {gap:,.2f} below the untaxed "
@@ -1123,16 +1050,10 @@ def gate_ltcg(res, sel, since=None):
         res.fail("GATE 7 ltcg", "import", f"{type(e).__name__}: {e}")
         return
 
-    # Without it this reads every universe's lots on disk at the default axes,
-    # which is right for a check of the tree. After a run it read lots older
-    # runs had left and never the ones a non-default run wrote. With --since
-    # the (universe, arm) pairs come from the runs that finished after it, as
-    # in gate 6.
-    #
-    # This took the first HOLDING_PERIOD_LOTS_*_tax.csv in sort order, which was
-    # v2's research file only by the accident of "_tax" sorting before
-    # "_tradeable_tax" and "_v1_tax". Each arm's lots are now named by the writer's
-    # rule (_tax_ledger) and checked.
+    # Without --since, read every universe's lots on disk at the default axes (a
+    # check of the tree). With --since, the (universe, arm) pairs come from the
+    # runs that finished after it, as in gate 6. Each arm's lots file is named by
+    # the writer's rule (_tax_ledger).
     from portfolio import ALL_ARMS as _ARMS
     if since is None:
         tags = sorted(REGISTRY) if sel in (None, "all") else [t.strip() for t in sel.split(",")]
@@ -1163,7 +1084,7 @@ def gate_ltcg(res, sel, since=None):
             continue
         checked += 1
 
-        mx = costs.max_holding_days(lots)          # THE CALL SITE. Do not remove it.
+        mx = costs.max_holding_days(lots)          # costs.py asks that this stay called
         routed = int(costs.long_term_mask(lots).sum())
         fires = routed > 0
         row = TR.holding_period(lots).iloc[0]
@@ -1187,7 +1108,7 @@ def gate_ltcg(res, sel, since=None):
                      f"      headroom_days={int(row['headroom_days'])} in the same "
                      f"row already contradicts it. Make the whole sentence "
                      f"computed; do not hardcode the claim beside a measured "
-                     f"margin. See tax_report.holding_period.")
+                     f"margin. See reports.holding_period.")
         elif not fires and says_fires:
             res.fail("GATE 7 ltcg", f"{t} HOLDING_PERIOD note",
                      f"no lot was held more than {costs.LTCG_HOLD_MONTHS} calendar months "
@@ -1198,11 +1119,8 @@ def gate_ltcg(res, sel, since=None):
                      f"{'FIRES' if fires else 'no fire'}, {routed} long lot(s), "
                      f"note agrees")
 
-        # the file that is already on disk was written by an earlier run and may
-        # predate a fix. Reported, never failed: no code change can turn it
-        # green, only a re-run, and a gate that cannot be satisfied is ignored.
-        # The summary file is named exactly too (onf above), so the old glob's
-        # LOTS-sorts-first trap no longer applies.
+        # The summary file on disk may come from an earlier run. Reported, never
+        # failed: only a re-run can change it.
         if onf.exists():
             try:
                 disk = read_table(onf).iloc[0]
@@ -1219,19 +1137,18 @@ def gate_ltcg(res, sel, since=None):
                  "no HOLDING_PERIOD_LOTS artefacts on disk")
     if stale:
         res.note(f"GATE 7  NOTE, not a failure: {len(stale)} artefact(s) on disk "
-                 f"still carry a pre-fix note string and will be corrected by the "
-                 f"next taxed run -- {', '.join(stale)}")
+                 f"carry a note string that does not match the current rule; the "
+                 f"next taxed run rewrites them -- {', '.join(stale)}")
 
 
 # ---------------------------------------------------------------------------
 # GATE 8 -- a published artefact must name the price data it was built from
 # ---------------------------------------------------------------------------
 
-# Params files written before the data_source field existed. Not backfilled: an
-# exemption means only "predates the field", and these files still cannot say
-# what data produced them. The list only shrinks: a re-run file that gains the
-# field fails until its line is deleted, and the count is pinned to the tuple's
-# length.
+# Params files without a data_source field, exempt from gate 8. Not backfilled:
+# these files cannot say what data produced them. The list only shrinks: a listed
+# file that gains the field fails until its line is deleted, and GATE8_EXEMPT_N
+# pins the count.
 GATE8_EXEMPT = (
 )
 GATE8_EXEMPT_N = 0           # asserted below; move it when the tuple moves
@@ -1259,10 +1176,8 @@ def gate_data_source(res, sel):
     tags = sorted(REGISTRY) if sel in (None, "all") else [t.strip() for t in sel.split(",")]
 
     def name(f):
-        """Repo-relative where possible, absolute otherwise. A metrics_dir outside
-        ROOT is legal -- runs/ hard-links artefacts, and a test can point one at a
-        scratch directory -- and relative_to() raises on exactly that, which would
-        turn a reportable failure into a traceback from inside the gate."""
+        """Repo-relative where possible, absolute otherwise: a metrics_dir may sit
+        outside ROOT (runs/ hard-links artefacts, a test may use a scratch dir)."""
         try:
             return str(Path(f).relative_to(ROOT))
         except ValueError:
@@ -1292,30 +1207,28 @@ def gate_data_source(res, sel):
             rec = doc.get("data_source")
             if not isinstance(rec, dict):
                 if nm in GATE8_EXEMPT:
-                    # Predates the field. Listed, dated and counted, not forgiven:
-                    # it still cannot say what produced it. Re-run it to clear it.
+                    # Exempt and counted. Re-running the artefact clears it.
                     exempt_used.add(nm)
                     continue
                 res.fail("GATE 8 data source", nm,
                          "no data_source field, so which price data produced this "
-                         "artefact cannot be established. NOT BACKFILLED: a source "
+                         "artefact cannot be established. Not backfilled: a source "
                          "written in now would be a guess. Re-run the artefact.")
                 continue
             if nm in GATE8_EXEMPT:
                 res.fail("GATE 8 data source", nm,
-                         "this artefact is on GATE8_EXEMPT but now HAS a "
+                         "this artefact is on GATE8_EXEMPT but now has a "
                          "data_source, so it has been re-run since the list was "
                          "written. Delete its line from GATE8_EXEMPT in "
                          "check_all and reduce GATE8_EXEMPT_N by one. The list "
                          "is meant to shrink; leaving a cleared artefact on it "
                          "hides the next one that genuinely lacks the field.")
                 continue
-            # A PIT ARTEFACT was built from the universe's point-in-time variant, so
+            # A pit artefact was built from the universe's point-in-time variant, so
             # it is checked against that variant's data: the with-survivorship
-            # folder and the pit farm. "_pit" is followed only by the axes after it:
+            # folder and the pit farm. "_pit" may be followed by the axes after it:
             # drawdown limit, capital, impact, participation cap, fixed capital, start
-            # ("v34_params_v3_tax_pit_dd20_cap5000000_impact0p003_pcap0p1_fixed_s20091214");
-            # testing endswith("_pit") checked those against the static data.
+            # ("v34_params_v3_tax_pit_dd20_cap5000000_impact0p003_pcap0p1_fixed_s20091214").
             pit = re.search(r"_pit(_dd[0-9p]+(m[0-9p]+)?(f[0-9p]+)?)?(_cap[0-9]+)?"
                             r"(_impact[0-9p]+)?(_pcap[0-9p]+)?(_fixed)?(_s[0-9]{8})?$",
                             f.stem) is not None
@@ -1332,7 +1245,7 @@ def gate_data_source(res, sel):
                 if a != b:
                     res.fail("GATE 8 data source", name(f),
                              f"{key} MISMATCH -- this artefact describes data the "
-                             f"universe no longer uses.\n"
+                             f"universe does not use now.\n"
                              f"          artefact  {rec.get(key)}\n"
                              f"          tree now  {cur.get(key)}\n"
                              f"      Every number in it is a number about the first "
@@ -1344,13 +1257,10 @@ def gate_data_source(res, sel):
                  "no params artefacts on disk")
         return
 
-    # AN EXEMPTION MEANS "NOT CHECKED", AND AN ABSENT EXEMPT FILE IS NOT A FAILURE.
-    # The sixteen listed files predate the data_source field and cannot be
-    # regenerated -- a re-run writes the field, and that fails the list below -- so
-    # a clean checkout could never contain them and GATE 8 could never pass on one.
-    # The list still cannot grow unnoticed: its length is pinned to GATE8_EXEMPT_N,
-    # and a listed file that is present AND has gained the field still fails by
-    # name above.
+    # An exemption means "not checked", and an absent exempt file is not a
+    # failure: a re-run writes the field, so a clean checkout cannot contain the
+    # listed files. The length is pinned to GATE8_EXEMPT_N, and a listed file that
+    # is present and has the field fails by name above.
     if len(GATE8_EXEMPT) != GATE8_EXEMPT_N:
         res.fail("GATE 8 exemptions", "check_all",
                  f"GATE8_EXEMPT holds {len(GATE8_EXEMPT)} names but "
@@ -1366,13 +1276,10 @@ def gate_data_source(res, sel):
 
 
 def _print_not_asserted(res):
-    """Name every delegate that did not assert, immediately under the verdict.
+    """Name every delegate that did not assert, directly under the verdict.
 
-    GATE 5's reason was "8 of 22 delegates did not assert" -- a count, and a
-    count is what the Result docstring above calls a verdict line concealing
-    what the body recorded. The full table still prints further up with the long
-    reasons; this is the short form, and it travels with the headline so the
-    headline cannot be quoted without it.
+    The full table with the long reasons prints further up; this short form
+    goes with the headline.
     """
     if not res.not_asserted:
         return
@@ -1382,7 +1289,7 @@ def _print_not_asserted(res):
         print(f"          {label:<{w}}  {short}")
 
 
-# CELLS NO GATE COVERS, NAMED UNDER EVERY VERDICT. A pit cell (run.py
+# Cells no gate covers, named under every verdict. A pit cell (run.py
 # --survivorship pit) is outside nt_verify: the Nautilus port has no membership
 # rule and no index exit, so it would be checked against a different strategy.
 NOT_COVERED = (
@@ -1420,7 +1327,7 @@ def gate_raw_data():
                            cwd=ROOT, capture_output=True, text=True)
         if r.returncode == 0:
             ok = [ln for ln in r.stdout.splitlines() if ln.startswith("PASS")]
-            print(f"  GATE 0  check_data.py {' '.join(args)}".rstrip()
+            print(f"  GATE 0  check_data {' '.join(args)}".rstrip()
                   + f": {ok[0] if ok else 'exit 0'}")
             continue
         lines = r.stdout.splitlines()
@@ -1436,19 +1343,17 @@ def check_all(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--since", type=float, default=None,
                     help="epoch seconds; gate 4 checks that steps wrote after it")
-    # WHICH UNIVERSES TO CHECK in gate 8, and in gate 7 without --since. Gates
-    # 4, 6 and 7 with --since take the selection from the run folders that
-    # finished after it, because a bare --since after a subset run checked, and
-    # failed, what that run never selected.
+    # The universes gate 8 checks, and gate 7 without --since. With --since,
+    # gates 4, 6 and 7 take the selection from the run folders that finished
+    # after it, so a subset run is not checked for cells it never selected.
     ap.add_argument("--universe", default="all",
                     help="comma-separated tags for gate 8 and for gate 7 without "
                          "--since, or 'all'; with --since, gates 4, 6 and 7 read "
                          "the run's own selection from runs/")
-    # THE REFIT DELEGATES ARE OFF BY DEFAULT. Without this flag they are
-    # recorded as named skips, not as passes: validate_sizing is 1,134 LightGBM
-    # fits per universe, which its own cost block measures at ~22.7 min.
-    #
-    # WHAT IT COSTS DEPENDS ON /tmp. They do not survive a reboot.
+    # The refit delegates are off by default and recorded as named skips:
+    # validate_sizing is 1,134 LightGBM fits per universe, about 22.7 min by its
+    # own cost block. The cost depends on caches in /tmp, which do not survive a
+    # reboot.
     ap.add_argument("--slow", action="store_true",
                     help="also run the delegates that refit the model "
                          "(validate_engine, validate_sizing, validate_breadth_live)")
@@ -1459,9 +1364,9 @@ def check_all(argv=None):
     print(" checks.py -- an operation must not report success having done "
           "part of the work")
     print("=" * 78)
-    # GATE 0 RUNS BEFORE EVERYTHING ELSE, because gates 5 and 8 rebuild the
-    # constituent farms from data/raw/: a stray price file is linked in before
-    # any later gate could object.
+    # Gate 0 runs first: gates 5 and 8 rebuild the constituent farms from
+    # data/raw/, so a stray price file would be linked in before a later gate
+    # could object.
     raw = gate_raw_data()
     if raw:
         print("!" * 78)
@@ -1505,15 +1410,12 @@ def check_all(argv=None):
         print()
         _print_not_covered()
         return 1
-    # THE VERDICT IS COMPUTED FROM THE SKIPS, NEVER TYPED. A constant string is
-    # exactly what went wrong: it survived every skip the body recorded.
+    # The verdict is computed from the recorded skips, never a constant string.
     n = len(ALL_GATES)
     assert n == 9, f"ALL_GATES holds {n} gates; the wording below says nine"
     ok = res.asserted()
     if res.skipped:
-        # GROUPED BY REASON, because the common case is gates 4 and 6 skipping
-        # for the identical reason and "GATE 4 -- need --since; GATE 6 -- need
-        # --since" is a verdict line nobody finishes reading.
+        # Grouped by reason: gates 4 and 6 usually skip for the same one.
         by_reason = {}
         for g in sorted(res.skipped):
             by_reason.setdefault(res.skipped[g], []).append(g)
@@ -1525,7 +1427,7 @@ def check_all(argv=None):
         _print_not_selected(res)
         _print_not_covered()
         _print_not_asserted(res)
-        print("        A SKIPPED GATE IS NOT A PASSED GATE. Exit code is 0 "
+        print("        A skipped gate is not a passed gate. Exit code is 0 "
               "because a skip is legitimate,")
         print("        not because the work was done. --since <epoch> after a run "
               "asserts GATE 4 and GATE 6;")
@@ -1679,7 +1581,7 @@ def check_data_check(argv=()):
     if not have:
         print(f"FAIL -- {prefix or (COVERED.relative_to(ROOT).as_posix() + '/')} is "
               "missing or empty. Copy the price data there first; see README, "
-              "'The price data'.")
+              "'Install'.")
         return 1
     have_set = set(have)
     missing = sorted(f for f in want if f not in have_set)
@@ -1765,22 +1667,16 @@ def tracked_py():
 
 
 def _stop_callsite():
-    """
-    v5 is (none, invvol) plus the stop and v6 is (none, provol) plus the stop: the same
-    mode and sizing as v1 and v3. A call site that hands the engine `mode=a.mode,
-    sizing=a.sizing` runs v5 as v1 with nothing saying so. The stop travels in
-    Arm.kwargs, so the safe spelling is `**arm.kwargs`; a call that spells mode or
-    sizing out must also say what it does about the stop, `drawdown_stop=...`, even
-    when that is None.
+    """Fail on a call that passes an arm's mode or sizing without its drawdown stop.
 
-    THE RULE. The functions that take a stop are found from the source: every function
-    defined in a tracked file with a `drawdown_stop` parameter. A call to one of those
-    names fails when
-      - it passes `mode=` or `sizing=` and neither `drawdown_stop=` nor `**<x>.kwargs`.
-        Any other `**` mapping (the cap's, for instance) does not excuse it; or
-      - it unpacks `**name`, and `name` is assigned, anywhere in the file, a dict
-        display or dict(...) call that carries mode or sizing and no drawdown_stop.
-    Metadata dicts that are never unpacked into such a call are not looked at.
+    v5 and v6 have v1's and v3's mode and sizing plus the stop, so a call given
+    only `mode=a.mode, sizing=a.sizing` runs v5 as v1. The stop travels in
+    Arm.kwargs. Checked: calls to any function in a tracked file with a
+    `drawdown_stop` parameter. A call fails when
+      - it passes `mode=` or `sizing=` and neither `drawdown_stop=` (None counts)
+        nor `**<x>.kwargs`; any other `**` mapping does not count; or
+      - it unpacks `**name`, and `name` is assigned somewhere in the file a dict
+        display or dict(...) call with mode or sizing and no drawdown_stop.
     """
     import ast
     import sys
@@ -1882,17 +1778,15 @@ def _stop_callsite():
               f"drawdown_stop or passes **kwargs")
         return 0
 
-    # was this file's `if __name__ == "__main__":` block
     sys.exit(main())
 
 
 def _transitional_asserts():
-    """Fails while any step that takes a universe still names one literally.
+    """Fail while any step that takes a universe still names one literally.
 
-    Three states fail: a transitional marker present; a literal registry
-    subscript without its marker (the marker was removed, the hardcoding kept);
-    a marker without the literal (a stale marker). It passes only with no
-    markers and no literal subscripts in any step that takes a universe.
+    Three states fail: a transitional marker present; a literal universe with
+    no marker; a marker with no literal (stale). It passes only with neither in
+    any step that takes a universe.
     """
     import ast
     import sys
@@ -1926,8 +1820,7 @@ def _transitional_asserts():
     def _takes_universe(src, path, fname="main"):
         """True when this file's module-level function `fname` declares one argument.
 
-    The same ast read run.py._declared_arity does, and for the same reason: a step
-    is not imported to find out how it is invoked.
+    Read by ast, as run.py._declared_arity does, so the step is not imported.
     """
         for node in ast.parse(src, filename=str(path)).body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == fname:
@@ -1942,23 +1835,21 @@ def _transitional_asserts():
         from settings import REGISTRY
         tags = set(REGISTRY)
         rows = []
-        # Every step function that takes a universe is scanned.
         import backtest_runs
         steps = dict.fromkeys(row[1] for row in backtest_runs.PIPELINE_ORDER)
         for p, fname in (backtest_runs.step_source(s) for s in steps):
             src = p.read_text()
             if not _takes_universe(src, p, fname):
                 continue
-            # THE __main__ GUARD'S OWN SUBSCRIPT IS NOT A DEFECT. It supplies the
-            # argument for a direct `run.py --universe midcap150 --steps pipeline`, which
-            # is how these are run by hand, and it survives the collapse as
-            # REGISTRY[sys.argv[1]] or equivalent. Only main() itself is scanned.
+            # Only the step function is scanned. Code that supplies its argument
+            # from the command line (REGISTRY[sys.argv[1]] or equivalent) is not
+            # a defect.
             tree = ast.parse(src, filename=str(p))
             fn = next(n for n in tree.body
                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
                       and n.name == fname)
-            # The marker is a COMMENT, so ast cannot see it; it is read from the
-            # source lines main() spans.
+            # The marker is a comment, so ast cannot see it; it is read from the
+            # source lines the function spans.
             lines = src.splitlines()[fn.lineno - 1:fn.end_lineno]
             rows.append((Path(f"{p}::{fname}"), any(MARKER in l for l in lines),
                          _hardcoded(fn, tree, tags)))
@@ -1972,7 +1863,7 @@ def _transitional_asserts():
         stale = [r for r in rows if r[1] and not r[2]]
 
         print("=" * 78)
-        print(" TRANSITIONAL ASSERT CHECK -- is the collapse finished?")
+        print(" TRANSITIONAL ASSERT CHECK -- does any step still name its own universe?")
         print("=" * 78)
         print(f"  steps taking a universe : {len(rows)}")
         print(f"  carrying the marker     : {len(marked)}")
@@ -1995,33 +1886,25 @@ def _transitional_asserts():
             print()
 
         if marked or untagged or stale:
-            print("RESULT: FAIL -- the collapse (steps 3-7 of the new order) is unfinished.")
+            print("RESULT: FAIL -- a step that takes a universe still names one literally.")
     
             return 1
 
-        print("RESULT: PASS -- no transitional asserts remain; the collapse is complete.")
-        print("  THIS CHECK IS NOT RETIRED BY THAT. It is green because the collapse")
-        print("  landed, not because it stopped checking: reintroduce one literal and")
-        print("  it reports MARKER REMOVED, HARDCODING KEPT and exits non-zero again.")
+        print("RESULT: PASS -- no transitional asserts remain; no step names its own universe.")
+        print("  The check keeps running after it passes: reintroduce one literal")
+        print("  in a step that takes a universe and it reports MARKER REMOVED,")
+        print("  HARDCODING KEPT and exits non-zero again.")
         return 0
 
-    # was this file's `if __name__ == "__main__":` block
     sys.exit(main())
 
 
 def _platform_identity():
-    """
-    RULE 1: every CSV read goes through market_data.read_table.
+    """Fail on reads and statistics that can differ between machines, in every tracked .py file.
 
-    One such read anywhere on the pipeline path is enough to make two machines
-    disagree. This check parses every tracked .py file and fails on:
-
-        <anything>.read_csv(...)         a direct pandas call
-        from pandas import read_csv      the same call under another name
-
-    The one allowed site is market_data.read_table itself.
-
-    RULE 2: no pandas rolling or grouped variance. Use market_data.rolling_std,
+    Rule 1: every CSV read goes through market_data.read_table, the one allowed
+    site. `<anything>.read_csv(...)` and `from pandas import read_csv` fail.
+    Rule 2: no pandas rolling or grouped variance. Use market_data.rolling_std,
     market_data.rolling_var or market_data.group_mean_std.
     """
     import ast
@@ -2045,11 +1928,11 @@ def _platform_identity():
                     and isinstance(node.func.value, ast.Call)
                     and isinstance(node.func.value.func, ast.Attribute)
                     and node.func.value.func.attr in ("rolling", "groupby", "expanding")):
-                out.append(f"{rel}:{node.lineno}  .{node.func.value.func.attr}(...).{node.func.attr}() -- use numerics")
+                out.append(f"{rel}:{node.lineno}  .{node.func.value.func.attr}(...).{node.func.attr}() -- use market_data")
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "transform" and node.args
                     and isinstance(node.args[0], ast.Constant) and node.args[0].value in ("std", "var")):
-                out.append(f"{rel}:{node.lineno}  .transform({node.args[0].value!r}) -- use numerics.group_mean_std")
+                out.append(f"{rel}:{node.lineno}  .transform({node.args[0].value!r}) -- use market_data.group_mean_std")
             if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("pandas"):
                 if any(a.name == "read_csv" for a in node.names):
                     out.append(f"{rel}:{node.lineno}  imports read_csv from pandas")
@@ -2074,23 +1957,22 @@ def _platform_identity():
                 print(f"    {b}")
             return 1
         print(f"platform_identity_check: {len(files)} files ({source}), every CSV read goes through "
-              f"config.read_table and no pandas rolling or grouped variance is used")
+              f"market_data.read_table and no pandas rolling or grouped variance is used")
         return 0
 
-    # was this file's `if __name__ == "__main__":` block
     sys.exit(main())
 
 
 def _cost_reconcile():
-    """    ./venv/bin/python cost_reconcile_check.py [--universe=<tag>[,<tag>...]]
+    """Reconcile every cost to the paisa on every universe, arm, profile and tax setting.
 
-    For each registered universe, each arm, the research and tradeable profiles, and
-    tax off and on, at the default cadence: run the backtest with the cost trail and
-    apply reports.reconcile_costs -- cash every day, slippage and charges every fill,
-    tax every financial year, and the totals; and the investable buy & hold, held and
-    sold on the last day, per universe. Writes nothing. Exits 1 at the end if any
-    combination failed, naming each with the check, the first day and the gap; 0 if
-    all reconcile.
+        ./venv/bin/python checks.py code_checks cost_reconcile [--universe=<tag>[,<tag>...]]
+
+    At the default cadence, runs the backtest with the cost trail and applies
+    reports.reconcile_costs: cash every day, slippage and charges every fill, tax
+    every financial year, and the totals; also the investable buy & hold per
+    universe. Writes nothing. Exits 1 naming each failed combination with the
+    check, the first day and the gap; 0 if all reconcile.
     """
     import os
     for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
@@ -2174,7 +2056,6 @@ def _cost_reconcile():
             print(f"  FAILED {f}")
         return 1 if failed else 0
 
-    # was this file's `if __name__ == "__main__":` block
     sys.exit(main(sys.argv[1:]))
 
 
@@ -2206,8 +2087,8 @@ def _cli_code_checks():
 
 def _capital_axis():
     """
-        ./venv/bin/python capital_axis_test.py          # every case, with its figures
-        ./venv/bin/python capital_axis_test.py --quiet  # PASS/FAIL lines only
+        python checks.py engine_tests capital_axis           # every case, with its figures
+        python checks.py engine_tests capital_axis --quiet   # PASS/FAIL lines only
 
         1. validation: whole rupees, at least Rs 1,00,000
         2. names: "" at the default, "_cap<rupees>" and "@cap<rupees>" otherwise
@@ -2322,26 +2203,25 @@ def _capital_axis():
              f"shares at Rs 10 lakh {q1:,}, at Rs 30 lakh {q3:,}")
 
         # 6 ----------------------------------------------------------------------
-        # The same six constants, named: engine_core's and nt_attribution's now sit in
-        # this file under their tool's prefix.
+        # engine_core's and nt_attribution's constants are defined in this file under
+        # their tool's prefix.
         import portfolio
         import market_data
-        import backtest_runs as engine_v2_final
-        import reports as make_daily_log
-        import nautilus_port as nt_run
+        import backtest_runs
+        import reports
+        import nautilus_port
         vals = {"portfolio": portfolio.START_CAPITAL,
                 "engine_core": ENGINE_CORE_START_CAPITAL,
-                "engine_v2_final": engine_v2_final.START_CAPITAL,
-                "make_daily_log": make_daily_log.START_CAPITAL,
+                "backtest_runs": backtest_runs.START_CAPITAL,
+                "reports": reports.START_CAPITAL,
                 "nt_attribution": NT_ATTRIBUTION_START_CAPITAL,
-                "nt_run": nt_run.START_CAPITAL}
+                "nautilus_port": nautilus_port.START_CAPITAL}
         case("6 every START_CAPITAL is capital_axis.DEFAULT",
              all(v == capital_axis.DEFAULT for v in vals.values()), str(vals))
 
         print(f"\n  {sum(RESULTS)} of {len(RESULTS)} passed")
         return 0 if all(RESULTS) else 1
 
-    # was this file's `if __name__ == "__main__":` block
     sys.exit(main())
 
 
@@ -2589,21 +2469,20 @@ def _dd_overlay():
         print(f"\n  {sum(RESULTS)} of {n} passed")
         return 0 if all(RESULTS) else 1
 
-    # was this file's `if __name__ == "__main__":` block
     sys.exit(main())
 
 
 def _drawdown_stop():
     """
-        ./venv/bin/python drawdown_stop_test.py          # every case, with its log rows
-        ./venv/bin/python drawdown_stop_test.py --quiet  # PASS/FAIL lines only
+        python checks.py engine_tests drawdown_stop           # every case, with its log rows
+        python checks.py engine_tests drawdown_stop --quiet   # PASS/FAIL lines only
 
-    A run on real prices reaches only some of them, so each one is built here on
-    purpose: twelve symbols, one common price path, scores fixed by name, and a crash
-    placed on the day the case needs. Each case runs portfolio.backtest_exposure with
-    an audit dict and asserts on its stop events, skipped orders and fills. The cases
-    without a cap or tax also run checks.nt_attribution_run, the reference copy
-    nt_verify compares the port with, and require the same exit and re-entry dates.
+    A run on real prices reaches only some of these cases, so each is built here:
+    twelve symbols, one common price path, scores fixed by name, and a crash on the
+    day the case needs. Each case runs portfolio.backtest_exposure with an audit dict
+    and asserts on its stop events, skipped orders and fills. The cases without a cap
+    or tax also run nt_attribution_run, the reference copy nt_verify compares the
+    port with, and require the same exit and re-entry dates.
 
         1. exit signal on a rebalance day       the order placed at that close is superseded
         2. exit sale cut by the participation cap   the remainder is held and offered again
@@ -2634,8 +2513,8 @@ def _drawdown_stop():
     from portfolio import backtest_exposure
 
     QUIET = "--quiet" in sys.argv
-    # 0.15, NOT THE REGISTERED 0.20, which is sealed. The synthetic crashes are 25%, so
-    # every case triggers as it would at 0.20.
+    # 0.15, not the registered 0.20, which is sealed. The synthetic crashes are 25%,
+    # so every case triggers as it would at 0.20.
     STOP = DrawdownStop(threshold=0.15, cooldown_cycles=1, reentry_breadth=0.50)
     REBAL = 5
     SYMS = [f"S{k:02d}" for k in range(12)]
@@ -2783,8 +2662,8 @@ def _drawdown_stop():
         assess = pd.Timestamp("2021-03-31")      # FY2020-21's assessment day
         k = list(DATES).index(assess) - 1        # trigger the close before, sell on it
         px, op, sc = panel(k, crash=0.75)
-        # A GAIN TO TAX: every price is 60% higher from day 10 on, so the exit after the
-        # 25% crash still sells above cost and realises a short-term gain.
+        # Every price is 60% higher from day 10 on, so the exit after the 25% crash
+        # still sells above cost and realises a short-term gain to tax.
         n0 = len(WARM)
         px.iloc[n0 + 10:] *= 1.60
         op = px.copy()
@@ -2866,7 +2745,6 @@ def _drawdown_stop():
               f"{len(RESULTS)} checks" + (f"; failed: {', '.join(bad)}" if bad else ""))
         return 1 if bad else 0
 
-    # was this file's `if __name__ == "__main__":` block
     sys.exit(main())
 
 
@@ -3217,14 +3095,13 @@ def _fixed_capital():
         print(f"\n  {sum(RESULTS)} of {len(RESULTS)} passed")
         return 0 if all(RESULTS) else 1
 
-    # was this file's `if __name__ == "__main__":` block
     sys.exit(main())
 
 
 def _impact_pcap_axis():
     """
-        ./venv/bin/python impact_pcap_axis_test.py          # every case, with its figures
-        ./venv/bin/python impact_pcap_axis_test.py --quiet  # PASS/FAIL lines only
+        python checks.py engine_tests impact_pcap_axis           # every case, with its figures
+        python checks.py engine_tests impact_pcap_axis --quiet   # PASS/FAIL lines only
 
         1. validation: k below 0 and a cap at or below 0 are refused; k 0 is the default
         2. names: "" at the defaults, "_impact0p003" / "@impact0p003" and
@@ -3402,14 +3279,13 @@ def _impact_pcap_axis():
         print(f"\n  {sum(RESULTS)} of {len(RESULTS)} passed")
         return 0 if all(RESULTS) else 1
 
-    # was this file's `if __name__ == "__main__":` block
     sys.exit(main())
 
 
 def _tax_rules():
     """
-        ./venv/bin/python tax_rules_test.py          # every case, with its arithmetic
-        ./venv/bin/python tax_rules_test.py --quiet  # PASS/FAIL lines only
+        python checks.py engine_tests tax_rules           # every case, with its arithmetic
+        python checks.py engine_tests tax_rules --quiet   # PASS/FAIL lines only
 
         holding period   long-term only when held more than twelve calendar months
         within a year    a net short-term loss is set off against long-term gains
@@ -3528,7 +3404,6 @@ def _tax_rules():
              "5,000 - 3,000 = 2,000 x 15% = 300; +4% = 312")
         return 0 if all(RESULTS) else 1
 
-    # was this file's `if __name__ == "__main__":` block
     rc = main()
     print(f"\n  {sum(RESULTS)} of {len(RESULTS)} passed")
     sys.exit(rc)
@@ -3536,9 +3411,9 @@ def _tax_rules():
 
 def _tax_total():
     """
-        ./venv/bin/python tax_total_test.py                    # every case, with its figures
-        ./venv/bin/python tax_total_test.py --quiet            # PASS/FAIL lines only
-        ./venv/bin/python tax_total_test.py --module FILE.py   # test another copy of cost_report
+        python checks.py engine_tests tax_total                    # every case, with its figures
+        python checks.py engine_tests tax_total --quiet            # PASS/FAIL lines only
+        python checks.py engine_tests tax_total --module FILE.py   # test another copy of reports.py
 
     A synthetic tax-on run with gains, reconciled by reports.py, then its
     summary block read back as printed:
@@ -3552,8 +3427,8 @@ def _tax_total():
         5. the buy & hold sold on the last day: short + long + cess = its tax total
         6. reports.check_tax_total refuses a block whose tax total leaves the cess out
 
-    The block is parsed here with its own regular expressions, not with cost_report's
-    summary_figures, so the test reads what a person reads. No data, nothing written.
+    The block is parsed here with its own regular expressions, not with
+    reports.summary_figures, so the test reads what a person reads. No data, nothing written.
     Exit 0 when every case passes, 1 otherwise.
     """
     import importlib.util
@@ -3616,7 +3491,7 @@ def _tax_total():
 
     def main():
         cr, where = load_cost_report()
-        print(f"  cost_report under test: {where}")
+        print(f"  reports module under test: {where}")
         px, op, sc = panel()
         audit = {k: [] for k in ("holdings", "summary", "trades", "ranking", "decisions", "skipped")}
         audit["costs"] = {"fills": [], "days": []}
@@ -3626,7 +3501,7 @@ def _tax_total():
                                          fixed_capital=False, tax_enabled=True,
                                          start_capital=int(BASE))
         cum_tax = float(audit["tax"]["cum_tax"])
-        _reconcile = getattr(cr, "reconcile_costs", None) or cr.reconcile   # --module may hand in an older file
+        _reconcile = getattr(cr, "reconcile_costs", None) or cr.reconcile   # a --module copy may name it reconcile
         fills, lots, years, days = _reconcile(audit["costs"], audit["trades"], list(DATES), BASE,
                                                 tc, cum_tax, True, audit["tax"]["lots"])
         bh = cr.bh_costs(px, op, DATES, BASE, True)
@@ -3690,7 +3565,6 @@ def _tax_total():
         print(f"\n  {sum(RESULTS)} of {len(RESULTS)} passed")
         return 0 if all(RESULTS) else 1
 
-    # was this file's `if __name__ == "__main__":` block
     sys.exit(main())
 
 
@@ -3726,7 +3600,7 @@ def _tradability_causality():
     import pandas as pd
 
     import market_data
-    from market_data import read_table  # the one CSV/parquet reader: market_data.read_table
+    from market_data import read_table
     import costs
     from market_data import precompute
     from portfolio import backtest_exposure
@@ -3968,21 +3842,18 @@ def _tradability_causality():
              f"KAMAHOLD trades to 2019-05-31 on the full data: "
              f"{[(str(pd.Timestamp(r['date']).date()), r['action'], r['qty'], r['price']) for r in kama]}")
 
-    # was this file's `if __name__ == "__main__":` block
     sys.exit(main())
 
 
 def _cache_key():
-    """    ./venv/bin/python cache_key_test.py
+    """
+        python checks.py engine_tests cache_key
 
-    Each case writes a record the way its harness does, once with the current key and
-    once with a changed or missing one, into a temporary directory, and asserts that
-    the harness reuses the first and refuses the second. Nothing under the repository
-    is written. Exit 1 names every case that failed.
-
-        seed_cache_key      the /tmp fit caches (validate_engine, validate_sizing,
-                            validate_breadth_live, purge_fix_measure) change name when
-                            the panel's content changes by one byte
+    Writes two panels that differ by one byte into a temporary directory and asserts
+    that the fit cache names change with the panel content: validate_breadth_live's
+    T1 cache name, and seed_cache_key, which names the /tmp fit caches of
+    validate_engine, validate_sizing and validate_breadth_live. Nothing under the
+    repository is written. Exit 1 names every case that failed.
     """
     import io
     import json
@@ -4031,7 +3902,7 @@ def _cache_key():
 
 
     def main():
-        print("cache_key_test -- stale caches and records must be refused")
+        print("cache_key -- stale caches and records must be refused")
         with tempfile.TemporaryDirectory() as t:
             tmp = Path(t)
             fit_cache_cases(tmp)
@@ -4041,7 +3912,6 @@ def _cache_key():
         print("RESULT: PASS -- every stale record and cache was refused, every current one reused")
         return 0
 
-    # was this file's `if __name__ == "__main__":` block
     sys.exit(main())
 
 
@@ -4275,11 +4145,11 @@ def _fill_open_sizing():
     """
 fill_open_sizing -- a buy's quantity does not read the fill session's open.
 
-    ./venv/bin/python checks.py engine_tests fill_open_sizing [--quiet]
+    python checks.py engine_tests fill_open_sizing [--quiet]
 
-The engine sizes every buy at the decision session's close. On a
-synthetic panel, for v1 to v4, tax off and on, the open of one fill session is
-moved by +7% and by -7% for every name, and nothing else changes:
+The engine sizes every buy at the decision session's close. On a synthetic panel,
+for v1 to v4, tax off and on, the open of one fill session is moved by +7% and by
+-7% for every name, and nothing else changes:
     1. every run is identical, every equity value, before that session
     2. every buy decided for that session has the same wanted quantity in all
        three runs (the filled quantity, or wanted_qty for a trimmed buy, or the
@@ -4391,10 +4261,10 @@ def _fill_price():
     """
 fill_price -- every fill price is the open moved by the slippage, to the paisa.
 
-    ./venv/bin/python checks.py engine_tests fill_price [--quiet]
+    python checks.py engine_tests fill_price [--quiet]
 
-costs.fill_price prices every fill: round(open x (1 +/-
-rate), 2) in float64, rounded by NumPy.
+costs.fill_price prices every fill: round(open x (1 +/- rate), 2) in float64,
+rounded by NumPy.
     1. a buy and a sale of a price already in paise round to the paisa
     2. half a paisa rounds as NumPy rounds: 3450 x 0.9985 = 3444.825 gives 3444.82
     3. buy_price and sell_price are fill_price at SLIPPAGE, with and without impact
@@ -4495,18 +4365,21 @@ def _cli_engine_tests():
 # themselves whatever changed. So the denominator is what the cell wrote; the rest
 # is listed, not counted. A file the tool cannot explain is UNCLASSIFIED and fails.
 #
-#   python checks.py gate_compare <baseline-cell-dir> <live-metrics-dir>                           --universe midcap150 --arm v3 [--profile research] [--since EPOCH]
+#   python checks.py gate_compare <baseline-cell-dir> <live-metrics-dir> \
+#       --universe midcap150 --arm v3 [--profile research] --since EPOCH
+#   python checks.py gate_compare --cells     # list the standing-gate cells
 
 ULP = 2.3e-16          # one unit in the last place, relative
 
 
 # ---------------------------------------------------------------------------
-# THE ONE ACCEPTED NON-IDENTICAL FIELD SET, AND IT LIVES HERE, NOT IN A REVIEW
+# The accepted non-identical fields
 # ---------------------------------------------------------------------------
-# The git_state block records the commit and tree state a run was made at, so it
-# must differ between two commits. These fields, scoped to git_state (not matched
-# by bare key name), are the only ones allowed to differ; a params file that moves
-# anywhere else is DIFFERS. Nothing is added here without the repository owner.
+# git_state records the commit and tree state a run was made at, so it differs
+# between two commits. These fields, scoped to git_state (not matched by bare key
+# name), are the only ones allowed to differ in every params file; a params file
+# that moves anywhere else is DIFFERS. Add to this list only with the repository
+# owner's approval.
 PROVENANCE_FIELDS = (
     ("git_state", "commit"),
     ("git_state", "working_tree_dirty"),
@@ -4514,9 +4387,10 @@ PROVENANCE_FIELDS = (
     ("git_state", "note"),
 )
 
-# another day writes another run_date, and validate_topn and shuffle_test stamp the
-# commit and tree state into their own `git` block. Each entry is scoped to the file
-# names it names; a block of None is a top-level field. Nothing else is masked.
+# Per-file masks: a rerun on another day writes another run_date, and validate_topn
+# and shuffle_test stamp the commit and tree state into their own `git` block. Each
+# entry applies to JSON files whose names start with one of its prefixes; a block of
+# None is a top-level field.
 #   (file-name prefixes, block, field)
 APPROVED_FIELDS = (
     (("v34_params", "v2FINAL_params"), None, "run_date"),
@@ -4586,14 +4460,14 @@ def _strip_provenance(doc, name="", path=None):
 
 
 # ---------------------------------------------------------------------------
-# CHECKSUM IS THE GATE. GREP IS A HINT.
+# The checksum is the gate; a grep is a hint
 # ---------------------------------------------------------------------------
 # A survey of differences is not evidence that a change is clean: only a
 # byte-identical pre/post comparison of the artefacts on the same panel is. Say
 # which run produced each file being compared, or the comparison proves nothing.
 
 # ---------------------------------------------------------------------------
-# THE STANDING GATE
+# Standing gate
 # ---------------------------------------------------------------------------
 # A full four-arm run writes the canonical v34 artefacts; a single-arm run writes
 # suffixed ones (v34_comparison_v3.csv). Different naming branches, so the gate
@@ -4605,10 +4479,10 @@ STANDING_GATE = (
     ("midcap150",  "v3",  "research",  "24 s", 20, "the SUFFIXED naming branch on midcap150"),
     ("nifty100", "v2",  "research",  "20 s", 20, "the suffixed branch on nifty100; the accepted cell"),
     # The two tradeable cells prove that the tradeable naming branch and the cap's
-    # plumbing reconcile. At cap 1.00 the cap may bind on no fill in these cells,
-    # so they do not prove a cap-shrunk order replays; count the "participation
-    # cap" rows in the run's daily_skipped rather than trusting a comment.
-    ("midcap150",  "v1",  "tradeable", "25 s", 20, "tradeable branch; cap inert 2026-09-20  [PARTIAL]"),
+    # plumbing reconcile. At cap 1.00 the cap may bind on no fill in these cells, so
+    # they do not prove that a cap-shrunk order replays; the "participation cap"
+    # rows in the run's daily_skipped show whether it bound.
+    ("midcap150",  "v1",  "tradeable", "25 s", 20, "tradeable branch; cap inert  [PARTIAL]"),
     ("midcap150",  "v2",  "tradeable", "25 s", 20, "the arm 12b reads; cap inert  [PARTIAL]"),
 )
 
@@ -4629,11 +4503,11 @@ def sha(p):
 
 
 # ---------------------------------------------------------------------------
-# A PASS THAT WENT DIRTY HALFWAY IS CAUGHT BY THE ARTEFACT, NOT BY THE HARNESS
+# Dirty-tree stamp
 # ---------------------------------------------------------------------------
-# Each run stamps git_state.working_tree_dirty into its params JSON. Reading it
+# Each run stamps git_state.working_tree_dirty into its params JSON, so reading it
 # per cell catches a pass that went dirty halfway, whatever ran the cells. The
-# field is excluded from the diff (provenance) but checked for its value.
+# field is masked from the diff as provenance, but its value is checked.
 def dirty_stamp(p):
     """(commit, n_files) when this artefact records a dirty tree, else None."""
     if p.suffix != ".json":
@@ -4652,7 +4526,7 @@ def why_not_written(stem, universe, arm, profile, known_universes):
     if "tradeable" in stem and profile != "tradeable":
         return f"wrong profile (file is tradeable; cell ran {profile})"
     arms_in_name = set(re.findall(r'(?<![A-Za-z0-9])(v[1-4])(?![0-9])', stem))
-    # v2FINAL / v34 are FILE FAMILIES, not arm tags -- strip them before deciding.
+    # v2FINAL and v34 are file families, not arm tags: strip them before deciding.
     for fam in ("v2FINAL", "v34"):
         if fam.lower() in stem.lower():
             arms_in_name -= {fam[:2].lower()}
@@ -4674,19 +4548,13 @@ def gate_compare_compare(bp, lp):
         return "DIFFERS", "image bytes (PNGs drift; not a regression verdict on their own)"
     if bp.suffix == ".json":
         a, b = json.loads(bp.read_text()), json.loads(lp.read_text())
-        # PROVENANCE IS STRIPPED AND THE VERDICT IS NAMED, NOT FOLDED INTO EXACT.
-        # Calling it EXACT would hide that the file moved at all, which is the
-        # other half of the same defect: an accepted difference has to stay
-        # visible in the report or the next reader cannot tell it was accepted.
+        # A provenance-only difference gets its own verdict instead of EXACT, so
+        # an accepted difference stays visible in the report.
         sa, ra = _strip_provenance(a, bp.name, lp)
         sb, rb = _strip_provenance(b, bp.name, lp)
         if (ra or rb) and sa == sb:
-            # NAME THE FIELDS THAT MOVED, NOT THE FIELDS THAT ARE EXCLUDED. The
-            # first version printed all four whenever all four were present, so a
-            # pair whose only real difference was `commit` was reported as though
-            # the tree state and the note had moved too. An accepted exception that
-            # overstates itself is the same defect as one that hides: the reader
-            # cannot tell what was actually forgiven.
+            # Name only the masked fields that moved, so the report does not
+            # overstate what was accepted.
             moved = [f if blk is None else f"{blk}.{f}" for blk, f in masked_fields(bp.name, lp)
                      if _get(a, blk, f) != _get(b, blk, f)]
             return "PROVENANCE", (", ".join(moved) + " only") if moved else "identical"
@@ -4711,13 +4579,13 @@ def gate_compare_compare(bp, lp):
 
 
 def print_cells():
-    print("STANDING GATE -- steps 4-8 of the collapse\n")
+    print("STANDING GATE\n")
     for u, arm, pf, rt, n, why in STANDING_GATE:
         print(f"  --universe {u:<4} --arm {arm:<3} --profile {pf:<8}"
               f"  {rt:>5}  {n:>3} artefacts   {why}")
     print("\n  Both kinds are required: a full selection writes the CANONICAL v34")
     print("  artefacts and a single arm writes the SUFFIXED ones. Neither subsumes")
-    print("  the other. See the module docstring for what is outside this gate:")
+    print("  the other. See STANDING_GATE in checks.py for what is outside this gate:")
     print("  the tradeable profile, the _r40 cadence, 10 of 15 arm subsets, and")
     print("  the scoring path.")
 
@@ -4734,10 +4602,10 @@ def gate_compare(argv=None):
     a = ap.parse_args(argv)
 
     # ------------------------------------------------------------------
-    # BOTH PASSES RUN CLEAN
+    # Both passes run clean
     # ------------------------------------------------------------------
     # A pass from a dirty tree cannot be reproduced, so the comparison refuses
-    # rather than warns. There is deliberately no --allow-dirty.
+    # rather than warns. There is no --allow-dirty option.
     import subprocess
     try:
         dirty = subprocess.run(["git", "status", "--porcelain"],
@@ -4848,14 +4716,14 @@ def _cli_gate_compare():
 # ===============================================================
 # Two gates. DECLARE: every site that writes an artefact must carry an inline
 #     `# naming:` directive saying which axes its filename varies over. A site with
-# no directive fails. HONOUR: for every declared non-empty axis set, the site's
-# name is emitted under a non-default selection (HONOUR_SELECTION, non-default on
-# every axis, since at the default an omitted axis and a default one look the
-# same) and the tail settings.py computes must appear in it.
+# no directive fails. HONOUR: for every declared axis set, the composer that
+# builds the name must carry each declared axis (settings.CARRIES). The tail is
+# computed under HONOUR_SELECTION, non-default on every axis, because at the
+# default an omitted axis and a default one produce the same name.
 #
-# A directive goes immediately above the write call (covering that call only; the
-# walk stops at the first non-comment line) or on the enclosing def (covering
-# every write in it):
+# A directive goes in the comment block directly above the write call (covers
+# that call) or above the enclosing def (covers every write in it). Comment
+# lines under a directive continue its reason. Forms:
 #     # naming: arm,cadence,profile     this name varies over exactly these axes
 #     # naming: <axes> via <composer>   ... and <composer> is what builds it,
 #     #                                 checked against settings.CARRIES
@@ -4864,10 +4732,9 @@ def _cli_gate_compare():
 #     # naming: DEFECT <axis> -- <why>  known to omit an axis it should carry
 
 NAMING_DECLARE_CHECK_SKIP_DIRS = {"venv", ".git", "__pycache__", "node_modules"}
-NAMING_DECLARE_CHECK_SKIP_PREFIX = ("forensic_snapshot_",)
 SELF = {"settings.py"}
-# Its own section quotes the directive syntax, so that section is skipped; the
-# rest of checks.py is scanned.
+# This section quotes the directive syntax, so it is skipped; the rest of
+# checks.py is scanned.
 SELF_SECTION = ("checks.py", "# TOOL: naming_declare_check")
 WRITERS = {"to_csv", "savefig", "to_parquet", "dump", "to_json", "write_text"}
 
@@ -4878,13 +4745,10 @@ HONOUR_SELECTION = {"arms": ["v1", "v3"], "cadence": 40, "profile": "tradeable",
                     "tax": True, "survivorship": "pit", "dd": 20, "capital": 5_000_000,
                     "impact": 0.003, "pcap": 0.1, "fixed": True, "buy_shortfall": "refuse"}
 
-# THE MEMBERSHIP LIST IS GONE. Gate 2 used to ask "does this expression mention a
-# blessed helper name?", which is a question about spelling. It now asks "does the
-# composer this expression uses actually carry every axis the site declared?",
-# which is a question about behaviour. settings.CARRIES holds the measured answer
-# per composer; see the audit recorded above it. An expression whose composer is
-# unknown carries nothing and fails -- a new helper must be measured before it can
-# certify anything.
+# Gate 2 asks whether the composer an expression uses carries every axis the site
+# declared. settings.CARRIES holds the measured axes per composer. An expression
+# whose composer is unknown carries nothing and fails, so a new composer must be
+# measured and added to CARRIES before a site can rely on it.
 
 
 class Decl:
@@ -4910,11 +4774,10 @@ def parse_directive(text, line):
         axis = rest.partition("--")[0].strip().strip(",")
         return Decl("DEFECT", [a.strip() for a in axis.split(",") if a.strip()],
                     rest.partition("--")[2].strip(), line)
-    # AXES FIRST, THEN AN OPTIONAL COMPOSER, THEN AN OPTIONAL REASON.
+    # Axes first, then an optional composer, then an optional reason:
     #   # naming: arm,cadence,profile via artefact_tag -- why
-    # Splitting on "--" before the comma split is what stops a reason clause being
-    # parsed as three more axis names, which it was: audit_step declared
-    # "profile -- every daily_* artefact here is named through" as an axis.
+    # The reason is split off at "--" before the comma split, so its words are
+    # not read as axis names.
     head = body.split("--")[0].strip()
     reason = body.partition("--")[2].strip()
     composer = ""
@@ -4931,19 +4794,15 @@ def _iter_py():
         rel = p.relative_to(ROOT)
         if set(rel.parts) & NAMING_DECLARE_CHECK_SKIP_DIRS or rel.name in SELF:
             continue
-        if any(str(rel).startswith(x) for x in NAMING_DECLARE_CHECK_SKIP_PREFIX):
-            continue
         yield rel, p
 
 
 def _walk_up(lines, ln):
-    """The directive in the contiguous comment block immediately above a call.
+    """The directive in the contiguous comment block directly above line `ln`.
 
-    WALKING THE WHOLE BLOCK, not a fixed lookback. A directive that needs two
-    lines of explanation sits further from its call than a one-liner does, and a
-    fixed window silently dropped exactly those -- the longest-explained sites,
-    which are the ones most worth reading. The walk stops at the first line that
-    is neither a comment nor blank, so it can never cross into another statement.
+    Walks the whole block, so a directive with several lines of reason is found.
+    Stops at the first line that is neither a comment nor blank, so it never
+    crosses into another statement. Returns a Decl or None.
     """
     i = ln - 2                      # 0-indexed line directly above the call
     while i >= 0:
@@ -4951,10 +4810,8 @@ def _walk_up(lines, ln):
         if raw.startswith("#"):
             d = parse_directive(lines[i], i + 1)
             if d:
-                # THE REASON CONTINUES across the comment lines beneath the
-                # directive. Truncating at the first newline kept the shortest
-                # half of every explanation -- "has no" -- and dropped the part
-                # that says what goes wrong.
+                # The reason continues across the comment lines under the
+                # directive, up to the next directive or non-comment line.
                 tail_txt = []
                 j = i + 1
                 while j < len(lines) and lines[j].strip().startswith("#"):
@@ -4994,9 +4851,8 @@ def discover():
         fn_at, fn_decl = {}, {}
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                # SAME WALK AS A CALL-LEVEL DIRECTIVE. A fixed two-line lookback
-                # here dropped any def whose directive ran to more than one line,
-                # which is every def whose reason was worth writing down.
+                # Same walk as for a call-level directive, so a multi-line
+                # directive above a def is found.
                 d = _walk_up(lines, node.lineno)
                 for ln in range(node.lineno, (node.end_lineno or node.lineno) + 1):
                     fn_at.setdefault(ln, node.name)
@@ -5043,14 +4899,11 @@ def honour_probe():
 
 
 def added_lines(base):
-    """{path: {line numbers ADDED relative to `base`}}, from git diff -U0.
+    """{path: {line numbers added relative to `base`}}, from git diff -U0.
 
-    THE RATCHET EXISTS BECAUSE A BACKLOG DOES NOT BLOCK THE NEXT ENTRANT. The
-    same defect recurred here within three days of being fixed, because the fix
-    closed the instances it found and nothing stopped a new writer arriving
-    undeclared. Gate 1 over the whole repository cannot be made blocking today --
-    129 calls are undeclared. Gate 1 over the lines this change ADDED can be, and
-    that is the half that keeps the count from growing.
+    Used by --ratchet: Gate 1 applied only to added lines can block even while
+    older undeclared calls remain, so the undeclared count cannot grow.
+    Returns None if git diff fails.
     """
     import subprocess
     try:
@@ -5118,14 +4971,10 @@ def naming_declare_check():
             elif d.kind == "DEFECT":
                 defects.append((key, ln, d))
             else:
-                # GATE 2. Declared axes must be a subset of what the composer in
-                # this expression provably carries.
-                # A COMPOSER NAMED IN THE DIRECTIVE WINS over sniffing the write
-                # expression. audit_step binds `tag = artefact_tag(...)` several
-                # lines above its writes, so the expression at the write site says
-                # only `{tag}` -- textual sniffing cannot see the composer that
-                # actually built the name, and guessing from `{tag}` would credit
-                # any variable that happened to be called tag.
+                # GATE 2: declared axes must be a subset of what the composer
+                # carries. A composer named in the directive (`via`) takes
+                # precedence over the write expression, which may only show a
+                # variable such as `{tag}` built by a composer several lines up.
                 carried = (settings.carried_axes(d.composer) if d.composer
                            else settings.carried_axes(expr))
                 missing = set(d.axes) - carried
@@ -5189,10 +5038,9 @@ def naming_declare_check():
             print(f"  {key}  (lines {', '.join(map(str, lns))})")
         print()
 
-    # THE GATED SET. A site is in it as soon as ANY of its calls is declared.
-    # Undeclared calls inside such a site block; undeclared calls in a site nobody
-    # has touched yet report only. That enforces at zero from the first day
-    # instead of waiting for a backlog to clear with nothing holding the line.
+    # The gated set: sites with at least one declared call. With
+    # --gate-declared-only, undeclared calls inside such a site block; undeclared
+    # calls in a wholly undeclared site are reported only.
     declared_sites = {k for k in sites
                       if any(c[3] is not None for c in sites[k])}
     blocking_undeclared = [(k, v) for k, v in undeclared if k in declared_sites]
@@ -5252,37 +5100,28 @@ def _cli_naming_declare_check():
 # ======================================================================================
 # TOOL: tax_acceptance_check
 # ======================================================================================
-# Runs standalone; no caches, no engine, no network. Checks NAMES, not contents.
+# Runs standalone: no caches, no engine, no network. Checks names, not contents.
 #   CONDITION 1  at the default every composer emits the same string as at git
 #                HEAD (computed in a clean checkout), so nothing moved.
-#   CONDITION 2  off the default every composer moves and every declared write
-#                site honours its declaration (1 alone is passed by a no-op).
+#   CONDITION 2  off the default the tax axis moves the name and every declared
+#                write site honours its declaration (1 alone is passed by a no-op).
 #   CONDITION 3  the long-term holding boundary.
 #   CONDITION 4  the end-of-window rules against hand-worked numbers.
 
-# The probe body. Run verbatim in HEAD and in the working tree, so the two
-# answers cannot diverge through the probe rather than through the composers.
+# The probe body, run verbatim in a HEAD checkout and in the working tree, so any
+# difference comes from the composers and not from the probe.
 PROBE = r'''
 import sys, pathlib, itertools, tempfile, json
 R = pathlib.Path(sys.argv[1])
 for p in (R, R/"results", R/"nautilus"): sys.path.insert(0, str(p))
-try:
-    import portfolio as arm_reg
-except ImportError:          # a checkout from before portfolio.py (2026-11-27)
-    import arms.registry as arm_reg
-try:
-    import settings
-    cadence, profiles, naming = settings.cadence, settings.profile_axis, settings
-    tax, survivorship_axis = settings.tax, settings.survivorship_axis
-    AXIS_NS = {"settings": settings, "_dda": settings.dd_axis, "_capa": settings.capital_axis,
-               "_impa": settings.impact_axis, "_pca": settings.pcap_axis,
-               "_fxa": settings.fixed_axis, "_sta": settings.start_axis,
-               "_bsf": settings.shortfall_axis}
-except ImportError:          # a checkout from before settings.py (2026-11-27)
-    import cadence, profiles, naming, tax, survivorship_axis
-    import dd_axis, capital_axis, impact_axis, pcap_axis, fixed_axis, start_axis, buy_shortfall
-    AXIS_NS = {"_dda": dd_axis, "_capa": capital_axis, "_impa": impact_axis, "_pca": pcap_axis,
-               "_fxa": fixed_axis, "_sta": start_axis, "_bsf": buy_shortfall}
+import portfolio as arm_reg
+import settings
+cadence, profiles, naming = settings.cadence, settings.profile_axis, settings
+tax, survivorship_axis = settings.tax, settings.survivorship_axis
+AXIS_NS = {"settings": settings, "_dda": settings.dd_axis, "_capa": settings.capital_axis,
+           "_impa": settings.impact_axis, "_pca": settings.pcap_axis,
+           "_fxa": settings.fixed_axis, "_sta": settings.start_axis,
+           "_bsf": settings.shortfall_axis}
 
 D = pathlib.Path(tempfile.mkdtemp())
 for c in itertools.product(["","_r40"],["","_tradeable"],["","_tax"]):
@@ -5295,17 +5134,11 @@ out["naming.tail"] = naming.tail()
 out["naming.name"] = naming.name("stem", ".csv")
 out["selection_suffix"] = arm_reg.selection_suffix()
 
-# SFX is an INLINE expression inside a function body, not a callable, so it is
-# read out of the source and evaluated. Indentation is stripped line by line --
-# a naive slice carries the function body's indent into eval() and fails with a
-# syntax error that LOOKS like a moved name.
-if (R/"backtest_runs.py").exists():
-    src = (R/"backtest_runs.py").read_text().splitlines()
-    i0 = next(n for n, l in enumerate(src) if "THE ARM RUNNER: run_arm, run_v34" in l)
-else:                        # a checkout from before backtest_runs.py (2026-11-27)
-    src = (R/"results"/"v34_common.py").read_text().splitlines()
-    i0 = 0
-i = next(n for n, l in enumerate(src) if n >= i0 and l.strip().startswith("SFX = "))
+# SFX is an expression inside run_v34, not a callable, so the first SFX assignment
+# in backtest_runs.py is read out of the source and evaluated. Each line is
+# stripped, because the function body's indent would make eval() fail.
+src = (R/"backtest_runs.py").read_text().splitlines()
+i = next(n for n, l in enumerate(src) if l.strip().startswith("SFX = "))
 buf, depth = [], 0
 for l in src[i:]:
     buf.append(l.strip())
@@ -5318,22 +5151,16 @@ ns = {"arm_reg": arm_reg, "cadence": cadence, "profiles": profiles, "_tax": tax,
 try: out["SFX"] = eval(expr, ns)
 except Exception as e: out["SFX"] = f"EVALFAIL {type(e).__name__}: {e}"
 
-try:
-    import backtest_runs as audit_step, backtest_runs as engine_v2_final
-    import reports as make_chart, reports as mcu
-    _ci_comb = mcu._ci_combined
-except ImportError:          # a checkout from before backtest_runs.py (2026-11-27)
-    import audit_step, engine_v2_final, make_chart
-    import make_combined_universes as mcu
-    _ci_comb = mcu._ci
+import backtest_runs
+import reports
 class _U: tag = "midcap150"
-out["artefact_tag"] = audit_step.artefact_tag(_U(), "v1")
-out["_c"]   = str(engine_v2_final._c(D / "v2FINAL_equity.csv"))
-out["_ci_chart"] = str(make_chart._ci(D / "v2FINAL_equity.csv"))
-out["_ci_comb"]  = str(_ci_comb(D / "v2FINAL_equity.csv"))
-out["chart_path"] = pathlib.Path(str(make_chart.chart_path(D, "chart_midcap150_FINAL", ["v2","v1"]))).name
+out["artefact_tag"] = backtest_runs.artefact_tag(_U(), "v1")
+out["_c"]   = str(backtest_runs._c(D / "v2FINAL_equity.csv"))
+out["_ci_chart"] = str(reports._ci(D / "v2FINAL_equity.csv"))
+out["_ci_comb"]  = str(reports._ci_combined(D / "v2FINAL_equity.csv"))
+out["chart_path"] = pathlib.Path(str(reports.chart_path(D, "chart_midcap150_FINAL", ["v2","v1"]))).name
 out["combined_chart_path"] = pathlib.Path(
-    str(mcu.combined_chart_path(D, ["midcap150","nifty100"]))).name
+    str(reports.combined_chart_path(D, ["midcap150","nifty100"]))).name
 out["_c"] = pathlib.Path(out["_c"]).name
 out["_ci_chart"] = pathlib.Path(out["_ci_chart"]).name
 out["_ci_comb"]  = pathlib.Path(out["_ci_comb"]).name
@@ -5346,10 +5173,7 @@ def _run_probe(tree):
     f = Path(tempfile.mkdtemp()) / "probe.py"
     # naming: axis-free -- this is the PROBE SOURCE, written to a throwaway temp
     # directory so it can be executed inside another checkout. It is not an
-    # artefact, nothing reads it, and it is deleted with the temp dir. Declared
-    # rather than left bare because this file was itself the 112th undeclared
-    # write call when it landed -- the ratchet exists to stop exactly that, and a
-    # checker that adds a violation while enforcing the rule is the worst kind.
+    # artefact and nothing else reads it.
     f.write_text(PROBE)
     r = subprocess.run([sys.executable, str(f), str(tree)],
                        capture_output=True, text=True, cwd=str(tree))
@@ -5360,7 +5184,10 @@ def _run_probe(tree):
 
 
 def condition_1():
-    """Nothing moved at the default. Measured against a clean checkout of HEAD."""
+    """At the default no composed name differs from a clean HEAD checkout.
+
+    Returns True, False, or None when the HEAD worktree cannot be created.
+    """
     print("\n  CONDITION 1 -- at tax=off, no composed name moved")
     with tempfile.TemporaryDirectory() as td:
         head = Path(td) / "head"
@@ -5392,7 +5219,7 @@ def condition_1():
 
 
 def condition_2():
-    """Something is actually there. The axis moves, and declarations honour it."""
+    """Off the default the tax axis moves the name, and declarations honour it."""
     print("\n  CONDITION 2 -- off the default, the axis is real and declared")
     sys.path.insert(0, str(ROOT))
     from settings import tax, cadence
@@ -5409,16 +5236,15 @@ def condition_2():
     print(f"    tail at default {base!r} -> at tax=on {on!r}   "
           f"{'PASS' if ok_axis else 'FAIL'}")
 
-    # tax must follow the first three, and any later axis must be appended after
-    # it, or every existing non-default artefact is renamed.
+    # AXES order is part of every suffixed name: tax is fourth and later axes are
+    # appended, so existing non-default artefacts keep their names.
     ok_last = settings.AXES[:4] == ("arm", "cadence", "profile", "tax")
     print(f"    tax is fourth, later axes appended after it      "
           f"{'PASS' if ok_last else 'FAIL -- appending is what keeps _r40/_tradeable in place'}")
 
-    # No entry may credit an axis by live reference to AXES.
-    # CODE ONLY. The prose above CARRIES quotes the construct it replaced, so a
-    # bare substring search over the whole file matches the explanation and
-    # reports the defect it is explaining. Comments and docstrings are stripped.
+    # No CARRIES entry may credit axes by live reference to AXES, or a new axis
+    # would be credited unmeasured. Comments and strings are stripped first,
+    # since prose in settings.py may quote the construct.
     import io, tokenize
     src = (ROOT / "settings.py").read_text()
     code = []
@@ -5436,23 +5262,15 @@ def condition_2():
     print(f"    every composer measured for tax                  "
           f"{'PASS' if ok_meas else 'FAIL ' + str(unmeasured)}")
 
-    # THE FROZEN ENGINE MUST STAY OFF THIS AXIS, AND THIS IS HOW IT IS ENFORCED.
-    #
-    # The phase-1 design said run.py should refuse --tax on for the two retired
-    # universes, taken from settings.cadence's docstring, which records exactly such a
-    # refusal for the cadence axis. There is no selection left to refuse.
-    #
-    # What the design was actually protecting is still real -- results/
-    # the engine_core section is the frozen engine behind the hash-pinned artefacts and
-    # must not grow a tax path. So the refusal is replaced by an assertion on the
-    # file itself, which is stronger: it cannot be satisfied by a selection that
-    # nobody makes, and it fires on the edit rather than on the run.
+    # The engine_core section of checks.py is the frozen validation engine and
+    # must not grow a tax path. The assertion reads its source text, so it fails
+    # on the edit, not on a run.
     _src = (ROOT / "checks.py").read_text()
     _a = _src.index("\n# TOOL: engine_core\n") + 1   # the section header
     eng = _src[_a:_src.index("\n# ======", _src.index("\n", _a) + 100)]
     eng_clean = not any(t in eng for t in ("import tax", "tax_util", "tax_enabled",
                                            "Ledger", "CGT_REGIME"))
-    print(f"    engine_core.py carries no tax path                "
+    print(f"    engine_core section carries no tax path           "
           f"{'PASS' if eng_clean else 'FAIL -- the frozen engine must stay off this axis'}")
 
     # The declaration gate must exercise tax, and no declared site may break.
@@ -5472,21 +5290,20 @@ def condition_2():
 def condition_3():
     """The long-term holding boundary, asserted on synthetic lots.
 
-    364 -> short, 365 -> long, 366 -> long. Real long lots exist, but they sit
-    far from the boundary and would pass under `>` or `>= 380` just as well; only
-    lots placed on the boundary pin where the long branch begins.
+    A lot is long when held more than 12 calendar months. Real long lots sit far
+    from the boundary and would pass under a wrong rule, so only lots placed on
+    the boundary pin where the long branch begins.
     """
     import pandas as pd
     sys.path.insert(0, str(ROOT / "results"))
     import costs
 
-    # The rationale above is kept as the record; the fixtures below are the new
-    # boundary, each one day either side of buy date + 12 months, and a leap-year
-    # lot the old day count got wrong.
+    # Lots on and one day either side of buy date + 12 months, including a
+    # leap-year case where a 365-day count would wrongly say long.
     cases = (
         ("2023-01-31", "2024-01-31", False),   # exactly 12 months: not MORE than
         ("2023-01-31", "2024-02-01", True),    # one day past
-        ("2023-03-01", "2024-02-29", False),   # 365 days, under 12 months (long by the old rule)
+        ("2023-03-01", "2024-02-29", False),   # 365 days, under 12 months
         ("2023-03-01", "2024-03-01", False),   # 366 days, exactly 12 months
         ("2023-03-01", "2024-03-02", True),
     )
@@ -5516,16 +5333,15 @@ def condition_3():
 
 
 def condition_4():
-    """  4a  the last, partial financial year is SETTLED on the final session, after
-          its fills, on realised gains, with the document's netting and the full
-          annual exemption; an earlier year is still assessed under section 3(9)
-      4b  the investable buy & hold: the headline sells nothing, so it pays no
-          tax and no sell charge; "sold on the last day" pays the strategy's own
-          sell charge (calc_tc) and long-term tax on the realised gain
-      4c  the strategy: the headline keeps its holdings at the end; end_sale=True
-          ends with none, and its tax is exactly tax_for_fy over what it realised
+    """End-of-window rules against hand-worked numbers, on synthetic data.
 
-    Synthetic data only: no caches, no panel, no network.
+    4a  the last, partial financial year is settled on the final session, after
+        its fills, on realised gains with netting and the full annual exemption;
+        an earlier year is assessed under section 3(9)
+    4b  buy & hold: the headline sells nothing, so pays no tax and no sell
+        charge; the last-day sale pays calc_tc and long-term tax on the gain
+    4c  the strategy: the headline keeps its holdings at the end; end_sale=True
+        ends with none, and its tax equals tax_for_fy over what it realised
     """
     import numpy as np
     import pandas as pd
@@ -5590,9 +5406,8 @@ def condition_4():
     # half, sells at 149.78, and 180 x 0.9985 at 179.73.
     buy_px = {"X": 100.15, "Y": 200.30}
     sell_px = {"X": 149.78, "Y": 179.73}
-    # The construction's own rule: equal rupees per name, a name skipped when
-    # the cash left cannot pay for it and its charge. Here X's buy charge leaves
-    # too little for Y, so only X is held -- the hand calculation follows suit.
+    # Equal rupees per name, a name skipped when the cash left cannot pay for it
+    # and its charge. X's buy charge leaves too little for Y, so only X is held.
     for sym in ("X", "Y"):
         pr = buy_px[sym]
         q = int((TE.START_CAPITAL / 2) // pr)
@@ -5668,8 +5483,8 @@ def tax_acceptance_check():
 
     print("\n  NOT COVERED BY THIS CHECK, AND NOT IMPLIED:")
     print("    - file CONTENTS. This checks names only.")
-    print("    - the retired-universe manifest's 171 hashes: not checked (the "
-          "manifest was deleted from the tree on 2026-09-24).")
+    print("    - artefact hashes: not "
+          "checked.")
 
     ok = (c1 is not False) and c2 and c3 and c4
     print("\n" + "=" * 78)
@@ -5689,9 +5504,9 @@ def _cli_tax_acceptance_check():
 # ======================================================================================
 #     python checks.py test_survivorship
 #
-# Point-in-time membership tests, plain Python with pandas and numpy. Each test is
-# a way the module could silently produce a wrong backtest. The key property:
-# static mode must be a byte-identical no-op (test_static_mode_is_noop).
+# Point-in-time membership tests for market_data, on synthetic fixtures. Each test
+# covers a way the module could produce a wrong backtest without failing. The key
+# property: static mode is a byte-identical no-op (test_static_mode_is_noop).
 
 def section(title):
     print(f"\n--- {title} " + "-" * max(0, 62 - len(title)))
@@ -5753,7 +5568,7 @@ def test_valid_file_passes():
 
 
 def test_missing_anchor_is_error():
-    """The exact failure of the real broken file: an index history with no Reliance."""
+    """An index history with no RELIANCE is rejected, and the error names it."""
     base = [a for a in ANCHORS if a != "RELIANCE"] + ["LT", "WIPRO"]
     p = write_csv("no_reliance.csv", [
         {"effective_date": "2019-03-29", "symbols": ",".join(base),
@@ -5765,7 +5580,7 @@ def test_missing_anchor_is_error():
 
 
 def test_bond_ticker_is_error():
-    """722HPCL29 is a debenture and appeared in the real broken file."""
+    """722HPCL29 is a debenture and must be rejected."""
     p = write_csv("bond.csv", [
         {"effective_date": "2019-03-29",
          "symbols": ",".join(ANCHORS + ["722HPCL29"]),
@@ -6103,13 +5918,10 @@ def test_iso_and_dayfirst_both_parse():
 
 
 def test_searchsorted_works_across_pandas_versions():
-    """Regression: np.searchsorted against a LIST of Timestamps raises
-    "'<' not supported between instances of 'Timestamp' and 'int'" on some
-    pandas/numpy combinations and silently works on others. This suite passed on
-    pandas 3.0.2 and failed five tests on an older build. Membership now compares
-    against a datetime64 array, so the behaviour is environment-independent.
+    """Every array-valued lookup works for each kind of date container.
 
-    Exercises every array-valued lookup path with a variety of date containers."""
+    np.searchsorted against a list of Timestamps raises on some pandas/numpy
+    combinations, so membership compares against a datetime64 array."""
     m = market_data.load(valid_file())
     containers = [
         pd.DatetimeIndex(["2019-06-01", "2019-10-01"]),
@@ -6141,11 +5953,7 @@ def test_dates_are_sorted_regardless_of_file_order():
 
 
 # ---------------------------------------------------------------------------
-# 8. golden test -- the real broken file
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# gate: one synthetic fixture per error class
+# 8. gate: one synthetic fixture per error class
 #
 # Each fixture is built in-process and exercises one failure mode, so a failure
 # names the defect and no test depends on whatever file sits at a path.
@@ -6193,9 +6001,8 @@ def test_gate_inconsistent_transitions():
 def test_gate_cumulative_list():
     """Each row a superset of the last, growing from ~100 to ~800 names.
 
-    This is the defect in the second real file: the generating script adds
-    inclusions without ever removing exclusions, so the 'membership' becomes a
-    running total of everyone who was ever in the index."""
+    A file built by adding inclusions without removing exclusions becomes a
+    running total of every name ever in the index."""
     cur = ANCHORS + [f"EQ{i:03d}" for i in range(93)]
     rows, start = [], len(cur)
     for i in range(20):
@@ -6225,14 +6032,13 @@ def test_gate_exclusion_not_removed():
         f"exclusion-not-removed error did not fire: {r.errors}"
 
 
-# --- the two false positives that the cumulative check used to produce --------
+# --- legitimate histories the cumulative and exclusion checks must accept -----
 
 def test_cumulative_does_not_fire_on_stable_history():
     """A membership that barely changes is not a running total.
 
-    Consecutive rows are IDENTICAL here, and a set is a superset of itself. The
-    first version of the check counted that as evidence of accumulation and
-    reported a file growing 'from 100 to 100 names' as cumulative."""
+    Consecutive rows are often identical, and a set is a superset of itself, so
+    a superset alone is not evidence of accumulation."""
     cur = ANCHORS + [f"EQ{i:03d}" for i in range(93)]
     rows = []
     for i in range(12):
@@ -6249,9 +6055,8 @@ def test_cumulative_does_not_fire_on_stable_history():
 def test_cumulative_does_not_fire_on_genuine_index_expansion():
     """A real Nifty 50 -> Nifty 100 style widening must not read as accumulation.
 
-    Every transition is a non-strict superset, which is why the first version of
-    the check fired at 11 of 11. The distinguishing facts are that the growth
-    happens in ONE step rather than being sustained across reconstitutions."""
+    Every transition is a non-strict superset, but the growth happens in one
+    step rather than being sustained across reconstitutions."""
     nifty50 = ANCHORS + [f"EQ{i:03d}" for i in range(43)]
     nifty100 = nifty50 + [f"EX{i:03d}" for i in range(50)]
     rows = [{"effective_date": f"{2010+i}-03-31",
@@ -6264,7 +6069,7 @@ def test_cumulative_does_not_fire_on_genuine_index_expansion():
 
 
 def test_exclusion_check_allows_same_date_removal_and_readd():
-    """A name in BOTH inclusions and exclusions on one date is not a defect."""
+    """A name in both inclusions and exclusions on one date is not a defect."""
     r1 = ANCHORS + ["LT", "WIPRO"]
     p = write_csv("readd.csv", [
         {"effective_date": "2019-03-29", "symbols": ",".join(r1),
@@ -6281,9 +6086,8 @@ def test_exclusion_check_allows_same_date_removal_and_readd():
 def test_routine_inclusion_exclusion_collision_is_an_error():
     """One same-date remove-and-re-add is plausible; dozens are a merge bug.
 
-    This is what the second real file does: 45 of its 114 exclusion entries name a
-    symbol the same row also lists as an inclusion. Guarding the unremoved-exclusion
-    check against that case is correct, but it must not make the symptom invisible."""
+    The unremoved-exclusion check allows a same-date re-add, but routine
+    collisions must still be reported as an error."""
     r1 = ANCHORS + ["LT", "WIPRO", "MARUTI", "TITAN"]
     rows = [{"effective_date": "2019-03-29", "symbols": ",".join(r1),
              "inclusions": "", "exclusions": ""}]
@@ -6301,8 +6105,8 @@ def test_routine_inclusion_exclusion_collision_is_an_error():
 def test_digit_leading_equities_are_not_rejected():
     """Real NSE equities that begin with digits must pass.
 
-    The first version of _looks_non_equity rejected anything starting with a
-    digit, which is wrong: these are all ordinary listed equities."""
+    These are all ordinary listed equities, so a leading digit alone must not
+    mark a symbol as non-equity."""
     for sym in ("3MINDIA", "8KMILES", "5PAISA", "63MOONS", "20MICRONS",
                 "21STCENMGM", "3IINFOLTD", "360ONE", "3PLAND"):
         assert not market_data._looks_non_equity(sym), f"{sym} is a real NSE equity"
@@ -6323,7 +6127,7 @@ def test_ordinary_equities_are_not_rejected():
 
 
 # ---------------------------------------------------------------------------
-# main
+# 9. pit helpers: first list, renames, buy & hold basket, residual count
 # ---------------------------------------------------------------------------
 
 def test_pit_keeps_first_list_before_first_row():
@@ -6405,17 +6209,11 @@ def test_survivorship():
 def _test_survivorship_setup():
     """Read the command line and set up the module state this tool's functions read."""
     global _PASS, _FAIL, TMP, ANCHORS, TESTS
-    # ---------------------------------------------------------------------------
-    # tiny test harness
-    # ---------------------------------------------------------------------------
-
+    # Harness state.
     _PASS, _FAIL = [], []
 
 
-    # ---------------------------------------------------------------------------
-    # fixtures
-    # ---------------------------------------------------------------------------
-
+    # Fixtures.
     TMP = Path(tempfile.mkdtemp(prefix="surv_test_"))
 
     ANCHORS = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "ICICIBANK", "ITC", "SBIN"]
@@ -6474,8 +6272,8 @@ def _test_survivorship_setup():
         ("dates: sorted regardless of file order", test_dates_are_sorted_regardless_of_file_order),
         ("dates: searchsorted works across pandas versions", test_searchsorted_works_across_pandas_versions),
 
-        # One synthetic fixture per error class. No test in this suite reads a file it
-        # did not create -- see the note above test_gate_missing_anchor.
+        # One synthetic fixture per error class. No test reads a file it did not
+        # create.
         ("gate: missing anchor", test_gate_missing_anchor),
         ("gate: non-equity ticker", test_gate_non_equity_ticker),
         ("gate: inconsistent transitions", test_gate_inconsistent_transitions),
@@ -6506,7 +6304,7 @@ def _cli_test_survivorship():
 # ======================================================================================
 # TOOL: engine_core
 # ======================================================================================
-# The validation engine (checks.backtest): sizes new buys from leftover cash and
+# The validation engine (backtest below): sizes new buys from leftover cash and
 # caps buys at TOP_N - held. Used for seed and sub-period validation only; its
 # CAGR is not a reported figure (backtest_runs.py and portfolio.backtest_exposure
 # produce those). Its suite: baseline control, seed robustness, sub-period split,
@@ -6514,17 +6312,15 @@ def _cli_test_survivorship():
 
 warnings.filterwarnings("ignore")
 
-# NOTE that checks.py validate_sizing imports TOP_N from HERE while running on
-# the live universes -- the two definitions agree at 8 and nothing enforces
-# it.
+# validate_sizing uses ENGINE_CORE_TOP_N as its target on the live universes. It
+# equals settings.TOP_N (8); nothing enforces that.
 ENGINE_CORE_REBAL, ENGINE_CORE_TOP_N, ENGINE_CORE_BUFFER, ENGINE_CORE_VOL_WIN = 20, 8, 16, 60
 
-# Status label for a checklist row that is RECORDED, not computed. It exists so
-# that no row can quietly go back to asserting a verdict this run did not reach.
+# Status label for a checklist row whose verdict is recorded, not computed by
+# this run.
 NOT_CHECKED = "NOT CHECKED BY THIS RUN"
-# Value unchanged at 0.0015. THE DEFAULT, defined once in
-# settings.capital_axis. A run's capital is capital_axis.selected(); this
-# name stays for callers that want the default.
+# The default capital, defined in settings.capital_axis. A run's capital is
+# capital_axis.selected().
 ENGINE_CORE_START_CAPITAL = capital_axis.DEFAULT
 ENGINE_CORE_M = settings.METRICS_DIR
 
@@ -6550,7 +6346,7 @@ def backtest(px, op, sc, dates, pc, top_n=ENGINE_CORE_TOP_N, buffer_rank=ENGINE_
                     tl.append({"Date": dt.date(), "Symbol": s, "Action": "SELL",
                                "Price": round(p, 2), "Shares": q, "TC_Rs": round(tc, 2)})
                     del shares[s]
-            slots = top_n - len(shares)          # <-- the cap that v6 lost
+            slots = top_n - len(shares)          # buys capped at TOP_N - held
             cands = [s for s in top if s not in shares][:slots]
             if slots > 0 and cands:
                 w = {s: weights.get(s, 1.0) for s in cands}
@@ -6575,7 +6371,7 @@ def backtest(px, op, sc, dates, pc, top_n=ENGINE_CORE_TOP_N, buffer_rank=ENGINE_
         if i % rebal == 0 and i < len(dates) - 1:
             s_ = sc.loc[dt].dropna()
             s_ = s_[[k for k in s_.index if not np.isnan(prices.get(k, np.nan))]]
-            # TOUCH POINT 2 -- only names in the index on this date may be ranked.
+            # Point-in-time: only names in the index on this date may be ranked.
             if market_data.is_pit() and market_data.MEMBERSHIP is not None:
                 _members = market_data.MEMBERSHIP.members_on(dt)
                 s_ = s_[[k for k in s_.index if k in _members]]
@@ -6583,10 +6379,10 @@ def backtest(px, op, sc, dates, pc, top_n=ENGINE_CORE_TOP_N, buffer_rank=ENGINE_
                 rk = s_.sort_values(ascending=False)
                 top = list(rk.index[:top_n])
                 keep = set(rk.index[:buffer_rank])
-                # TOUCH POINT 3 -- a name that has left the index is sold on the next
-                # trading day whatever its rank. The sell set is `held - keep`, so
-                # dropping the forced exits out of `keep` is the union the note asks
-                # for. Empty unless mode is pit AND exit policy is forced.
+                # A name that has left the index is sold on the next trading day
+                # whatever its rank: the sell set is `held - keep`, so forced exits
+                # are removed from `keep`. Empty unless mode is pit and the exit
+                # policy is forced.
                 if market_data.is_pit() and market_data.MEMBERSHIP is not None:
                     keep -= market_data.MEMBERSHIP.forced_exits(set(shares.keys()), dt)
                 if sizing == "invvol":
@@ -6622,15 +6418,13 @@ def backtest(px, op, sc, dates, pc, top_n=ENGINE_CORE_TOP_N, buffer_rank=ENGINE_
 warnings.filterwarnings("ignore")
 sys.dont_write_bytecode = True
 
-# The same three alternate seed sets engine_core's T2 uses, so T2 is a like-for-like
-# comparison rather than a differently-seeded one.
+# The same seed sets as validate_sizing's T2, so the two T2s are like-for-like.
 VALIDATE_ENGINE_SEED_SETS = [[5, 55, 555], [13, 26, 39], [101, 202, 303]]
 VALIDATE_ENGINE_VOL_WINDOWS = [40, 60, 90, 120]
 VALIDATE_ENGINE_HALVES = [("2019-2022", 2019, 2022), ("2023-2026", 2023, 2026)]
-TRADE_BAND = (400, 1400)          # the band engine_core's T1 used; carried over as-is
+TRADE_BAND = (400, 1400)          # validate_sizing's T1 band, not recalibrated
 
-# Nothing here names a universe. The T2 seed caches are keyed by tag
-# under /tmp.
+# T2 seed caches live under /tmp, keyed by universe tag.
 def _seed_cache(tag):
     return lambda si, k: Path(f"/tmp/V2VAL_{tag}_seed{si}_{k}.csv")
 
@@ -6659,12 +6453,13 @@ def pivot(p):
 
 
 def validate_engine_arm(px, op, sc, dates, pc, mom20, sizing, audit=None):
-    """One always-invested arm. mode="none" matches checks.backtest, which has
-    no exposure concept, so the sizing contrast is the only thing being measured."""
-    # RESEARCH-ONLY, DECLARED. This caller passes no vol20, so it could not
-    # apply a participation cap even if one were selected; research_only()
-    # makes that a statement rather than an accident, and STOPS the run if
-    # --profile ever reaches here. See costs.research_only.
+    """One always-invested arm.
+
+    mode="none" matches checks.backtest, which has no exposure concept, so sizing
+    is the only difference measured.
+    """
+    # Research-only: no vol20 is passed, so no participation cap can apply.
+    # costs.research_only stops the run if --profile selects another profile.
     return backtest_exposure(px, op, sc, dates, pc, mom20, drawdown_stop=None, mode="none", sizing=sizing, audit=audit, participation_cap=costs.research_only(__name__))
 
 
@@ -6677,18 +6472,11 @@ def mean_book(audit):
 def validate_engine_sharpe_exact(eq):
     """Annualised Sharpe at full precision.
 
-    EVERY VERDICT IN THIS FILE IS DECIDED ON THIS, NOT ON metrics()["Sharpe"].
-    metrics() rounds to 2dp for display. Comparing rounded values makes a verdict
-    depend on which side of a decimal a number falls: on a retired universe, T4's vol_win=60 arm
-    scores 1.242330 against an equal-rupee reference of 1.240205 -- it BEATS the
-    reference by +0.002125, but both round to 1.24 and a rounded ">" therefore
-    reports FAIL. engine_core's suite compares rounded values too; it never bit there
-    only because its margins happened to be wider. The rounded figures are still
-    written to the CSVs for readability, alongside the exact ones.
-
-    A MARGIN IS REPORTED WITH EVERY VERDICT. No Sharpe noise threshold has been
-    measured here, so none is invented -- the margin is printed and the reader judges
-    it.
+    Every verdict in this tool is decided on this, not on metrics()["Sharpe"],
+    which rounds to 2dp: an arm 0.002 above the reference rounds to the same value
+    and a rounded ">" reports FAIL. The rounded figures are written to the CSVs
+    beside the exact ones. No Sharpe noise threshold has been measured, so none
+    is applied; the margin is printed with every verdict.
     """
     r = eq.pct_change().dropna()
     return float(r.mean() / r.std() * np.sqrt(252)) if r.std() > 0 else 0.0
@@ -6698,7 +6486,7 @@ def validate_engine_run_universe(tag, cfg, W, fast=False):
     W("=" * 104)
     W(f" VALIDATION SUITE vs THE SHIPPING ENGINE -- {cfg['label']}")
     W("=" * 104)
-    W(f"  engine      test_exposure.backtest_exposure "
+    W(f"  engine      portfolio.backtest_exposure "
       f"(buys sized at the decision close)")
     W(f"  contrast    inverse-vol vs equal-rupee, mode=\"none\" (100% invested)")
     W(f"  TOP_N={TOP_N}  BUFFER={BUFFER}  purge_mode=\"{cfg['purge_mode']}\"")
@@ -6706,10 +6494,8 @@ def validate_engine_run_universe(tag, cfg, W, fast=False):
     src = model.require_cache(cfg["perm"], what=f"{tag} score panel")
     p = read_table(src, parse_dates=["date"])
     px, op, sc = pivot(p)
-    # THE WINDOW IS config's, NOT A YEAR SLICE. This file validates the SHIPPING engine,
-    # so it measured six trading days that do not ship. Same defect checks.py
-    # validate_sizing's T3 records and the engine_core section still has. y_end is kept as
-    # a per-universe upper bound and still applies.
+    # The window is settings.BT_START_DATE..BT_END_DATE, not a year slice, so no
+    # day outside the shipped window is measured. y_end is a per-universe upper bound.
     bd = px.index[(px.index >= settings.BT_START_DATE)
                   & (px.index <= settings.BT_END_DATE)
                   & (px.index.year <= cfg["y_end"])]
@@ -6726,14 +6512,8 @@ def validate_engine_run_universe(tag, cfg, W, fast=False):
     W(f"      within 0.2 of TOP_N, which tested for its slot cap. The shipping engine")
     W(f"      has no cap, so its book floats in [TOP_N, BUFFER] = [{TOP_N}, {BUFFER}] by")
     W("      design. A book pinned at TOP_N would mean the buffer had stopped working.")
-    # NO AUDIT ON THE EQUAL ARM. backtest_exposure(sizing="equal", audit=<dict>)
-    # raises UnboundLocalError: `v` (the vol series) is bound only in the non-equal
-    # branch at portfolio.py, but the audit's ranking block reads v.get(...)
-    # at :231 unconditionally. That defect is PRE-EXISTING -- it is in git HEAD and is
-    # not introduced by the valuation fix -- and it is reported rather than patched
-    # here, because repairing the shipping engine is not this file's job. Only the
-    # inverse-vol arm's book size is needed for T1, so the equal arm runs unaudited
-    # and the bug is simply not triggered.
+    # Only the inverse-vol arm is audited: T1 needs its book size and nothing
+    # from the equal arm.
     a_iv = {k: [] for k in ("holdings", "summary", "trades", "ranking",
                             "decisions", "skipped")}
     eq_e, tc_e, n_e, _ = validate_engine_arm(px, op, sc, bd, pc, mom20, "equal")
@@ -6765,9 +6545,8 @@ def validate_engine_run_universe(tag, cfg, W, fast=False):
         raw = read_table(raw_src, parse_dates=["date"])
         t2_rows = []
         for si, seeds in enumerate(VALIDATE_ENGINE_SEED_SETS):
-            # KEYED ON CODE, PANEL CONTENT, TAG, SEEDS AND PURGE MODE. purge_mode
-            # is in the key because it is per-universe here and two universes
-            # differing only by it must not share a cache entry.
+            # Keyed on code, panel content, tag, seeds and purge_mode. purge_mode is
+            # per-universe, so two universes differing only by it must not share an entry.
             key = seed_cache_key(
                 code_files=[ROOT / "checks.py",
                             ROOT / "backtest_runs.py",
@@ -6814,8 +6593,8 @@ def validate_engine_run_universe(tag, cfg, W, fast=False):
     W("\n  T3. SUB-PERIOD SPLIT -- does it work in BOTH halves independently?")
     t3_rows = []
     for hname, y0, y1 in VALIDATE_ENGINE_HALVES:
-        # INTERSECTED WITH THE BACKTEST WINDOW, so the two halves cover exactly
-        # the period the full run covers and no more.
+        # Intersected with the backtest window, so the halves cover exactly the
+        # period the full run covers.
         hd = px.index[(px.index.year >= y0) & (px.index.year <= y1)
                       & (px.index >= settings.BT_START_DATE)
                       & (px.index <= settings.BT_END_DATE)]
@@ -6883,9 +6662,8 @@ def validate_engine_run_universe(tag, cfg, W, fast=False):
 
 def validate_engine():
     fast = "--fast" in sys.argv
-    # THE DEFAULT IS registry.CERTIFIED, in registry order (midcap150, nifty100),
-    # which is the order this report has always been written in. An unknown tag,
-    # including a retired short tag, exits 2 with the list of valid universes.
+    # Default: settings.CERTIFIED, in registry order. An unknown tag exits 2 with
+    # the list of valid universes.
     from settings import CERTIFIED, argv_universes, check_tags
     unis = check_tags(argv_universes(sys.argv), VALIDATE_ENGINE_UNIVERSES) \
         or [t for t in VALIDATE_ENGINE_UNIVERSES if t in CERTIFIED]
@@ -6913,8 +6691,8 @@ def validate_engine():
     L.append("=" * 104)
     L.append(" COMBINED VERDICT -- the shipping engine against the four tests")
     L.append("=" * 104)
-    L.append("  Every verdict below is on test_exposure.backtest_exposure. engine_core's")
-    L.append("  own FINAL_val_*.csv are untouched and still describe engine_core.backtest.")
+    L.append("  Every verdict below is on portfolio.backtest_exposure, not on")
+    L.append("  engine_core.backtest.")
     L.append("")
     names = sorted({k for r in results.values() for k in r})
     L.append(f"  {'test':<42s}" + "".join(f"{u:>12s}" for u in unis))
@@ -6934,20 +6712,12 @@ def validate_engine():
     L.append("")
     live = [u for u in unis if VALIDATE_ENGINE_UNIVERSES[u]["live"]]
     if live:
-        L.append("  THE LIVE UNIVERSES ARE THE ONES THAT DESCRIBE WHAT SHIPS:")
+        L.append("  The live universes are the ones that describe what ships:")
         for u in live:
             c = {k: v for k, v in results[u].items() if v is not None}
             L.append(f"    {u:<6s} {sum(1 for v in c.values() if v)} of {len(c)} passed")
-    # Nothing above this point changed: the same tests run on the same panels
-    # and every number in the report is the one this file already produced. What
-    # was missing was a way for a runner to see the result -- this exited 0
-    # while printing "midcap150 1 of 4 passed", so checks.py could not have
-    # caught it even if it had called this script.
-    #
-    # THE PASS CONDITION IS THE ONE THIS FILE ALREADY STATES: every test that ran
-    # must pass, on every LIVE universe. A skipped test is not counted as passed;
-    # it is counted as skipped, and a run with nothing to assert fails rather than
-    # passing vacuously.
+    # Pass: every test that ran passes on every live universe. A skipped test is
+    # counted as skipped, not passed, and a run that asserted nothing fails.
     failed = {u: sorted(k for k, v in results[u].items() if v is False)
               for u in live}
     n_bad = sum(len(v) for v in failed.values())
@@ -6991,8 +6761,7 @@ def _cli_validate_engine():
 
 sys.dont_write_bytecode = True
 warnings.filterwarnings("ignore")
-# The label is u.name, the "Nifty 100"/"MidCap150" spelling this file has always written
-# into its committed artefacts.
+# The label is u.name ("Nifty 100", "MidCap150"), as printed in the report.
 VALIDATE_SIZING_UNIVERSES = {
     u.tag: {"score_perm": u.score_cache,
             "raw_perm": u.raw_cache,
@@ -7000,18 +6769,16 @@ VALIDATE_SIZING_UNIVERSES = {
     for u in certified()
 }
 
-# Verbatim from the engine_core section. Not tuned, not reordered.
+# The same seed sets as validate_engine's T2. Not tuned.
 VALIDATE_SIZING_SEED_SETS = [[5, 55, 555], [13, 26, 39], [101, 202, 303]]
 VALIDATE_SIZING_HALVES = [("2019-2022", 2019, 2022), ("2023-2026", 2023, 2026)]
 VALIDATE_SIZING_VOL_WINDOWS = [40, 60, 90, 120]
-TRADE_LO, TRADE_HI = 400, 1400      # as in the engine_core section, unchanged
+TRADE_LO, TRADE_HI = 400, 1400      # same band as validate_engine's TRADE_BAND
 
 
-# THE T2 CACHE KEY LIVES IN model.py, shared with validate_engine's T2,
-# which had the identical defect. See that file for what goes into the key and
-# why there is no override flag. What this file contributes is its own source --
-# it chooses SEED_SETS and the columns written to the cache -- plus the universe
-# tag and the seed values of the set being fit.
+# The key is model.seed_cache_key, shared with validate_engine's T2. This tool
+# adds its own source (it chooses the seed sets and the cached columns), the
+# universe tag and the seeds of the set being fit.
 def _t2_cache_key(u, seeds, raw_path):
     return seed_cache_key(
         code_files=[ROOT / "checks.py",
@@ -7039,7 +6806,7 @@ def validate_sizing_universe_from_argv():
     picked = check_tags(argv_universes(sys.argv), VALIDATE_SIZING_UNIVERSES)
     if picked:
         return picked[-1]
-    print(f"usage: validate_sizing.py --universe=<{'|'.join(VALIDATE_SIZING_UNIVERSES)}> [--run]")
+    print(f"usage: python checks.py validate_sizing --universe=<{'|'.join(VALIDATE_SIZING_UNIVERSES)}> [--run]")
     print("  no default -- the universe must be named explicitly.")
     sys.exit(2)
 
@@ -7053,8 +6820,8 @@ def validate_sizing():
     print(f" SIZING VALIDATION -- is inverse-vol real, or cherry-picked?   "
           f"[{U['label']} / {u}]")
     print("=" * 110)
-    print("  The four tests below are the engine_core section's, unchanged. Only the panel")
-    print("  paths differ. The engine_core section is not modified by this gate.")
+    print("  The four tests below are the engine_core suite on checks.backtest. Only the")
+    print("  panel paths differ.")
 
     score_path = model.require_cache(U["score_perm"],
                                       what=f"{U['label']} score panel")
@@ -7093,8 +6860,8 @@ def validate_sizing():
         print(f"   T2 REFITS the model: {n_months} months x 3 seeds x "
               f"{len(VALIDATE_SIZING_SEED_SETS)} sets = {n_months*3*len(VALIDATE_SIZING_SEED_SETS):,} LightGBM fits")
         print(f"   measured on nifty100 at 3.57 s/month   : ~22.7 min")
-        print(f"   seed sets run SEQUENTIALLY (3 procs of 10 cores), matching")
-        print(f"   engine_core.py -- comparability over speed")
+        print(f"   seed sets run sequentially (3 procs of 10 cores), matching")
+        print(f"   the engine_core suite -- comparability over speed")
         print("\n   Stopping here. Re-run with --run to execute the suite.")
         return
 
@@ -7114,7 +6881,7 @@ def validate_sizing():
     inside = TRADE_LO <= m1["Trades"] <= TRADE_HI
     print(f"      trade count {int(m1['Trades'])} is "
           f"{'INSIDE' if inside else 'OUTSIDE'} the {TRADE_LO}-{TRADE_HI} range "
-          f"(range unchanged from the retired universe, which produced 706)")
+          f"(a structural range for an 8-name book)")
     print(f"      (CAGR varies +/-0.5% per retrain -- not checked; structure is)")
     print(f"      -> {'PASS' if ok1 else 'FAIL -- slot-cap or buffer logic broken'}")
     passed["T1 baseline control"] = ok1
@@ -7195,10 +6962,8 @@ def validate_sizing():
               f"MaxDD {mi['MaxDD%']:>7.2f}%  margin vs equal-rupee "
               f"{validate_sizing_sharpe_exact(e_i)-validate_sizing_sharpe_exact(eq_eq):+.6f}")
     t4 = pd.DataFrame(t4_rows)
-    # THE REFERENCE IS THE EXACT SHARPE OF THE SAME equal-rupee CURVE T1 REPORTS,
-    # not comp's rounded column. Comparing a rounded arm against a rounded
-    # reference is what made vol_win=60 and 120 read as failures on nifty100 at
-    # +0.000122 and +0.007148.
+    # The reference is the exact Sharpe of the equal-rupee curve T1 reports, not
+    # comp's rounded column: rounded values can read a positive margin as a failure.
     eq_sh_exact = validate_sizing_sharpe_exact(eq_eq)
     ok4 = bool((t4["Sharpe_exact"] > eq_sh_exact).all())
     print(f"      -> all four beat equal-rupee ({eq_sh_exact:.6f} exact)? "
@@ -7206,15 +6971,10 @@ def validate_sizing():
           f"   (smallest margin {(t4['Sharpe_exact']-eq_sh_exact).min():+.6f} Sharpe)")
     passed["T4 param sensitivity"] = ok4
 
-    # ------------------------------------------------- SUB-PERIOD TABLE (added)
-    # ADDED TABLE, NOT A CHANGE TO THE SUITE. The four tests above and their
-    # pass/fail criteria are untouched; nothing below feeds back into `passed`.
-    #
-    # It uses the same HALVES constant and the same window intersection as T3, so
-    # the late half ends on settings.BT_END_DATE rather than on the last day of the price
-    # panel. Every arm the script already runs appears, plus equal-weight buy &
-    # hold of the same universe as a constant reference line carrying the same
-    # columns.
+    # ------------------------------------------------------------ sub-periods
+    # Reported, not graded: nothing here feeds `passed`. Same halves and window
+    # intersection as T3, so the late half ends on settings.BT_END_DATE. Both arms
+    # appear, with equal-weight buy & hold of the universe as the reference line.
     print("\n" + "=" * 110)
     print("[3] SUB-PERIODS -- reported, not graded")
     print("=" * 110)
@@ -7250,11 +7010,7 @@ def validate_sizing():
     if n_ok < len(passed):
         print("    SOME FAILED -- read the failures before trusting the result.")
     print(f"\n  runtime: {(time.perf_counter()-t_start)/60:.1f} min")
-    # No test, threshold or printed number above this point changed. The pass
-    # condition is the one the summary already applies -- every one of the four
-    # tests must pass -- and it is restated here only so a runner can read it
-    # from the exit code. This printed "SOME FAILED" and exited 0, so nothing
-    # calling it could tell.
+    # Exit 0 only if all four tests pass, so a runner can read the verdict.
     rc = 0 if n_ok == len(passed) else 1
     print(f"\n  RESULT: {'PASS' if rc == 0 else 'FAIL'} -- "
           f"{n_ok} of {len(passed)} tests passed on {U['label']}.")
@@ -7286,11 +7042,8 @@ BUFFER_PINNED = 16
 INCUMBENT, CHALLENGER = 8, 12
 VALIDATE_TOPN_HALVES = [("2019-2022", 2019, 2022), ("2023-2026", 2023, 2026)]
 
-# PATHS AND SYMBOLS COME FROM settings.py -- the single definition. Labels are
-# presentation; paths are facts.
-#
-# Order is load-bearing: run_universe() is called per universe in this order and
-# the combined verdict accumulates in that sequence.
+# Paths and symbols come from settings.py. Order matters: universes run, and the
+# combined verdict accumulates, in this order.
 VALIDATE_TOPN_LABELS = {u.tag: u.display_name for u in certified()}
 VALIDATE_TOPN_UNIVERSES = {
     u.tag: {"perm": u.score_cache,
@@ -7301,14 +7054,13 @@ VALIDATE_TOPN_UNIVERSES = {
 
 
 def validate_topn_load_panel(cfg, uni):
-    """Read the production score panel and PROVE which universe it is.
+    """Read the production score panel and check it is this universe's.
 
-    The path is not taken as evidence.
+    The path is not taken as evidence: exits if the panel's symbol set differs
+    from the universe's. Returns (path, close, open, score).
     """
-    # SAME GUARDS AS THE RUN THAT PRODUCED THE ARTEFACT THIS COMPARES
-    # AGAINST. A script that recomputes and then checks itself against a
-    # published row must run under the production guards, or it measures a
-    # different engine.
+    # The production tradeability guards, as in the run whose published row this
+    # is compared against; without them it would measure a different engine.
     import market_data
     from settings import REGISTRY as _REG
     market_data.set_tradeability(_REG[uni])
@@ -7347,12 +7099,10 @@ def run_arm(top_n, px, op, sc, dates, pc, mom20, label):
     portfolio.BUFFER = BUFFER_PINNED
     audit = {k: [] for k in
              ("holdings", "summary", "trades", "ranking", "decisions", "skipped")}
-    # RESEARCH-ONLY, DECLARED. This caller passes no vol20, so it could not
-    # apply a participation cap even if one were selected; research_only()
-    # makes that a statement rather than an accident, and STOPS the run if
-    # --profile ever reaches here. See costs.research_only.
+    # Research-only: no vol20 is passed, so no participation cap can apply.
+    # costs.research_only stops the run if --profile selects another profile.
     eq, tc, ntr, expo = backtest_exposure(px, op, sc, dates, pc, mom20, drawdown_stop=None, mode="breadth", audit=audit, participation_cap=costs.research_only(__name__))
-    # backtest_exposure returns the MEAN exposure already, as a scalar.
+    # backtest_exposure returns the mean exposure as a scalar.
     dep = float(expo) * 100
     row = arm_row(eq, label, tc, ntr, dep)
     mh, nsk = held_and_skips(audit)
@@ -7369,7 +7119,7 @@ def run_arm(top_n, px, op, sc, dates, pc, mom20, label):
 
 
 def shipped_v2(metrics_dir):
-    """The published v2 figures, READ FROM THE ARTEFACT, never typed in."""
+    """The published v2 figures, read from v34_comparison.csv; None if absent."""
     f = Path(metrics_dir) / "v34_comparison.csv"
     if not f.exists():
         return None
@@ -7399,7 +7149,7 @@ def validate_topn_run_universe(uni, cfg, out):
     W(f"  score panel   {src}")
     W(f"  symbol set    {px.shape[1]} names, asserted equal to the configured universe")
     W(f"  window        {bd[0].date()} .. {bd[-1].date()}   {len(bd)} trading days")
-    W(f"  engine        test_exposure.backtest_exposure (SHIPPING)")
+    W(f"  engine        portfolio.backtest_exposure (shipping)")
     W(f"  arms          TOP_N={INCUMBENT} vs TOP_N={CHALLENGER}, "
       f"BUFFER pinned at {BUFFER_PINNED} in both")
     W(f"  panel sha256  {fp}")
@@ -7540,7 +7290,7 @@ def write_artefacts(res, cfg):
         "universe": res["uni"],
         "window_start": res["window"][0], "window_end": res["window"][1],
         "trading_days": res["days"],
-        "engine": "test_exposure.backtest_exposure (shipping)",
+        "engine": "portfolio.backtest_exposure (shipping)",
         "mode": "breadth", "sizing": "invvol",
         "incumbent_top_n": INCUMBENT, "challenger_top_n": CHALLENGER,
         "buffer_pinned": BUFFER_PINNED,
@@ -7598,9 +7348,8 @@ def validate_topn():
     W(f"  TOP_N={INCUMBENT} IS {outcome}"
       + ("" if all_hold else " -- at least one criterion does not hold"))
     W("")
-    # THE SECOND HALF OF THE OUTCOME, PRINTED WITH THE FIRST AND NOT BELOW IT.
-    # Computed from the run, never asserted: if the challenger's drawdown were
-    # not shallower, these lines would say so.
+    # The drawdown comparison is printed with the outcome and computed from the
+    # run: if the challenger's drawdown were not shallower, these lines say so.
     dd = {u: (float(r["full"][INCUMBENT]["MaxDD%"]),
               float(r["full"][CHALLENGER]["MaxDD%"])) for u, r in results.items()}
     shallower = [u for u, (i, c) in dd.items() if c > i]
@@ -7623,11 +7372,11 @@ def validate_topn():
     tt = ", ".join(f"{u} {(float(results[u]['full'][CHALLENGER]['Trades'])/float(results[u]['full'][INCUMBENT]['Trades'])-1)*100:+.1f}%"
                    for u in results)
     W(f"    and its turnover is higher -- {tt}.")
-    W("    NO DRAWDOWN CRITERION WAS PRE-REGISTERED, so nothing here is a result")
+    W("    No drawdown criterion was pre-registered, so nothing here is a result")
     W("    about drawdown. It is an ungated observation, recorded because the rule")
     W("    cannot see it.")
     W("")
-    W("    NO DRAWDOWN CRITERION IS ADDED NOW. That would be fitting the rule to")
+    W("    No drawdown criterion is added now. That would be fitting the rule to")
     W("    the data, which is what documenting the Sharpe-only asymmetry rather")
     W("    than fixing it was meant to avoid. It stays ungated and recorded.")
     W("")
@@ -7643,24 +7392,24 @@ def validate_topn():
     elif any_hold:
         held = [u for u, v in per_uni.items() if v]
         fell = [u for u, v in per_uni.items() if not v]
-        W("  THE UNIVERSES DISAGREE, AND THE DISAGREEMENT IS THE FINDING.")
+        W("  The universes disagree, and the disagreement is the finding.")
         W(f"    holds on {', '.join(held)}; does not hold on {', '.join(fell)}.")
         W("    It is NOT resolved toward either universe, NOT averaged, NOT called a")
         W("    hold with a caveat, and NOT re-run with a changed criterion. Neither")
         W("    universe is primary. Same handling as the v34 measurement.")
     else:
-        W("  THE INCUMBENT IS CONTRADICTED ON BOTH LIVE UNIVERSES.")
+        W("  The incumbent is CONTRADICTED on both live universes.")
         W("    The single acceptance in twenty-five trials does not reproduce on the")
         W(f"    universes that ship. This does NOT promote TOP_N={CHALLENGER}:")
         W("    promotion is a separate decision needing its own pre-registration.")
         W("    The immediate output is a KNOWN_ISSUES.md entry, not a config change.")
     W("")
-    W("  NOT GATED, REPORTED ONLY: MaxDD, CAGR, volatility, turnover, mean names")
+    W("  Not gated, reported only: MaxDD, CAGR, volatility, turnover, mean names")
     W("  held and cash-short skips. Entry 10 gated on Sharpe alone and this")
     W("  inherits that. A challenger matching Sharpe while halving drawdown would")
     W("  not be detected by this rule.")
     W("")
-    W("  THIS COUNTS AS A TRIAL.")
+    W("  This counts as a trial.")
     W("  Calling it a validation constrains what may be DONE with the result --")
     W("  no promotion, no second value, no re-run at a changed criterion -- and")
     W("  that is the whole of the difference.")
@@ -7692,13 +7441,13 @@ def _cli_validate_topn():
 #     T1  seed robustness   GATED   dSharpe > 0 and dMaxDD > 3 on all three seed sets
 #     T2  sub-period        GATED   dSharpe > 0 in both halves
 #     T3  constant exposure REPORTED ONLY (breadth vs its own mean exposure)
-# The criteria are the original suite's, unchanged (the 3-point bar is underived).
+# The 3-point MaxDD bar is underived.
 # Caches: /tmp/VALBREADTH_{universe}_seed{i}_{key}.csv only.
 
 sys.dont_write_bytecode = True
 warnings.filterwarnings("ignore")
-# The label is u.name, the "Nifty 100"/"MidCap150" spelling this file has always written
-# into breadth_live_params.json and printed.
+# The label is u.name ("Nifty 100", "MidCap150"), as written into
+# breadth_live_params.json and printed.
 
 
 def _t1_cache(u, si, seeds, raw_path):
@@ -7720,10 +7469,10 @@ VALIDATE_BREADTH_LIVE_UNIVERSES = {
     for u in certified()
 }
 
-# Not reordered, not extended.
+# The same seed sets as validate_engine's T2.
 VALIDATE_BREADTH_LIVE_SEED_SETS = [[5, 55, 555], [13, 26, 39], [101, 202, 303]]
 VALIDATE_BREADTH_LIVE_HALVES = [("2019-2022", 2019, 2022), ("2023-2026", 2023, 2026)]
-DD_BAR = 3.0            # UNDERIVED. See the module docstring and the spec.
+DD_BAR = 3.0            # underived; not calibrated
 
 
 # ---------------------------------------------------------------- panel helpers
@@ -7748,10 +7497,8 @@ def window_dates(px, y0=None, y1=None):
 def run_mode(parts, dd, mode, const_expo=None):
     """One backtest. Returns (metrics dict, realised mean exposure)."""
     px, op, sc, pc, mom20 = parts
-    # RESEARCH-ONLY, DECLARED. This caller passes no vol20, so it could not
-    # apply a participation cap even if one were selected; research_only()
-    # makes that a statement rather than an accident, and STOPS the run if
-    # --profile ever reaches here. See costs.research_only.
+    # Research-only: no vol20 is passed, so no participation cap can apply.
+    # costs.research_only stops the run if --profile selects another profile.
     eq, tc, ntr, expo = backtest_exposure(px, op, sc, dd, pc, mom20, drawdown_stop=None, mode=mode, const_expo=const_expo, participation_cap=costs.research_only(__name__))
     return metrics(eq, mode, tc, ntr), float(expo)
 
@@ -7797,7 +7544,7 @@ def validate_breadth_live_universe_from_argv():
     picked = check_tags(argv_universes(sys.argv), VALIDATE_BREADTH_LIVE_UNIVERSES)
     if picked:
         return picked[-1]
-    print(f"usage: validate_breadth_live.py --universe=<{'|'.join(VALIDATE_BREADTH_LIVE_UNIVERSES)}> [--run]")
+    print(f"usage: python checks.py validate_breadth_live --universe=<{'|'.join(VALIDATE_BREADTH_LIVE_UNIVERSES)}> [--run]")
     print("  no default -- the universe must be named explicitly.")
     sys.exit(2)
 
@@ -7888,8 +7635,8 @@ def validate_breadth_live():
     W("\n" + "=" * 104)
     W(" T2. SUB-PERIOD STABILITY -- does breadth hold in both halves?")
     W("=" * 104)
-    W("  GATED on dSharpe > 0 in both halves. THERE IS NO DRAWDOWN CRITERION HERE.")
-    W("  That asymmetry with T1 is inherited, not chosen: a")
+    W("  GATED on dSharpe > 0 in both halves. There is no drawdown criterion here.")
+    W("  That asymmetry with T1 is part of the fixed criteria: a")
     W("  rule improving Sharpe in both halves while worsening drawdown in one")
     W("  would pass T2. MaxDD is printed below but does NOT gate.")
     t2_rows = []
@@ -7979,15 +7726,8 @@ def validate_breadth_live():
     print(f"           {M/'breadth_live_params.json'}")
     print(f"           {out}")
     print(f"  runtime {params['runtime_sec']/60:.1f} min")
-    # This file already computed the verdict and already wrote it into
-    # breadth_live_params.json as "verdict"; what it did not do was return it,
-    # so it exited 0 whether the universe passed or failed. Nothing measured
-    # changed here and the verdict is not recomputed -- the same n_ok and passed
-    # that produced the printed block produce this.
-    #
-    # T3 IS NOT GATED AND STILL IS NOT. It is the constant-exposure control and
-    # this file already excludes it from the verdict; that exclusion is carried
-    # through unchanged, and params["t3_gated"] stays False.
+    # The exit status is the verdict written to breadth_live_params.json. T3, the
+    # constant-exposure control, is not part of it.
     rc = 0 if n_ok == len(passed) else 1
     print(f"\n  RESULT: {params['verdict']} -- {n_ok} of {len(passed)} gated "
           f"criteria hold on {U['label']} ({u}). T3 not gated.")
@@ -8009,8 +7749,7 @@ def _cli_validate_breadth_live():
 warnings.filterwarnings("ignore")
 sys.dont_write_bytecode = True
 
-# Labels are presentation; paths are facts. Order is load-bearing -- the
-# report is written universe by universe.
+# Order matters: the report is written universe by universe.
 CHECK_A_CLOSE_VALUES_LABELS = {u.tag: u.display_name for u in certified()}
 CHECK_A_CLOSE_VALUES_UNIVERSES = {u.tag: (u.data_dir, u.metrics_dir, CHECK_A_CLOSE_VALUES_LABELS[u.tag])
              for u in certified()}
@@ -8038,7 +7777,7 @@ def check_a_close_values_run(uni, ddir, mdir, label, W):
     D = P[P["disagree"]].copy()
     inwin = (D["date"] >= settings.BT_START_DATE) & (D["date"] <= settings.BT_END_DATE)
 
-    # PRIMARY: does each column sit inside its OWN row's high/low?
+    # Primary test: does each column sit inside its own row's high/low?
     for col in ("close", "adj_close"):
         lo = D[col] < D["low"] - TOL
         hi = D[col] > D["high"] + TOL
@@ -8086,8 +7825,8 @@ def check_a_close_values_run(uni, ddir, mdir, label, W):
               f"{r['r_close']*100:>8.1f}%{('masked' if masked else 'PASSES'):>9}"
               f"{('in' if settings.BT_START_DATE <= r['date'] <= settings.BT_END_DATE else 'out'):>8}")
     else:
-        W("  NO close VALUE ON ANY DISAGREEMENT ROW FALLS OUTSIDE ITS OWN SESSION'S")
-        W("  RANGE. By this test the traded column is internally consistent on every")
+        W("  No close value on any disagreement row falls outside its own session's")
+        W("  range. By this test the traded column is internally consistent on every")
         W("  row where the two columns disagree.")
     W("")
 
@@ -8116,8 +7855,7 @@ def check_a_close_values_run(uni, ddir, mdir, label, W):
     D.to_csv(Path(mdir) / "checkA_disagreements.csv", index=False)
     W(f"  every disagreement row written to {Path(mdir).name}/checkA_disagreements.csv")
     W("")
-    # nc and na are the PRIMARY TEST counts computed above; returning them adds no
-    # measurement, it only stops them being discarded.
+    # The primary-test counts, for the verdict.
     return {"close_out": nc, "adj_close_out": na, "rows": len(D)}
 
 
@@ -8128,17 +7866,9 @@ def check_a_close_values():
         ddir = REGISTRY[uni].prepare_data_dir()
         res[uni] = check_a_close_values_run(uni, ddir, mdir, label, out.append)
         out.append("")
-    # No count, bound, extreme-return constant or printed row changed.
-    #
-    # WHAT IS GATED IS THIS FILE'S OWN PRIMARY TEST, and only the traded column.
-    # The report already states the condition categorically -- "NO close VALUE ON
-    # ANY DISAGREEMENT ROW FALLS OUTSIDE ITS OWN SESSION'S RANGE ... the traded
-    # column is internally consistent" -- so a close outside its own [low, high]
-    # is a failure by the file's own words, not by a threshold chosen here.
-    #
-    # adj_close IS REPORTED AND NOT GATED. Gating it would fail the run for a
-    # condition the engine is documented to handle, and this file states no
-    # tolerance for it.
+    # Gated: the primary test on close, the traded column. A close outside its own
+    # [low, high] fails the run. adj_close is reported, not gated: the engine
+    # handles it (canonical_price falls back to close) and no tolerance is stated.
     bad = {u: r for u, r in res.items() if r["close_out"]}
     tot_close = sum(r["close_out"] for r in res.values())
     tot_adj = sum(r["adj_close_out"] for r in res.values())
@@ -8189,9 +7919,9 @@ def check_b_exec_timing_run(uni, arm, fills_p, sc_p, dec_p, label, W):
     F["symbol"] = F["instrument_id"].str.split(".").str[0]
     F["px"] = F["last_px"].astype(float)
 
-    # THE PORT'S OWN INPUTS: its panel (forward filled, as nautilus_port.load_panel
-    # builds it) and its quoted rows (nautilus_port.quote_frame), over the dates the
-    # pipeline's run quoted, warm-up included.
+    # The port's own inputs: its forward-filled panel (nautilus_port.load_panel) and
+    # quoted rows (nautilus_port.quote_frame), over the dates the pipeline's run
+    # quoted, warm-up included.
     import nautilus_port as nt_data
     import nautilus_port as nt_run
     pxf, opf = nt_data.load_panel(model.require_cache(sc_p, what=f"{uni} panel"))
@@ -8208,14 +7938,12 @@ def check_b_exec_timing_run(uni, arm, fills_p, sc_p, dec_p, label, W):
     W("=" * 100)
     W("")
     W(f"  fills file      {fills_p.relative_to(ROOT)}")
-    # THE ARM IS NAMED, AND THAT IS THE POINT OF THE REPOINT. The superseded
-    # version of this file read a shared fills.csv holding whichever arm ran last,
-    # so its 978 fills belonged to nothing in particular.
+    # Fills are read per arm, so every fill is attributed to the named arm.
     W(f"  arm             {arm.name} -- {arm.label}   "
       f"(segment '{_reports_segment(arm.mode, arm.sizing)}',")
-    W(f"                  from nt_run.reports_segment, the writer's own rule)")
+    W(f"                  from nautilus_port.reports_segment, the writer's own rule)")
     W(f"  fills recorded  {len(F):,}")
-    # FILL PRICES IN WHOLE PAISE -- GATED. The port rounds every fill to the paisa.
+    # Fill prices in whole paise, gated. The port rounds every fill to the paisa.
     _off = int((np.abs(F["px"] * 100 - np.round(F["px"] * 100)) > 1e-6).sum())
     W(f"  off the paisa   {_off:,} of {len(F):,} fill prices")
     W(f"  price panel     {Path(sc_p).name}")
@@ -8278,7 +8006,7 @@ def check_b_exec_timing_run(uni, arm, fills_p, sc_p, dec_p, label, W):
 
     if Path(dec_p).exists():
         DEC = read_table(dec_p)
-        # column name verified from the file, not assumed
+        # find the date column in the file rather than assume its name
         cands = [c for c in DEC.columns if "date" in c.lower() or "decid" in c.lower()]
         if not cands:
             raise SystemExit(f"{dec_p}: no date-like column. present: {list(DEC.columns)}")
@@ -8298,7 +8026,7 @@ def check_b_exec_timing_run(uni, arm, fills_p, sc_p, dec_p, label, W):
 
 
 def check_b_exec_timing():
-    out = [HISTORY, ""]
+    out = [HEADER, ""]
     res = {}
     for uni, arm, f, s, d, lab in CELLS:
         res[f"{uni}/{arm.name}"] = (check_b_exec_timing_run(uni, arm, f, s, d, lab, out.append), f)
@@ -8347,7 +8075,7 @@ def check_b_exec_timing():
 
 def _check_b_exec_timing_setup():
     """Read the command line and set up the module state this tool's functions read."""
-    global _reports_segment, CHECK_B_EXEC_TIMING_LABELS, CELLS, HISTORY
+    global _reports_segment, CHECK_B_EXEC_TIMING_LABELS, CELLS, HEADER
     warnings.filterwarnings("ignore")
     sys.dont_write_bytecode = True
     from nautilus_port import reports_segment as _reports_segment
@@ -8363,26 +8091,12 @@ def _check_b_exec_timing_setup():
     ]
 
 
-    # The record of the port's behaviour under the old report layout. The probe emits
-    # it on every run, because a header added to the file by hand would be erased by
-    # the next run.
-    HISTORY = """\
+    # Printed at the top of the report on every run; a header added to the output
+    # file by hand would be erased by the next run.
+    HEADER = """\
     --------------------------------------------------------------------------------
-     SUPERSEDED MEASUREMENT, KEPT AS THE RECORD OF WHAT THE PORT DID BEFORE 2026-09-05
-    --------------------------------------------------------------------------------
-      The version of this diagnostic committed at 40b938e read
-          nautilus/reports/<universe>/fills.csv
-      and found, on nifty100, 977 of 978 fills reconstructing as that day's OPEN to
-      within 0.005, with one exception (CHOLAFIN, 2020-05-22) and zero fills
-      executing at a close.
-
-      THAT FILE'S ARM IS UNKNOWN. Under the old layout one shared fills.csv per
-      universe held whichever arm ran LAST, unlabelled, so the 978 fills cannot be
-      attributed to a strategy. Read it as a property of the port, not of an arm.
-
-      The port stopped writing that path at 8568b78, 2026-09-05 02:33. The
-      superseded diagnostic was committed eleven hours later, from a file nothing
-      was writing any more.
+     Execution timing: every port fill must reconstruct as the open of the session
+     after its decision close, per universe and arm, from the arm's own fills.csv.
     --------------------------------------------------------------------------------
     """
 
@@ -8424,15 +8138,18 @@ def load_raw(d):
 
 
 def pipeline(raw):
-    """Exactly the two feature stages build_panel runs, in the same order."""
+    """Run the two feature stages build_panel runs, in the same order."""
     out = [add_stock_features(g.sort_values("date").copy())
            for _, g in raw.groupby("symbol")]
     return add_market_relative_features(pd.concat(out, ignore_index=True))
 
 
 def corrupt(raw, t, mode, seed):
-    """Corrupt every row strictly after date t. Rows up to and including t are
-    left byte-identical, so any change at t is the feature reaching forward."""
+    """Corrupt every row strictly after date t.
+
+    Rows up to and including t stay byte-identical, so any change at t means the
+    feature reads forward. mode is "replace" or "shuffle".
+    """
     rng = np.random.default_rng(seed)
     c = raw.copy()
     fut = c["date"] > t
@@ -8483,7 +8200,7 @@ def compare_at(ref, test, t):
 def leakage_check1_causality_run(uni, d, label, W):
     raw = load_raw(d)
     ref = pipeline(raw)
-    # Sample dates spread across the BACKTEST window, not the whole price panel.
+    # Sample dates across the backtest window, not the whole price panel.
     dates = sorted(x for x in ref["date"].unique()
                    if settings.BT_START_DATE <= x <= settings.BT_END_DATE)
     picks = [dates[i] for i in np.linspace(0, len(dates) - 1, N_DATES).astype(int)]
@@ -8664,7 +8381,7 @@ def leakage_check2_trading_purge_run(uni, perm, label, W):
     W("")
     md = REGISTRY[uni].metrics_dir
     # naming: axis-free -- the per-month gap table for one universe under the
-    # live purge rule. It describes the TRAINING MASK, not a strategy result, so
+    # live purge rule. It describes the training mask, not a strategy result, so
     # it varies over no arm, cadence, profile or tax selection; the universe is
     # carried by the directory it is written into.
     D.to_csv(md / "leakage_purge_gaps_trading.csv", index=False)
@@ -8682,7 +8399,7 @@ def leakage_check2_trading_purge():
 
     tot_tr = sum(r["trained"] for r in res.values())
     bad = {u: r for u, r in res.items() if r["below"] or r["bad_target"]}
-    out.append("  RULE TESTED: engine_core.training_set, the rule score_monthly runs: "
+    out.append("  RULE TESTED: model.training_set, the rule score_monthly runs: "
                "row date <= cal[i - HORIZON - PURGE_EMBARGO]")
     out.append("  and label_end <= cal[i - PURGE_EMBARGO], targets ranked within the "
                "qualifying rows of each date.")
@@ -8726,8 +8443,8 @@ def nt_attribution_precompute(px, vol_win=NT_ATTRIBUTION_VOL_WIN):
 
 NT_ATTRIBUTION_REBAL = 20
 NT_ATTRIBUTION_TOP_N, NT_ATTRIBUTION_BUFFER = settings.TOP_N, settings.BUFFER
-# THE DEFAULT, defined once in settings.capital_axis. A run's capital is
-# capital_axis.selected(); this name stays for callers that want the default.
+# The default from settings.capital_axis. A run's capital is
+# capital_axis.selected(); this name is for callers that want the default.
 NT_ATTRIBUTION_START_CAPITAL = capital_axis.DEFAULT
 SAFETY = 0.98
 
@@ -8745,12 +8462,11 @@ def nt_attribution_load_panel(cache_path):
 
 
 # ---------------------------------------------------------------------------
-# SIZING AND EXPOSURE MODE -- must mirror nt_strategy and test_exposure exactly
+# Sizing and exposure mode: must match nt_strategy and portfolio.backtest_exposure
 # ---------------------------------------------------------------------------
-# This is the reference side nt_verify compares the port against: same guard
-# (vol > 0.01), same zero on failure, same normalisation, same fallback. Sizing and
-# mode are passed per call, not set as module globals, so one arm's value cannot
-# carry into the next.
+# The reference side nt_verify compares the port against: same guard (vol > 0.01),
+# same zero on failure, same normalisation, same fallback. Sizing and mode are
+# arguments, not module globals, so one arm's value cannot carry into the next.
 DEFAULT_SIZING = "invvol"
 DEFAULT_MODE = "breadth"
 
@@ -8759,7 +8475,9 @@ def nt_attribution_run(px, op, sc, dates, pc, mom20, holdings_out=None,
         sizing: str = DEFAULT_SIZING, mode: str = DEFAULT_MODE, applied_out=None,
         rebal: int = None, drawdown_stop=None, stop_events_out=None, dd_overlay=None,
         buy_shortfall: str = None, fills_out=None):
-    """`holdings_out`, a dict, receives {rebalance_date: {symbol: qty}}: the holdings
+    """Run the reference engine loop; return (equity Series, trade count, total charges).
+
+    `holdings_out`, a dict, receives {rebalance_date: {symbol: qty}}: the holdings
     standing at each decision, the quantity the port records in strat.holdings_log.
 
     `drawdown_stop` runs the v5/v6 stop through portfolio.py, the state machine the
@@ -8769,8 +8487,9 @@ def nt_attribution_run(px, op, sc, dates, pc, mom20, holdings_out=None,
     `dd_overlay`, a dd_axis.DDLimit, runs the drawdown-limit axis through
     portfolio.py. None runs none of its code.
 
-    `buy_shortfall`, "trim" or "refuse", is what a buy cash cannot fully pay for
-    does, as in the engine (portfolio.py). None reads portfolio.selected().
+    `buy_shortfall`, "trim" or "refuse", decides what happens to a buy that cash
+    cannot fully pay for, as in the engine (portfolio.py). None reads
+    settings.shortfall_axis.selected().
 
     `fills_out`, a list, receives one row per fill in the port's strat.fills
     shape (date, action, symbol, qty, price)."""
@@ -8865,8 +8584,8 @@ def nt_attribution_run(px, op, sc, dates, pc, mom20, holdings_out=None,
                 _st.after_fills(i, shares, _held_before,
                                 lambda k: pd.Timestamp(dates[k]).date())
 
-        # THE DRAWDOWN-LIMIT ORDER, after the arm's fills: the engine's sequence
-        # (portfolio.py), without the cap, tax or impact this copy never models.
+        # The drawdown-limit order, after the arm's fills: the engine's sequence
+        # (portfolio.py), without the cap, tax and impact this copy does not model.
         if _dd is not None and _ds.order is not None:
             _ord = _ds.order
             _before = {s: int(shares[s]) for s in _ord if s in shares}
@@ -9015,9 +8734,9 @@ def _cli_nt_attribution():
 # panel and the score parquet all follow it. An unknown tag exits with the list of
 # valid universes rather than falling back to the default.
 
-# --dd=L [--dd-m=m] [--dd-floor=F]: THE DRAWDOWN-LIMIT AXIS. The selection is set
+# --dd=L [--dd-m=m] [--dd-floor=F]: the drawdown-limit axis. The selection is set
 # here, so the reference trail is found by the writer's own name (_ref_tag), and the
-# overlay rides in _ARM_KW to the port and to both reference re-runs. This command
+# overlay is passed in _ARM_KW to the port and to both reference re-runs. This command
 # runs at research profile and tax off only; a cell with the axis on under tax or
 # the tradeable profile is outside port verification (the port has no tax ledger
 # and no participation cap).
@@ -9034,8 +8753,8 @@ def stop_dates(rows):
 def _ref_tag():
     """The arm's audit-trail tag at the default cadence and profile, tax off.
 
-    v2 is the unsuffixed TAG the reference files have always used; the other arms
-    are suffixed by the writer's own rule."""
+    v2 uses the unsuffixed TAG; the other arms are suffixed by the writer's own
+    rule."""
     sys.path.insert(0, str(ROOT / "results"))
     import backtest_runs as audit_step
     from settings import REGISTRY
@@ -9082,8 +8801,8 @@ def port_holdings(strat):
     held symbol, so a rebalance from an empty book (the first one) emits nothing.
     """
     dates = [pd.Timestamp(d["decided_on"]) for d in strat.decisions]
-    # COLUMNS GIVEN, because a stop arm can take every decision from an empty book,
-    # and then holdings_log has no rows at all.
+    # Columns are given because a stop arm can take every decision from an empty
+    # book, and then holdings_log has no rows at all.
     hp = pd.DataFrame(strat.holdings_log, columns=["date", "symbol", "qty"])
     hp["date"] = pd.to_datetime(hp["date"])
     port = {d: {} for d in dates}
@@ -9202,11 +8921,10 @@ def nt_verify():
         ref[r["date"]][r["symbol"]] = int(r["qty"])
 
     panel = nt_attribution_load_panel(U["cache"])
-    # THE REFERENCE COPY: the engine's loop re-implemented in nt_attribution and run
-    # on the port's panel and scores, with the same fill price rule. The port is
-    # gated against it. Its own holdings must keep the engine's selection
-    # (daily_holdings_{TAG}.csv), which is checked below rather than assumed: it is
-    # what licenses the copy as the baseline.
+    # The reference copy: the engine's loop in nt_attribution, run on the port's
+    # panel and scores with the same fill price rule. The port is gated against it.
+    # The copy is a valid baseline only if it keeps the engine's selection
+    # (daily_holdings_{TAG}.csv), which is checked below.
     _r_hold, r_fills, r_ev = {}, [], []
     nt_attribution_run(*panel, holdings_out=_r_hold, fills_out=r_fills,
                        stop_events_out=r_ev, **_ARM_KW)
@@ -9259,7 +8977,7 @@ def nt_verify():
     # rebalance dates from the decisions file instead.
     n_ref = len(read_table(NT_VERIFY_M / f"daily_decisions_{TAG}.csv"))
     print(f"\n  rebalances     reference {n_ref:>4}   port {n:>4}")
-    # INFORMATIONAL ONLY -- the verdict below does not read these numbers.
+    # Informational only: the verdict below does not read these numbers.
     print(f"  fills [FYI]    reference {len(fr):>4}   port {len(fp):>4}"
           f"   (not a pass/fail gate)")
 
@@ -9287,17 +9005,16 @@ def nt_verify():
     for d in [d for d in h_diff if d not in {x for x, _ in o_diff}][:20]:
         print(f"      holdings differ: {d.date()}  UNEXPLAINED")
 
-    # THE EXIT STATUS. ONLY "VERIFIED" IS A PASS. INCONCLUSIVE is not a pass: it
-    # says the reference copy is not a trustworthy baseline, so the run
-    # established nothing and must not be read as agreement.
+    # Exit status: only VERIFIED is a pass. INCONCLUSIVE means the reference copy
+    # is not a trustworthy baseline, so the run established nothing.
     rc = 1
     print("\n" + "=" * 72)
     if not idx_ok:
         print("  NOT VERIFIED. The port and the reference do not cover the same set of")
         print("  trading days, so no figure above describes the same window on both")
         print("  sides. This is reported rather than intersected away because a silent")
-        print("  intersection is what let a missing final day -- carrying ten fills on")
-        print("  a retired universe -- go unnoticed while the output read as a clean")
+        print("  intersection would hide a missing day and the fills on it, and the")
+        print("  output would still read as a clean")
         print("  agreement.")
     elif a_check[1] != 0:
         print("  INCONCLUSIVE. The reference copy does not reproduce the reference")
@@ -9313,7 +9030,7 @@ def nt_verify():
         print("  quantities at every rebalance and fill the same orders in every")
         print("  rebalance period, with every fill priced to the paisa on both sides.")
         rc = 0
-    # THE STOP ARM'S EXITS AND RE-ENTRIES, port against the engine's own record.
+    # The stop arm's exits and re-entries, port against the engine's own record.
     if ARM.stop is not None:
         _sf = NT_VERIFY_M / f"daily_stop_events_{TAG}.csv"
         eng_ev = (read_table(_sf, parse_dates=["date"]).to_dict("records")
@@ -9359,9 +9076,9 @@ def _nt_verify_setup():
     if _ARM_NAME not in _ARMS:
         raise SystemExit(f"unknown arm {_ARM_NAME!r}; known: {', '.join(_ARMS)}")
     ARM = _ARMS[_ARM_NAME]
-    # THE ARM'S OWN KWARGS: mode and sizing, and for v5/v6 the drawdown stop, which
-    # the port and the reference copy then both run. Sealed for a stop arm unless the
-    # test fixture is set (portfolio.FIXTURE_ENV).
+    # The arm's kwargs: mode and sizing, and for v5/v6 the drawdown stop, which the
+    # port and the reference copy both run. Sealed for a stop arm unless the test
+    # fixture is set (portfolio.FIXTURE_ENV).
     _ARM_KW = ARM.kwargs
 
 
@@ -9378,7 +9095,7 @@ def _nt_verify_setup():
     elif _flag("dd-m") is not None or _flag("dd-floor") is not None:
         raise SystemExit("--dd-m and --dd-floor need --dd")
 
-    # --capital=RUPEES: THE STARTING-CAPITAL AXIS. Selected here, so the port's starting
+    # --capital=RUPEES: the starting-capital axis. Selected here, so the port's starting
     # balance (nt_run), the reference copy's cash (nt_attribution) and the reference
     # trail's name (_ref_tag) all follow it. Research profile, tax off, as every cell here.
     if _flag("capital") is not None:
@@ -9386,13 +9103,13 @@ def _nt_verify_setup():
         _capa.set_selection(int(_flag("capital")))
         print(f"  starting capital: Rs {_capa.selected():,}")
 
-    # --buy-shortfall=trim|refuse: THE BUY RULE. Selected here, so the port
+    # --buy-shortfall=trim|refuse: the buy rule. Selected here, so the port
     # (nt_strategy), the reference copy (nt_attribution) and the reference trail's
     # name (_ref_tag, through backtest_runs.artefact_tag) all follow it.
     if _flag("buy-shortfall") is not None:
         settings.shortfall_axis.set_selection(_flag("buy-shortfall"))
     RULE = settings.shortfall_axis.selected()
-    # THE STOP'S DATES, compared exactly: these events on these days, on both sides.
+    # The stop's key events, compared exactly: same events on the same days on both sides.
     STOP_KEY_EVENTS = ("trigger", "exit fills", "flat", "re-entry order", "re-entry filled",
                        "peak reset", "trigger on the last session")
 
@@ -9442,7 +9159,7 @@ def verify_arm(universe, arm, mode, sizing):
             if port.get(d, {}) != ref.get(d, {}):
                 detail = (d, port.get(d, {}), ref.get(d, {}))
                 break
-    # READ BACK WHAT EACH SIDE ACTUALLY APPLIED, not what it was asked to apply.
+    # Read back what each side applied, not what it was asked to apply.
     port_applied, ref_a = strat.applied, ref_applied
     for who, got in (("nt_strategy", port_applied), ("nt_attribution", ref_a)):
         assert got["sizing"] == sizing, \
@@ -9461,7 +9178,7 @@ def verify_v34_arms():
     print(" V34 CORRECTNESS GATE -- nt_verify, four arms, both universes")
     print("=" * 100)
     print(f"  window {settings.BT_START_DATE.date()} to {settings.BT_END_DATE.date()}"
-          f"   (from config.py, shared by engine and port)")
+          f"   (from settings.py, shared by engine and port)")
     print("  the applied columns are what each side RECORDED at its decision point,")
     print("  not what it was asked to apply, so they cannot report a rule the code")
     print("  did not actually use.")
@@ -9590,9 +9307,8 @@ def _verify_next_open_execution_setup():
     print(f"Target: fill at {TARGET_PX:.2f} = OPEN of day 4\n")
     eng.run()
 
-    # The target is the header's: an order signalled at the close of bar 3 fills at
-    # the OPEN of day 4, 150.00, not 104.00 (no latency model) or 152.00 (no open
-    # tick). A synthetic probe on invented prices; it covers no universe and no arm.
+    # An order signalled at the close of bar 3 must fill at the open of day 4,
+    # 150.00, not 104.00 (no latency model) or 152.00 (no open tick).
     print()
     if len(FILLS) != 1:
         print(f"  RESULT: FAIL -- expected exactly 1 fill, got {len(FILLS)}: {FILLS}")
@@ -9944,7 +9660,7 @@ def lookahead_proof_compare(full, var, T, label):
     L, fails = [], 0
     fs = full["scores"][full["scores"]["date"] <= T].set_index(["date", "symbol"])["score"]
     vs = var["scores"][var["scores"]["date"] <= T].set_index(["date", "symbol"])["score"]
-    # EVERY SCORE ON OR BEFORE T, decision date or not. A leak that reaches only
+    # Every score on or before T, decision date or not: a leak that reaches only
     # the last sessions before T changes no decision when T is not a rebalance
     # date, and must still fail.
     why = None
@@ -10454,8 +10170,8 @@ def _cli_test_dashboard():
 
 
 # ======================================================================================
-# costs_selftest. costs.py's worked charge examples (costs._selftest). The function
-# stays in costs.py: it tests that file's own private helpers.
+# costs_selftest: costs.py's worked charge examples (costs._selftest). The function
+# lives in costs.py because it tests that file's private helpers.
 # ======================================================================================
 def _cli_costs_selftest():
     """`python checks.py costs_selftest`: run costs._selftest()."""
@@ -10464,7 +10180,7 @@ def _cli_costs_selftest():
 
 
 # ======================================================================================
-# THE COMMAND LINE.
+# Command line.
 # ======================================================================================
 TOOLS = {
     "check_all": _cli_check_all,

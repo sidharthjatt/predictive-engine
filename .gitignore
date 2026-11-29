@@ -11,13 +11,12 @@ __pycache__/
 ._*
 .idea/
 *.iml
-permanent
 
-# Caches: score and raw panels with their key sidecars, rebuilt on demand.
+# Score and raw panels with their key sidecars, rebuilt on demand.
 cache/
 
-# Run output. One metrics line per registered universe: a new universe needs its
-# line here.
+# Run output. settings.py creates results/ at import. Each registered universe
+# has its own metrics line; a new universe needs one here.
 runs/
 results/
 results_midcap150/metrics/
@@ -33,8 +32,8 @@ results_mcap1500to5000/metrics/
 results_mcap5001to10000/metrics/
 results_mcapover10000/metrics/
 
-# Files written by checks.py, checks.py --slow and run.py --report. The folder is
-# kept in a clone by .gitkeep because some writers do not create it.
+# Files written by checks.py, checks.py --slow and run.py --report. .gitkeep keeps
+# the folder in a clone because some writers do not create it.
 diagnostics/*
 !diagnostics/.gitkeep
 
@@ -43,23 +42,17 @@ nautilus/data/*.parquet
 nautilus/reports/
 nautilus/tool_reports/
 
-# Dashboard data and page, rebuilt by `python dashboard.py export|build`; the
-# .tmp files are left only if a refresh is killed part way.
+# Dashboard data and page, rebuilt by `python dashboard.py export|build`. The .tmp
+# files remain only if a refresh is killed part way.
 dashboard/dashboard_data.json
 dashboard/dashboard.html
 dashboard/.dashboard_data.json.tmp
 dashboard/.dashboard.html.tmp
 
-# Price data (about 400 MB), restored from the owner's archive. Written as
-# data/raw/* rather than data/raw/ so the .gitkeep exception below takes effect.
+# Price data (about 400 MB), available on request. Written as data/raw/* rather
+# than data/raw/ so the .gitkeep exception below takes effect.
 data/raw/*
 !data/raw/.gitkeep
 
-# Reference documents kept locally, not part of the repository.
+# Reference documents kept locally.
 data/reference/
-
-# Local scratch folders.
-forensic_snapshot_*/
-pre_repoint_baseline/
-superseded_tradeable_*/
-noise_runs/

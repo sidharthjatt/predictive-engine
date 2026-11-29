@@ -30,7 +30,7 @@ from market_data import (FEATS_V2, SCORE_INPUT_COLS, build_panel, read_table,
 
 
 # ======================================================================================
-# PURGED TRAINING SET, MODEL FIT AND MONTHLY SCORING.
+# Purged training set, model fit and monthly scoring.
 # ======================================================================================
 
 # Label horizon in trading sessions: fwd_ret is the close this many of the
@@ -38,15 +38,14 @@ from market_data import (FEATS_V2, SCORE_INPUT_COLS, build_panel, read_table,
 HORIZON = 20
 
 
-PARALLEL_SEEDS = True   # False -> old sequential path (identical output, slower)
+PARALLEL_SEEDS = True   # False fits the seeds one after another (same output, slower)
 
 
 def _fit_seed(sd, Xtr, ytr, Xte, n_jobs=1):
     """Train one seed and predict. Top-level so joblib/loky can pickle it."""
     import warnings as _w
-    # numpy arrays are passed (not DataFrames) to avoid per-process copies;
-    # sklearn then warns about missing feature names. Column order is fixed
-    # by FEATS_V2, so this is cosmetic only.
+    # numpy arrays avoid per-process DataFrame copies, so sklearn warns about
+    # missing feature names. Column order is fixed by FEATS_V2; the warning is cosmetic.
     _w.filterwarnings("ignore", message=".*does not have valid feature names.*")
     m = lgb.LGBMRegressor(n_estimators=400, learning_rate=0.03, max_depth=6,
                           num_leaves=48, subsample=0.8, colsample_bytree=0.8,
@@ -56,7 +55,7 @@ def _fit_seed(sd, Xtr, ytr, Xte, n_jobs=1):
     return m.predict(Xte)
 
 
-# EMBARGO for the trading-row purge, in TRADING ROWS. See score_monthly.
+# Embargo for the trading-row purge, in trading rows. See training_set.
 PURGE_EMBARGO = 2
 
 
@@ -66,35 +65,25 @@ def score_floor():
 
 
 def training_set(p, cal, i_first, horizon=HORIZON, embargo=PURGE_EMBARGO):
-    """The training rows and targets for a period whose first session is cal[i_first].
+    """Training rows and targets for the period whose first session is cal[i_first].
 
-    -> (index of training rows in `p`, their y_rank as an array), or None when
-    i_first is too early for any row to qualify.
-
-    `p` is a panel from build_panel (date, scorable, fwd_ret, label_end); `cal` is
-    the sorted array of its dates. A row trains the model only when all of these
-    hold, in TRADING SESSIONS on the panel's own calendar:
+    Returns (index of training rows in `p`, their y_rank as an array), or None
+    when i_first is too early for any row to qualify. `p` is a panel from
+    build_panel (date, scorable, fwd_ret, label_end); `cal` is the sorted array of
+    its dates. A row qualifies when, in trading sessions on the panel's calendar:
 
         date      <= cal[i_first - horizon - embargo]    the cut
         label_end <= cal[i_first - embargo]              the purge limit
         scorable, and fwd_ret present
 
-    THE LABEL-END TEST IS THE 2026-10-22 FIX. The label is the close `horizon` of
-    the symbol's OWN rows ahead, so for a symbol with missing sessions it ends
-    later than `horizon` sessions after the row, and a row before the cut could
-    carry a label ending inside the scored month. Until then only the row's date
-    was checked. Measured before the fix: none on nifty100 static; 37 row-uses
-    in 6 of 126 months on smallcap250 pit, the furthest 25 sessions past the limit.
-
-    THE TARGET IS RANKED HERE, PER PERIOD. y_rank is the percentile rank of
-    fwd_ret among the qualifying rows of the same date, so no row's target is
-    shaped by a label that had not ended by the limit. It was ranked once over
-    every label in build_panel until 2026-10-22.
-
-    THE EMBARGO IS 2 SESSIONS. One clears the scored month. The second clears the
-    close at i_first - 1, which is the BASE PRICE of the scored period's first
-    return -- the strategy signals at a close and fills at the next open, so a
-    label observing that close has observed the scored period's starting price.
+    The label is the close `horizon` of the symbol's own rows ahead, so for a
+    symbol with missing sessions it ends more than `horizon` sessions after the
+    row; the label_end test keeps such labels out of the scored month. y_rank is
+    the percentile rank of fwd_ret among the qualifying rows of the same date, so
+    no target is shaped by a label that had not ended by the limit. The second
+    embargo session clears the close at i_first - 1, the base price of the
+    period's first return (the strategy signals at a close and fills at the next
+    open).
     """
     j = i_first - horizon - embargo
     if j < 0:
@@ -110,34 +99,22 @@ def training_set(p, cal, i_first, horizon=HORIZON, embargo=PURGE_EMBARGO):
 def score_monthly(raw, seeds, purge_mode="trading", through=None):
     """Monthly expanding-window scoring with a purged training set (training_set).
 
-    PURGE_MODE IS "trading" AND NOTHING ELSE. The calendar rule (`first -
-    Timedelta(days=32)`) was removed on 2026-10-22: no universe used it, and it
-    could not express the label-end limit. Every registry row declares "trading";
-    anything else is refused rather than silently scored another way.
-
-    THE HEADLINE MOVED WHEN THE TRADING RULE REPLACED THE CALENDAR ONE, AND THE
-    MOVE WAS NOT AN IMPROVEMENT. It was not distinguishable from re-fit variation
-    -- EXPERIMENTS.md entry 29 measured the seed noise floor at sd 0.97 to 2.14
-    CAGR points against a purge effect of -0.12 and -0.52.
-
-    `through`, a date or None: score only the months whose first session is on or
-    before it. None scores every month, as every pipeline run does. It exists for
-    tools/lookahead_proof.py, whose cut and noise variants need no month after the
-    cut date; a month's model and scores do not depend on later months.
+    purge_mode must be "trading"; anything else raises ValueError rather than
+    scoring another way. `through`, a date or None: score only the months whose
+    first session is on or before it. None scores every month, as every pipeline
+    run does; checks.py lookahead_proof passes a cut date. A month's model and
+    scores do not depend on later months.
     """
     if purge_mode != "trading":
         raise ValueError(f"purge_mode must be 'trading', got {purge_mode!r}; the "
-                         f"calendar rule was removed on 2026-10-22")
+                         f"trading-day purge is the only rule")
     p = raw.sort_values(["date", "symbol"]).reset_index(drop=True).copy()
     p["score"] = np.nan
     p["ym"] = p["date"].dt.to_period("M")
     _cal = np.array(sorted(p["date"].unique()))
     _pos = {d: i for i, d in enumerate(_cal)}
-    # This loop printed nothing for up to 70 minutes on nifty500, so a live run
-    # could not be told from a hung one. The month is the sequential unit: the
-    # seeds inside it are fitted in parallel (below), so a line per seed would be
-    # ten interleaved lines from worker processes per month rather than a measure
-    # of progress.
+    # One progress line per month, so a long run can be told from a hung one. The
+    # month is the sequential unit; its seeds are fitted in parallel.
     import time as _time
     _sel = p["date"] >= score_floor()
     if through is not None:
@@ -151,11 +128,9 @@ def score_monthly(raw, seeds, purge_mode="trading", through=None):
         if _ts is None:
             continue
         _tri, ytr = _ts
-        # Only scorable rows are predicted. The panel now carries price-only rows
-        # whose features are NaN; scoring those would feed NaN into the model and
-        # produce a rank for a name the model cannot actually assess. They keep
-        # score = NaN, so sc.loc[dt].dropna() leaves them out of the ranking while
-        # their PRICE still counts for valuation, momentum and buy&hold.
+        # Only scorable rows are predicted. Price-only rows have NaN features and
+        # keep score = NaN, so sc.loc[dt].dropna() leaves them out of the ranking
+        # while their price still counts for valuation, momentum and buy&hold.
         te = (p["ym"] == ym) & p["scorable"]
         if len(ytr) < 5000 or te.sum() == 0:
             continue
@@ -179,12 +154,11 @@ def score_monthly(raw, seeds, purge_mode="trading", through=None):
 
 
 # ======================================================================================
-# THE SCORE BUILD STEP.
+# The score build step.
 # ======================================================================================
-# build_scores_step builds the raw panel and the monthly score panel for a
-# universe. purge_mode comes from the universe (every live universe uses
-# "trading"; "calendar" is defective). The ten seeds are one constant: the same
-# ensemble everywhere keeps universes comparable.
+# run(u) builds the raw panel and the monthly score panel for a universe.
+# purge_mode comes from the universe and must be "trading". The ten seeds are one
+# constant: the same ensemble everywhere keeps universes comparable.
 # ======================================================================================
 
 
@@ -194,24 +168,18 @@ warnings.filterwarnings("ignore")
 
 
 
-# The production ensemble. Identical in all four originals; not a universe property.
+# The production ensemble, shared by every universe.
 SEEDS = [7, 42, 99, 1, 2, 3, 11, 22, 33, 101]
 
 
 def run(u):
     """Build the raw panel and the monthly score panel for one universe.
 
-    THE CACHED-PANEL SKIP LIVES HERE. The step that owns the panel owns the
-    decision not to rebuild it.
-
-    REUSE IS DECIDED BY CONTENT. Both panels are reused only when their sidecars
-    carry the source key of the constituent farm as it is now -- every CSV name and
-    the sha256 of its bytes (model.cache_staleness). Adding, removing or editing a
-    CSV is a miss; the line printed says which names moved and the panels are
-    rebuilt.
-
-    --fresh deletes the selected universes' panels before the loop, so this
-    finds none and builds.
+    Skips the build when both panels are current (cache_staleness): their
+    sidecars carry the current code key and the current source key of the
+    constituent farm (every CSV name and the sha256 of its bytes). Otherwise it
+    prints the reason, which names the CSVs that changed, and rebuilds both.
+    --fresh deletes the selected universes' panels first, so this builds.
     """
     stale = [(what, cache_staleness(path, u))
              for what, path in (("score panel", u.score_cache),
@@ -225,7 +193,7 @@ def run(u):
 
     data_dir = u.prepare_data_dir()
     want = u.symbols()
-    # THE KEY IS TAKEN BEFORE THE BUILD, from the files build_panel is about to
+    # The key is taken before the build, from the files build_panel is about to
     # read, and written beside both panels after it.
     key = source_key_for(u)
     u.score_cache.parent.mkdir(parents=True, exist_ok=True)
@@ -238,12 +206,9 @@ def run(u):
     raw = build_panel(HORIZON, data_dir=data_dir)
 
     if u.index_name is not None:
-        # THE INDEX IS EXCLUDED, AND THAT IS ASSERTED RATHER THAN ASSUMED.
-        # build_panel globs its data_dir, so it is pointed at a constituents
-        # directory that holds no index file. A bare glob over the source folder
-        # would have made the index one more tradable name -- the error this project
-        # made once before, when an index was averaged into its own constituent
-        # basket and the result was labelled as the benchmark.
+        # The index must not be a tradable name, or it would be averaged into its
+        # own constituent basket. build_panel globs data_dir, a constituents
+        # directory with no index file; the assert checks it.
         got = set(raw["symbol"].unique())
         assert u.index_name not in got, "the index entered the panel as a tradable symbol"
         missing = set(want) - got
@@ -271,17 +236,17 @@ def run(u):
 
 
 # ======================================================================================
-# SCORE-CACHE KEYS AND STALENESS.
+# Score-cache keys and staleness.
 # ======================================================================================
 
 # ---------------------------------------------------------------------------
-# CACHE RESOLUTION -- one place, so a stale or missing cache fails loudly
+# Cache resolution, in one place, so a stale or missing cache fails loudly.
 # ---------------------------------------------------------------------------
-# A panel's identity is the content of the CSVs it was built from: the sidecar
-# records source_key() over the constituent farm (every name and the sha256 of
-# its bytes). The directory is recorded but not compared, so a copied tree reuses
-# its cache. On a miss the builder rebuilds; a reader raises CacheSourceError with
-# the reason and the rebuild command. There is no flag to accept a stale panel.
+# A panel's sidecar records the code key and source_key() over the constituent
+# farm (every name and the sha256 of its bytes). The directory is recorded but not
+# compared, so a copied tree reuses its cache. On a miss the builder rebuilds; a
+# reader raises CacheSourceError with the reason and the rebuild command. There is
+# no flag to accept a stale panel.
 SOURCE_SIDECAR_SUFFIX = ".source"
 
 
@@ -303,19 +268,33 @@ def source_key_for(u):
     return source_key(list_dir(u.prepare_data_dir(), "*.csv"))
 
 
-def _code_tokens(src):
-    """The token stream of Python source with comments and blank lines removed.
+def _code_tokens(src, keep_docstrings=False):
+    """The token stream of Python source, without comments, blank lines and docstrings.
 
-    A comment or a blank line cannot change what the code computes, so neither
-    may change a cache key. Everything else -- names, operators, literals,
-    docstrings, error strings, indentation -- is kept, token by token.
+    A statement that is only a string is dropped unless keep_docstrings is set.
+    Everything else (names, operators, literals, error strings, indentation) is
+    kept, token by token. pit_membership_key calls it with keep_docstrings=True so
+    the existing pit keys stay valid.
     """
     import io
     import textwrap
     import tokenize
-    toks = tokenize.generate_tokens(io.StringIO(textwrap.dedent(src)).readline)
-    return "\x00".join(f"{t.type}:{t.string}" for t in toks
-                        if t.type not in (tokenize.COMMENT, tokenize.NL))
+    out, line = [], []
+    for t in tokenize.generate_tokens(io.StringIO(textwrap.dedent(src)).readline):
+        if t.type in (tokenize.COMMENT, tokenize.NL):
+            continue
+        line.append(t)
+        if t.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+            body = [x for x in line if x.type not in (tokenize.INDENT, tokenize.DEDENT,
+                                                       tokenize.NEWLINE, tokenize.ENDMARKER)]
+            if (not keep_docstrings and body
+                    and all(x.type == tokenize.STRING for x in body)):
+                line = [x for x in line if x.type in (tokenize.INDENT, tokenize.DEDENT,
+                                                       tokenize.ENDMARKER)]
+            out += line
+            line = []
+    out += line
+    return "\x00".join(f"{t.type}:{t.string}" for t in out)
 
 
 def _data_lines(path):
@@ -331,19 +310,14 @@ def _data_lines(path):
 def panel_code_key():
     """sha256 over everything besides the source CSVs that determines a panel.
 
-    The functions below are hashed as token streams without comment tokens
-    (_code_tokens), and the calendar without its `#` header (_data_lines), so
-    rewording a comment does not force a rebuild. Docstrings and error strings
-    are code tokens and are still covered.
-
-    The key recorded only the source data, so a change to the feature code left
-    every cached panel "current": a panel built by the old code would have been
-    read as the output of the new. Covered: the functions that build and score
-    the panel, the feature functions and their constants, market_data.py, the
-    seed list, HORIZON and the purge constants, the scoring floor
-    (start_axis.score_floor), the trading calendar and the LightGBM version.
-    Nothing else, so an edit to the backtest code does not force a 75-minute
-    rebuild.
+    Hashes the code only of the functions that build and score the panel, the
+    feature functions and the variance helpers: token streams without comments,
+    blank lines and docstrings (_code_tokens), so names, operators, literals and
+    error strings count. Also hashes the trading calendar without its `#` header
+    lines (_data_lines) and these constants: SEEDS, HORIZON, PURGE_EMBARGO, the
+    scoring floor (start_axis.score_floor), FEATS_V2, EXTREME_RET_HI,
+    EXTREME_RET_LO and the LightGBM version. Nothing else, so an edit to the
+    backtest code does not force a rebuild.
     """
     import hashlib
     import inspect
@@ -355,7 +329,7 @@ def panel_code_key():
                md.add_stock_features, md.add_market_relative_features,
                md.cross_sectional_normalize):
         h.update(_code_tokens(inspect.getsource(fn)).encode())
-    # The variance functions, token by token in file order.
+    # The variance helpers, in file order.
     for fn in (md._rolling_var_1d, md.rolling_var, md.rolling_std, md.group_mean_std):
         h.update(_code_tokens(inspect.getsource(fn)).encode())
     h.update(_data_lines(md.TRADING_CALENDAR))
@@ -377,8 +351,8 @@ RUN_KEY_FIELDS = ("panel_code", "source_digest")
 def write_cache_source(cache_path, u, key):
     """Record `key` beside a cache. Called by whoever writes the cache.
 
-    The key is taken BEFORE the build by the caller and passed in, so the
-    sidecar describes the files that were read, not whatever is on disk after.
+    The caller takes the key before the build, so the sidecar describes the
+    files that were read, not whatever is on disk after.
     """
     import json
     rel = root_relative(u.raw_data_dir)
@@ -394,15 +368,16 @@ def write_cache_source(cache_path, u, key):
 
 
 def pit_membership_key(u):
-    """What else a pit panel depends on: the membership file's bytes and the code
-    that applies it (market_data.apply_to_panel, member_mask and RENAMES). Static panels
-    carry no such field, so their sidecars are unchanged."""
+    """What else a pit panel depends on: the membership file's bytes, RENAMES, and
+    the code of market_data.apply_to_panel and member_mask, hashed by _code_tokens
+    with keep_docstrings=True so the existing pit keys stay valid. Static panels
+    carry no such field."""
     import hashlib
     import inspect
     import market_data as md
     h = hashlib.sha256(Path(u.membership_file).read_bytes())
-    h.update(_code_tokens(inspect.getsource(md.apply_to_panel)).encode())
-    h.update(_code_tokens(inspect.getsource(md.member_mask)).encode())
+    h.update(_code_tokens(inspect.getsource(md.apply_to_panel), keep_docstrings=True).encode())
+    h.update(_code_tokens(inspect.getsource(md.member_mask), keep_docstrings=True).encode())
     h.update(repr(sorted(md.RENAMES.items())).encode())
     return "sha256:" + h.hexdigest()
 
@@ -410,8 +385,8 @@ def pit_membership_key(u):
 def _cache_owner(path):
     """The registered universe whose cache `path` is, or None.
 
-    IMPORTED LAZILY. settings.py is imported by this module at its own import
-    time, and REGISTRY is built at the end of settings' import.
+    REGISTRY is imported lazily: this module imports settings at import time,
+    and settings builds REGISTRY at the end of its own import.
     """
     from settings import REGISTRY
     p = Path(path).resolve()
@@ -434,13 +409,13 @@ def cache_staleness(cache_path, u):
     try:
         rec = json.loads(side.read_text())
     except ValueError:
-        return (f"{side.name} is in the pre-2026-09-23 format (a directory path "
+        return (f"{side.name} is not JSON (it holds a directory path "
                 f"only), which cannot show whether a CSV was added or removed")
     code = panel_code_key()
     if rec.get("code") != code:
         return ("the code that builds panels changed since this one was built "
                 "(model.panel_code_key)" if rec.get("code") else
-                "it predates the code key (model.panel_code_key, 2026-09-24)")
+                "it records no code key (model.panel_code_key)")
     if getattr(u, "is_pit", False) and rec.get("membership") != pit_membership_key(u):
         return ("the membership file or the code that applies it changed since this "
                 "pit panel was built (model.pit_membership_key)")
@@ -473,7 +448,7 @@ def _verified(cache_path, what):
 
 
 # ---------------------------------------------------------------------------
-# WHAT DATA DID A PUBLISHED ARTEFACT COME FROM
+# The price data a published artefact came from.
 # ---------------------------------------------------------------------------
 # Published artefacts record a sha256 over every byte of the constituent farm
 # (what build_panel globs), not a row count: a supplier revision of the volume
@@ -501,11 +476,9 @@ def data_fingerprint(data_dir, raw_data_dir):
     import os
     d = Path(data_dir)
     files = list_dir(d, "*.csv")
-    # WHERE THE FARM'S FILES COME FROM. It now holds hard links or copies (see
-    # Universe.prepare_data_dir), so each entry is checked against the file of
-    # the same name in raw_data_dir: the same file, or a copy with the same size
-    # and mtime. The recorded value is unchanged for a farm built from
-    # raw_data_dir, which is what GATE 8 compares.
+    # The farm holds hard links or copies (Universe.prepare_data_dir), so each
+    # entry is checked against the file of the same name in raw_data_dir: the same
+    # file, or a copy with the same size and mtime. GATE 8 compares the result.
     raw = Path(raw_data_dir) if raw_data_dir else None
 
     def _from_raw(f):
@@ -524,10 +497,9 @@ def data_fingerprint(data_dir, raw_data_dir):
     else:
         target = f"MIXED: {sum(not _from_raw(f) for f in files)} entries not from raw_data_dir"
     key = source_key(files)
-    # They were absolute, so the same data in a second checkout wrote a
-    # different v34_params*.json. GATE 8 compares through root_relative() on
-    # both sides, so artefacts written with absolute paths before this still
-    # compare.
+    # Root-relative paths, so the same data in a second checkout writes the same
+    # v34_params*.json. GATE 8 compares through root_relative() on both sides, so
+    # artefacts that record absolute paths also compare.
     return {
         "link_dir": root_relative(d),
         "link_target_dir": root_relative(target) if target and not target.startswith("MIXED") else target,
@@ -542,10 +514,8 @@ def data_fingerprint(data_dir, raw_data_dir):
 def require_cache(path, what="score panel"):
     """Return `path` if it exists and is current, or raise with the remedy.
 
-    There used to be a working copy in /tmp and a permanent copy under
-    results*/metrics/, and this took both. /tmp is shared by every checkout on
-    a machine, so a second checkout read the first one's panel. Both copies are
-    now one file under cache/<tag>/.
+    Panels live under cache/<tag>/ in the checkout. A shared location such as
+    /tmp would let one checkout read another's panel.
     """
     p = Path(path)
     if p.exists():
@@ -560,7 +530,7 @@ def require_cache(path, what="score panel"):
 
 
 # ======================================================================================
-# FIT-CACHE AND SOURCE-DATA KEYS.
+# Fit-cache and source-data keys.
 # ======================================================================================
 # seed_cache_key() keys a cached model fit; source_key() keys the price CSVs a
 # panel is built from. Both hash content, never a path or an mtime. Callers pass
@@ -573,9 +543,10 @@ _SELF = Path(__file__).resolve()
 
 
 def seed_cache_key(code_files, panel_path, parts, length=16):
-    """Return a short hex key over code, panel content and the parts given.
+    """Return a short hex key over code files, panel content and `parts`.
 
-    `code_files` and `panel_path` are paths; `parts` is any repr-able structure.
+    `code_files` and `panel_path` are paths, hashed as whole files byte for byte
+    (this file is always included); `parts` is any repr-able structure.
     Raises rather than returning a weak key if a named file is missing: a key
     computed over a file that is not there would silently collide with one that
     had it.
@@ -599,7 +570,7 @@ def seed_cache_key(code_files, panel_path, parts, length=16):
 
 
 # ---------------------------------------------------------------------------
-# THE SOURCE-DATA KEY
+# The source-data key.
 # ---------------------------------------------------------------------------
 # For each file in name order: the stem, then the sha256 of its bytes. Published
 # v34_params*.json files record this digest and GATE 8 compares against it, so
@@ -625,7 +596,7 @@ def source_key(files):
 
     Returns {"digest": "sha256:<hex>", "n_files": n, "files": {stem: sha256}}.
     `files` may be symlinks; the bytes read are the targets'. The per-file map is
-    what lets a key miss say WHICH names were added, removed or changed.
+    what lets a key miss say which names were added, removed or changed.
     """
     h = hashlib.sha256()
     per = {}

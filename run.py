@@ -1,20 +1,23 @@
 """
-run.py -- one entry point: choose the universe and the arm, everything runs for it.
+run.py -- the entry point: choose universes and arms, and every step runs for them.
 
     python run.py --universe midcap150 --arm v3
     python run.py --universe all --arm all
     python run.py --universe nifty100 --arm v1 --rebal 5
     python run.py --list                 # resolve and print, run nothing
     python run.py --dry-run              # same, with output paths
+    python run.py --report NAME [ARGS]   # one hand-run report, no run folder
 
+`python run.py --help` lists the other options (tax, profile, survivorship,
+drawdown limit, capital, impact, cap, fixed capital, start, buy shortfall).
 Arm steps (backtest_runs.run_arm) take one Universe and one Arm; pipeline steps
 (backtest_runs.PIPELINE_ORDER) take a Universe or none. A new universe is one row
 in settings.py. Output: results*/metrics/ per universe, runs/ per run.
 """
 # ---------------------------------------------------------------------------
-# DETERMINISM PIN -- SET BEFORE ANY NUMERIC LIBRARY IS IMPORTED.
-# An OpenMP/BLAS runtime reads its thread count when it initialises at import, so
-# this must run before pandas or lightgbm arrive. Only `os` is imported above it.
+# Determinism pin, set before any numeric library is imported.
+# OpenMP/BLAS runtimes read their thread count when they initialise at import, so
+# this must run before pandas or lightgbm are imported.
 # ---------------------------------------------------------------------------
 import os as _os
 for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
@@ -41,17 +44,17 @@ from settings import REGISTRY             # noqa: E402
 from portfolio import ARMS, ALL_ARMS, SHIPPING as SHIPPING_ARMS            # noqa: E402
 
 # ---------------------------------------------------------------------------
-# SAVE AND RESTORE MODULE GLOBALS
+# Save and restore module globals
 # ---------------------------------------------------------------------------
-# run.py calls every step in one process, so a module global one step reassigns
+# Every step runs in one process, so a module global one step reassigns
 # (portfolio.TOP_N, market_data.set_mode(...), nautilus_port.set_depth_mode(...))
-# would be seen by every later step. `with pinned(): step.main()` restores the
-# watched globals afterwards. It does not cover state that is not a module global
-# (matplotlib figures, pandas options). Modules not yet imported are skipped.
+# would be seen by every later step. `with pinned(): step()` restores the watched
+# globals afterwards. State that is not a module global (matplotlib figures,
+# pandas options) is not covered.
 from contextlib import contextmanager                 # noqa: E402
 
-# module name -> the globals a caller is known to reassign. A name absent from
-# the module is skipped.
+# Module name -> the globals a caller is known to reassign. Names absent from the
+# module are skipped.
 WATCHED = {
     "portfolio":      ("TOP_N", "BUFFER", "REBAL", "VOL_WIN", "SLIPPAGE",
                        "START_CAPITAL", "CASH_YIELD"),
@@ -64,10 +67,9 @@ WATCHED = {
 
 
 def snapshot():
-    """Current values of every watched global, for modules that are loaded.
+    """Current values of every watched global in modules already imported.
 
-    Only already-imported modules are read: importing one here would make the guard
-    a side effect (nautilus_port pulls in nautilus_trader).
+    Modules are not imported here: nautilus_port would pull in nautilus_trader.
     """
     state = {}
     for name, attrs in WATCHED.items():
@@ -81,7 +83,7 @@ def snapshot():
 
 
 def restore(state):
-    """Put every snapshotted value back. Returns what it actually changed."""
+    """Put every snapshotted value back. Returns (module, name, new, old) per change."""
     changed = []
     for (name, a), old in state.items():
         mod = sys.modules.get(name)
@@ -96,13 +98,11 @@ def restore(state):
 
 @contextmanager
 def pinned(report=None, on_uncovered=None):
-    """Run a step, then put every watched global back the way it was.
+    """Run a block, then put every watched global back the way it was.
 
-    Only modules already imported when the block opens are covered: a module first
-    imported inside the block has no entry snapshot. Such a module is passed to
-    `on_uncovered`. Import the shared modules before entering the block.
-
-    `report` receives the list of globals actually restored.
+    Only modules imported before the block opens are covered; watched modules
+    first imported inside it are passed to `on_uncovered`. `report` receives the
+    list of globals restored.
     """
     before = snapshot()
     loaded_at_entry = {n for n in WATCHED if n in sys.modules}
@@ -118,29 +118,28 @@ def pinned(report=None, on_uncovered=None):
 
 
 # ---------------------------------------------------------------------------
-# THE INVOCATION CONTRACT
+# The invocation contract
 # ---------------------------------------------------------------------------
 #     def main()      whole-run step, invoked once.
 #     def main(u)     per-universe step, invoked once per universe
 #                     (backtest_runs.PIPELINE_ORDER's third field).
 # Arity is read with ast, without importing the step, so --list does not load
 # nautilus_trader.
-ALL_UNIVERSES = tuple(REGISTRY)          # NOT a literal list. See the check below.
+ALL_UNIVERSES = tuple(REGISTRY)
 
 
 def _declared_arity(scr, resolver):
     """How many arguments step `scr`'s function declares, read from the source.
 
-    `resolver` is backtest_runs.step_source: (file, function name). Returns None
-    when the file has no module-level function of that name, which is a separate
-    failure from a wrong arity and is reported as one.
+    `resolver` is backtest_runs.step_source, returning (file, function name).
+    Returns None when the file has no module-level function of that name.
     """
     import ast
     src, fn = resolver(scr)
     src = Path(src)
     tree = ast.parse(src.read_text(), filename=str(src))
-    for node in tree.body:                      # MODULE LEVEL ONLY -- a nested
-        if isinstance(node, (ast.FunctionDef,   # def of that name inside another function
+    for node in tree.body:                      # module level only: a nested def
+        if isinstance(node, (ast.FunctionDef,   # of that name does not count
                              ast.AsyncFunctionDef)) and node.name == fn:
             a = node.args
             return len(a.posonlyargs) + len(a.args) + len(a.kwonlyargs)
@@ -148,10 +147,10 @@ def _declared_arity(scr, resolver):
 
 
 def _resolve_arity(pipeline, resolver):
-    """Check every row's declared universe against its step's signature. REFUSE.
+    """Check every row's declared universe against its step's signature.
 
-    Every refusal happens at plan time and names the step. None may fall back to a
-    default: each would otherwise silently run less than was asked.
+    Raises SystemExit at plan time naming every mismatched step. Nothing falls back
+    to a default, which would silently run less than was asked.
     """
     bad = []
     for row in pipeline:
@@ -171,8 +170,8 @@ def _resolve_arity(pipeline, resolver):
             bad.append(f"    {label:<9} {scr:<28} main() takes a universe but "
                        f"PIPELINE_ORDER names none")
         elif tag is not None and tag not in REGISTRY:
-            # A step registered to a deleted universe would never be selected, and
-            # the run would still report success.
+            # A step registered to an unknown universe would never be selected,
+            # and the run would still report success.
             bad.append(f"    {label:<9} {scr:<28} names universe '{tag}', which the "
                        f"registry does not define (known: {', '.join(sorted(REGISTRY))})")
     if bad:
@@ -180,15 +179,14 @@ def _resolve_arity(pipeline, resolver):
             "INVOCATION CONTRACT VIOLATED -- refusing to start.\n"
             + "\n".join(bad)
             + "\n  A step declares whether it takes a universe by its signature;\n"
-              "  run_all.PIPELINE_ORDER declares which universe it is invoked for.\n"
+              "  backtest_runs.PIPELINE_ORDER declares which universe it is invoked for.\n"
               "  The two must agree. Nothing defaults.")
 
 
 def show(p):
-    """A path as the reader will recognise it: repo-relative when it is in the repo.
+    """A path relative to the repository when it is inside it, else as given.
 
-    A universe may put its metrics outside the checkout, so a path outside ROOT is
-    printed as is rather than letting Path.relative_to raise.
+    A universe may keep its metrics outside the checkout.
     """
     p = Path(p)
     try:
@@ -198,20 +196,16 @@ def show(p):
 
 
 def resolve_universes(name):
-    """ANY SUBSET OF THE REGISTERED UNIVERSES, size 1 to 4.
+    """The selected Universe rows for --universe.
 
-    Accepts "all" (every registered universe), a single tag, or a comma-separated
-    list -- "midcap150,nifty100". Whitespace around a tag is tolerated because a
-    shell quoting a list is the normal way this gets typed.
-
-    The result is in REGISTRY order, not the order typed, and a repeated tag counts
-    once: a selection is a set, so the same selection always produces the same
-    artefact names. Reporting order is settings.REPORT_ORDER.
+    Accepts "all", a single tag, or a comma-separated list ("midcap150,nifty100");
+    whitespace around a tag is ignored. The result is in REGISTRY order and a
+    repeated tag counts once, so the same selection always produces the same
+    artefact names. Under --survivorship pit, "all" means every universe with
+    point-in-time sources.
     """
     if name in ("all", None):
-        # Under --survivorship pit, "all" is the universes that have point-in-time
-        # sources. main() prints the ones left out and RUN.txt records them; see
-        # PIT_LEFT_OUT.
+        # Universes pit leaves out are printed by main() and kept in PIT_LEFT_OUT.
         from settings import survivorship_axis as _sva
         from settings import has_pit
         if not _sva.is_default():
@@ -221,7 +215,7 @@ def resolve_universes(name):
     if not want:
         raise SystemExit("--universe was empty; give a tag, a comma-separated list, "
                          f"or 'all'. known: {', '.join(REGISTRY)}")
-    # Names every unknown tag and refuses the retired short tags. Exit status 2.
+    # Names every unknown tag and exits with status 2.
     from settings import check_tags
     check_tags(want)
     sel = set(want)
@@ -229,14 +223,11 @@ def resolve_universes(name):
 
 
 def resolve_arms(name):
-    """ANY SUBSET OF THE FOUR ARMS, size 1 to 4.
+    """The selected Arm objects for --arm.
 
-    Accepts "all" (every arm), a single name, or a comma-separated list --
-    "v1,v3". As with --universe, the result is in ARMS order and a repeated name
-    counts once.
-
-    "all" is the core four. The stop arms v5 and v6 (portfolio.STOP_ARMS) are
-    selected by name only.
+    Accepts "all", a single name, or a comma-separated list ("v1,v3"). The result
+    is in ALL_ARMS order and a repeated name counts once. "all" is the core four;
+    the stop arms v5 and v6 (portfolio.STOP_ARMS) are selected by name only.
     """
     if name in ("all", None):
         return list(ARMS.values())
@@ -246,7 +237,6 @@ def resolve_arms(name):
                          f"list, or 'all'. known: {', '.join(ALL_ARMS)}")
     unknown = [t for t in want if t not in ALL_ARMS]
     if unknown:
-        # Every unknown name at once, not one per run.
         raise SystemExit(f"unknown arm(s) {', '.join(repr(t) for t in unknown)}; "
                          f"known: {', '.join(ALL_ARMS)}")
     sel = set(want)
@@ -254,22 +244,20 @@ def resolve_arms(name):
 
 
 def pipeline_steps(unis):
-    """The backtest_runs.py steps this selection invokes, IN ORDER, with their universe.
+    """The backtest_runs.py steps this selection invokes, in order, with their universe.
 
-    Order comes from backtest_runs.PIPELINE_ORDER and is never re-sorted: a consumer
-    must never precede its producer.
-
-    Each entry is (label, script, tag-or-None); tag is the argument main(u) will be
-    given. A whole-run step is always in the plan when anything is selected and
-    works out from the selection what to do.
+    Order is backtest_runs.PIPELINE_ORDER's and is never re-sorted, so a consumer
+    never precedes its producer. Returns (steps, backtest_runs namespace, dropped);
+    each step is (label, script, tag or None), where tag is the universe main(u)
+    is given. Whole-run steps are always included.
     """
     import backtest_runs
-    # The input table is rebuilt on every call, after main() has set every axis and
-    # swapped the registry rows.
+    # Rebuilt on every call: the inputs depend on the axes and registry rows main()
+    # has set.
     backtest_runs.REQUIRED_INPUTS = backtest_runs._required_inputs()
     mod = vars(backtest_runs)
 
-    # REFUSE BEFORE ANYTHING IS PLANNED, let alone run.
+    # Refuse before anything is planned.
     _resolve_arity(mod["PIPELINE_ORDER"], mod["step_source"])
 
     want = {u.tag for u in unis}
@@ -287,11 +275,7 @@ def pipeline_steps(unis):
 
 
 def arm_steps(unis, arms, rebal=None):
-    """One entry per (universe, arm).
-
-    Every pair is runnable. The second return value (skipped) is always empty;
-    callers unpack two.
-    """
+    """Every (universe, arm) pair, and an empty skipped list (callers unpack two)."""
     runs, skipped = [], []
     for u in unis:
         for a in arms:
@@ -300,16 +284,14 @@ def arm_steps(unis, arms, rebal=None):
 
 
 # ---------------------------------------------------------------------------
-# PRE-FLIGHT -- refuse to start rather than fail somewhere in the middle
+# Pre-flight: refuse to start rather than fail partway through
 # ---------------------------------------------------------------------------
 def preflight(args, plan):
-    """Every axis of the selection must name something that EXISTS, and the shared
-    metrics directory must hold nothing that belongs to a universe.
+    """Refuse to start unless every axis of the selection names something that exists
+    and the shared results/metrics holds no universe-tagged artefact.
 
-    A refusal, not a warning: a selection naming something nothing defines would
-    select an empty set and report success over a smaller pipeline, and a
-    universe-tagged artefact in results/metrics means a step writes a universe's
-    file into the shared directory. Each check names every offender.
+    An unknown name would select an empty set and report success over a smaller
+    pipeline. Raises SystemExit naming every offender.
     """
     import portfolio as _arms
     from settings import cadence as _cad
@@ -326,7 +308,7 @@ def preflight(args, plan):
     unknown_a = [a.name for a in plan["arms"] if a.name not in ALL_ARMS]
     if unknown_a:
         bad.append(f"arm(s) {sorted(unknown_a)} -- registry defines {sorted(ALL_ARMS)}")
-    # A SEALED STOP ARM IS REFUSED HERE, before any step runs, not halfway through.
+    # A sealed stop arm is refused here, before any step runs.
     import portfolio as _ar
     for a in plan["arms"]:
         if a.name in _ar.STOP_ARMS:
@@ -361,16 +343,15 @@ def preflight(args, plan):
                          + "\n  Nothing has run. See settings.py.")
 
 
-# The naming schemes a universe's artefacts use. FINAL_*/v2FINAL_* and v34_*
-# belong in each universe's results_<universe>/metrics/, never in the shared
-# results/metrics/.
+# Names of per-universe artefacts. They belong in results_<universe>/metrics/,
+# never in the shared results/metrics/.
 _UNIVERSE_ARTEFACT = re.compile(
     r"^(FINAL_|v2FINAL_|v34_|DAILY_LOG_|daily_trades_|daily_summary_|cash_series_)"
     r"|_(" + "|".join(sorted(REGISTRY)) + r")\.(csv|json|txt|png)$")
 
 
 def _universe_artefacts_in_shared_metrics():
-    """Filenames in results/metrics that belong to a universe. Empty is correct."""
+    """Filenames in results/metrics that belong to a universe; should be empty."""
     import settings
     d = Path(settings.METRICS_DIR)
     if not d.is_dir():
@@ -395,9 +376,8 @@ def build_plan(args):
     if args.steps in ("pipeline", "all"):
         _pipe_unis = list(unis)
         plan["pipeline"], plan["_run_all"], plan["dropped"] = pipeline_steps(_pipe_unis)
-        # Pit runs do not run the Nautilus port: it has no membership rule and no
-        # index exit, and pit cells are outside nt_verify. The removed steps are
-        # named in the plan.
+        # Pit runs skip the Nautilus port: it has no membership rule and no index
+        # exit, and pit cells are outside nt_verify. The plan names the skipped steps.
         from settings import survivorship_axis as _sva
         if not _sva.is_default():
             plan["pit_not_run"] = [e for e in plan["pipeline"] if e[1] in PIT_NOT_RUN]
@@ -462,7 +442,7 @@ def print_plan(plan, args, show_paths=False):
     if plan["pipeline"]:
         print(f"\n  PIPELINE STEPS ({len(plan['pipeline'])}), in backtest_runs.PIPELINE_ORDER order:")
         for label, scr, tag in plan["pipeline"]:
-            # WHAT THE STEP FUNCTION WILL BE GIVEN, not what it is believed to serve.
+            # The call the step function will receive.
             print(f"    {label:<9} {scr:<28} "
                   f"[{scr + '(' + tag + ')' if tag else scr + '()'}]")
     elif args.steps in ("pipeline", "all"):
@@ -524,8 +504,7 @@ def print_plan(plan, args, show_paths=False):
 def _cadence_arg(s):
     """--rebal value: a whole number of trading sessions, at least 1.
 
-    Checked at parse time so --list and --dry-run refuse it too; preflight() only
-    runs on a real run.
+    Checked at parse time so --list and --dry-run refuse it too.
     """
     try:
         n = int(s)
@@ -626,8 +605,8 @@ def _pcap_arg(s):
 def _dd_setup(ap, args):
     """Validate the drawdown-limit flags together and record the selection.
 
-    Before the plan is built, so --list and --dry-run name the dd paths and refuse
-    what a real run would refuse."""
+    Called before the plan is built, so --list and --dry-run show the dd paths and
+    refuse what a real run would refuse."""
     from settings import dd_axis as _dda
     if args.dd is None:
         if args.dd_m is not None or args.dd_floor is not None:
@@ -666,14 +645,14 @@ def _dd_port_note(args):
             + ". No nt_verify result covers these cells.")
 
 
-# THE HAND-RUN REPORTS, reached through `run.py --report NAME [ARGS]`. Each reads
-# its own arguments from sys.argv, as it did as a script; ARGS are passed through.
+# Hand-run reports, reached through `run.py --report NAME [ARGS]`. Each reads its
+# own arguments from sys.argv; ARGS are passed through.
 REPORTS = ("readme_tax_tables", "year_by_year", "capital_ladder", "cell_reports",
            "impact_sweep")
 
 
 def run_report(argv):
-    """No pipeline step and no run folder."""
+    """Run one hand-run report from REPORTS; no pipeline step and no run folder."""
     if not argv or argv[0] not in REPORTS:
         print(f"usage: run.py --report {{{','.join(REPORTS)}}} [ARGS]")
         return 2
@@ -701,8 +680,7 @@ def main(argv=None):
                     help="which kinds of step to run (default all)")
     ap.add_argument("--rebal", type=_cadence_arg, default=None,
                     help="rebalance cadence in trading days; omit for the default 20")
-    # Default "off", not None: for tax the two are the same selection, and spelling
-    # it out makes `--tax off` appear in --help and in the plan line.
+    # Default "off" rather than None so `--tax off` appears in --help and the plan.
     ap.add_argument("--tax", default="off", choices=("on", "off"),
                     help="charge Indian capital-gains tax in-loop (default off). "
                          "tax=on writes four _tax artefacts per universe and "
@@ -711,14 +689,13 @@ def main(argv=None):
                     help="execution-realism profile; research (default) reproduces "
                          "the published history exactly, tradeable applies the "
                          "participation cap. See costs.py.")
-    # Default static: today's members backfilled. pit swaps each selected universe
-    # for its point-in-time variant (settings.pit_variant) before the plan is built,
-    # because the input table and every path are derived from REGISTRY.
+    # Static backfills today's members. pit swaps each selected universe for its
+    # point-in-time variant (settings.pit_variant) before the plan is built, because
+    # the input table and every path are derived from REGISTRY.
     ap.add_argument("--survivorship", default="static", choices=("static", "pit"),
                     help="universe construction (default static). pit uses the "
                          "supplier's membership files and with-survivorship prices; "
                          "every artefact gets the _pit suffix. See settings.survivorship_axis.")
-    # Drawdown limit. Default off. Exploratory.
     ap.add_argument("--dd", type=_dd_limit_arg, default=None, metavar="L",
                     help="drawdown limit in percent (above 0, at most 50); off by default. "
                          "Exposure = max(F, min(1, m*(W-(1-L)*M)/W)). Exploratory, not "
@@ -728,12 +705,10 @@ def main(argv=None):
                          "invested at a peak)")
     ap.add_argument("--dd-floor", type=_dd_floor_arg, default=None, metavar="F",
                     help="exposure floor for --dd in percent (above 0, at most 100; default 25)")
-    # Default Rs 10,00,000.
     ap.add_argument("--capital", type=_capital_arg, default=None, metavar="RUPEES",
                     help="starting capital in whole rupees, at least 100000 (default "
                          "1000000). See settings.capital_axis.")
-    # --impact and --cap need --profile tradeable; under research either one is
-    # refused, not ignored.
+    # --impact and --cap need --profile tradeable; under research they are refused.
     ap.add_argument("--impact", type=_impact_arg, default=None, metavar="K",
                     help="square-root market impact coefficient k, on buys and sells "
                          "(default 0, off; tradeable profile only). See settings.impact_axis.")
@@ -741,7 +716,6 @@ def main(argv=None):
                     help="participation cap as a fraction of prior-20-session median "
                          "volume (default: the profile's own, 1.0 under tradeable; "
                          "tradeable profile only). See settings.pcap_axis.")
-    # Default off: positions compound.
     ap.add_argument("--fixed-capital", action="store_true",
                     help="size every rebalance from min(--capital, equity) and never "
                          "reinvest profit above it (default off, compounded). Refused "
@@ -750,7 +724,6 @@ def main(argv=None):
                     help="backtest start (default 2019-01-01). Scoring starts three "
                          "years earlier. A pit run starts at the later of this and the "
                          "first membership row. See settings.start_axis.")
-    # Default trim (settings.BUY_SHORTFALL).
     ap.add_argument("--buy-shortfall", choices=("trim", "refuse"), default=None,
                     help="a buy cash cannot fully pay for: trim it to the largest whole "
                          "quantity that fits, if at least half the wanted quantity, "
@@ -779,9 +752,8 @@ def main(argv=None):
     import settings
     settings.shortfall_axis.set_selection(args.buy_shortfall)
 
-    # Every axis is recorded here, before the plan is built, so --list and --dry-run
-    # compose their paths from the same selection a real run writes under. The tax
-    # bool is built here and nowhere else.
+    # Every axis is recorded before the plan is built, so --list and --dry-run
+    # compose paths from the same selection a real run writes under.
     from settings import cadence as _cad
     import costs
     import settings
@@ -800,14 +772,14 @@ def main(argv=None):
             _axis.check_profile()
         except ValueError as e:
             ap.error(str(e))
-    # A non-default starting capital needs a cost model that sees size: under
-    # research every capital gives the same return, and under tradeable the run
-    # must state the impact coefficient, 0 included.
+    # A non-default capital needs a cost model that sees size: under research every
+    # capital gives the same return, and under tradeable the run must state the
+    # impact coefficient, 0 included.
     _why = _capa.refusal(settings.profile_axis.selected(), args.impact is not None)
     if _why:
         ap.error(_why)
 
-    # BEFORE use_pit: a pit row takes its start from the static row's window.
+    # Before use_pit: a pit row takes its start from the static row's window.
     from settings import start_axis as _sta
     _sta.set_selection(args.start)
 
@@ -837,10 +809,10 @@ def main(argv=None):
 
 
 def require_price_data(plan):
-    """Stop before STEP 10a, with one message, if a selected universe has no price files.
+    """Raise SystemExit before any step if a selected universe has no price files.
 
-    The price data is not in git. Checked here, before execute() writes a run
-    folder or a cache."""
+    The price data is not in git. Checked before execute() writes a run folder or
+    a cache."""
     missing = [u for u in plan["universes"]
                if not settings.list_dir(u.raw_data_dir or u.data_dir, "*.csv")]
     if missing:
@@ -854,12 +826,12 @@ def require_price_data(plan):
 
 
 def run_folder(plan, args):
-    """runs/<timestamp>_<selection>_r<cadence><axes>/ for this invocation. Not created here.
+    """runs/<timestamp>_<selection>_r<cadence><axes>/ for this invocation; not created.
 
-    THE AXES COME FROM settings.path_tail, the rule the arm directories use, with "_"
-    for "@": "_tradeable", "_tax", "_pit", "_dd20" in AXES order, "" at each
-    default. The cadence is already spelled by run_folder_name, so the tail is
-    taken at the default cadence.
+    The axes come from settings.path_tail, as for the arm directories, with "_" for
+    "@" ("_tradeable", "_tax", "_pit", "_dd20" in AXES order, "" at each default).
+    run_folder_name already spells the cadence, so the tail is taken at the default
+    cadence.
     """
     uni = [u.tag for u in plan["universes"]]
     arm = [a.name for a in plan["arms"]]
@@ -869,15 +841,11 @@ def run_folder(plan, args):
 
 
 def collect_run_folder(plan, args, t_start, dest, thin=None):
-    """Copy everything THIS invocation produced into its own run folder.
+    """Copy every artefact this invocation produced into its run folder, and write RUN.txt.
 
-    Copies, not hard links: the steps rewrite the canonical artefacts in place,
-    so a hard link would let a later run change this folder.
-
-    "Produced" means modified at or after t_start, which is taken before the
-    first step. A file rewritten identically still counts.
-
-    Called only on success. A run that failed leaves no run folder; see execute().
+    "Produced" means modified at or after t_start, taken before the first step.
+    Copies rather than hard links, because steps rewrite the canonical artefacts in
+    place. Called only on success.
     """
     import shutil
     uni = [u.tag for u in plan["universes"]]
@@ -891,8 +859,7 @@ def collect_run_folder(plan, args, t_start, dest, thin=None):
         for f in settings.list_dir(base, recursive=True):
             if not f.is_file() or f.stat().st_mtime < t_start:
                 continue
-            # DO NOT RECURSE INTO RUN FOLDERS. runs/ is an artefact dir, and a
-            # previous invocation's folder sits inside it.
+            # Skip run folders: runs/ is an artefact dir and holds earlier runs.
             if dest in f.parents or any(pp.name.startswith("20") and pp.parent.name == "runs"
                                         for pp in f.parents):
                 continue
@@ -909,23 +876,20 @@ def collect_run_folder(plan, args, t_start, dest, thin=None):
                 failed.append(f"{f.relative_to(ROOT)}: {e}")
     from settings import tax as _tax
     import time as _time
-    # HOLDINGS WHOSE PRICE FILE ENDS BEFORE THE WINDOW (reports.py, run_lines):
-    # printed into run.log here and written to RUN.txt below. None in most runs,
-    # and then neither file gains a line.
+    # Holdings whose price file ends before the window (reports.run_lines), for
+    # run.log and RUN.txt. Usually none.
     import reports as tradability
     stuck = tradability.run_lines(plan["universes"], plan["arms"])
     for line in stuck:
         print(line)
-    # CAN THE UNIVERSE ABSORB THESE ORDERS (costs.py)? Printed into run.log here
-    # and written to RUN.txt below; read from this run's own artefacts, so no
-    # results file changes.
+    # Whether the universe can absorb these orders (costs.capacity_lines), for
+    # run.log and RUN.txt, read from this run's own artefacts.
     cap_lines = _capacity_lines(plan, t_start)
     for line in cap_lines:
         print(f"  {line}")
     dest.mkdir(parents=True, exist_ok=True)
-    # started/finished are epoch seconds. checks.py --since reads them to find
-    # the runs that finished after --since and what they selected; see
-    # read_run_record(). Older folders lack both lines.
+    # started/finished are epoch seconds; checks.py --since reads them through
+    # read_run_record().
     (dest / "RUN.txt").write_text(
         f"started   : {t_start:.3f}\n"
         f"finished  : {_time.time():.3f}\n"
@@ -952,10 +916,10 @@ def collect_run_folder(plan, args, t_start, dest, thin=None):
 
 
 def _capacity_lines(plan, t_start):
-    """costs.capacity_lines for every arm run this invocation audited, from its COSTS_ and
-    daily_skipped_ files. An arm whose COSTS file this run did not write gets one
-    "not measured" line; a failure to measure is reported, never raised, because the
-    run's results are already complete."""
+    """costs.capacity_lines for every arm run, from its COSTS_ and daily_skipped_ files.
+
+    An arm whose COSTS file this run did not write gets a "not measured" line. A
+    failure to measure is reported as a line, not raised: the results are complete."""
     import costs
     import backtest_runs as _as
     from market_data import read_table
@@ -978,15 +942,14 @@ def _capacity_lines(plan, t_start):
 
 
 def _bias_section(plan):
-    """RUN.txt's bias lines: one per selected universe that carries a bias label
-    (Universe.bias_note), none otherwise, so every other RUN.txt is unchanged."""
+    """RUN.txt's bias lines: one per selected universe with a Universe.bias_note."""
     return "".join(f"bias      : {u.tag} -- {u.bias_note}\n"
                    for u in plan["universes"] if getattr(u, "bias_note", None))
 
 
 def _survivorship_section(plan):
-    """RUN.txt's survivorship lines: none in a static run, so a static RUN.txt is
-    unchanged; in a pit run the mode and each universe's pit record."""
+    """RUN.txt's survivorship lines: none in a static run; in a pit run the mode,
+    the universes left out and each universe's pit record."""
     from settings import survivorship_axis as _sva
     if _sva.is_default():
         return ""
@@ -999,8 +962,7 @@ def _survivorship_section(plan):
 
 
 def _dd_section():
-    """RUN.txt's drawdown-limit line: none when the axis is off, so RUN.txt is
-    unchanged; checks.py --since reads it back (read_run_record)."""
+    """RUN.txt's drawdown-limit line, none when off. read_run_record parses it."""
     from settings import dd_axis as _dda
     if _dda.is_default():
         return ""
@@ -1010,13 +972,13 @@ def _dd_section():
 
 
 def _capital_section():
-    """RUN.txt's capital line: none at the default, so RUN.txt is unchanged."""
+    """RUN.txt's capital line, none at the default."""
     from settings import capital_axis as _capa
     return "" if _capa.is_default() else f"capital   : {_capa.selected()}\n"
 
 
 def _impact_pcap_section():
-    """RUN.txt's impact and cap lines: none at the defaults, so RUN.txt is unchanged."""
+    """RUN.txt's impact and cap lines, none at the defaults."""
     from settings import impact_axis as _impa
     from settings import pcap_axis as _pca
     return (("" if _impa.is_default() else f"impact    : {_impa.selected():g}\n")
@@ -1024,20 +986,20 @@ def _impact_pcap_section():
 
 
 def _fixed_section():
-    """RUN.txt's fixed-capital line: none when off, so RUN.txt is unchanged."""
+    """RUN.txt's fixed-capital line, none when off."""
     from settings import fixed_axis as _fxa
     return "" if _fxa.is_default() else "fixed     : on\n"
 
 
 def _start_section():
-    """RUN.txt's backtest-start line: none at the default, so RUN.txt is unchanged."""
+    """RUN.txt's backtest-start line, none at the default."""
     from settings import start_axis as _sta
     return "" if _sta.is_default() else f"start     : {_sta.selected().date()}\n"
 
 
 def _buy_shortfall_section():
-    """RUN.txt's buy-shortfall line, written for every run. An older RUN.txt
-    without it is from a run that refused every short buy."""
+    """RUN.txt's buy-shortfall line, written for every run. A RUN.txt without it
+    is read as a run that refused every short buy."""
     import portfolio as _bsf
     import settings
     return f"buy_shortfall : {settings.shortfall_axis.selected()}\n"
@@ -1077,10 +1039,10 @@ class _Tee:
 def read_run_record(folder):
     """What a run folder's RUN.txt says the run selected, or None if it has none.
 
-    Returns a dict: folder, universes (list of tags), arms (list), cadence,
-    profile, tax, pipeline_steps and arm_runs (counts), started and finished
-    (epoch seconds). A folder written before RUN.txt carried started/finished
-    takes started from its name's timestamp and finished from run.log's mtime.
+    Returns a dict: folder, universes and arms (lists), cadence, profile, tax, the
+    axis values, pipeline_steps and arm_runs (counts), started and finished (epoch
+    seconds). Without started/finished lines, started comes from the folder name's
+    timestamp and finished from run.log's mtime.
     """
     import datetime
     folder = Path(folder)
@@ -1109,22 +1071,16 @@ def read_run_record(folder):
     return {"folder": folder, "universes": split(kv["universes"]),
             "arms": split(kv.get("arms", "")), "cadence": kv.get("cadence"),
             "profile": kv.get("profile"), "tax": kv.get("tax"),
-            # Absent from older RUN.txt files: those runs were static.
+            # Missing means static.
             "survivorship": kv.get("survivorship", "static"),
-            # Absent from every RUN.txt of a run without --dd.
             "dd": _parse_dd(kv.get("dd")),
-            # Absent from every RUN.txt of a run at the default capital.
             "capital": int(kv["capital"]) if kv.get("capital") else None,
-            # Absent from every RUN.txt of a run at k 0 and at the profile's cap.
             "impact": float(kv["impact"]) if kv.get("impact") else None,
             "pcap": float(kv["pcap"]) if kv.get("pcap") else None,
-            # Absent from every RUN.txt of a compounded run.
             "fixed": kv.get("fixed") == "on",
-            # Absent from every RUN.txt of a run from the default start.
             "start": kv.get("start"),
-            # Absent from older RUN.txt files. Those runs refused short buys but
-            # wrote unsuffixed names, so None (the naming default) finds their files.
-
+            # Missing means a run that refused short buys and wrote unsuffixed
+            # names, so None (the naming default) finds its files.
             "buy_shortfall": kv.get("buy_shortfall"),
             "pipeline_steps": int(m.group(1)), "arm_runs": int(m.group(2)),
             "started": started, "finished": finished}
@@ -1141,8 +1097,7 @@ def _parse_dd(v):
 
 def runs_finished_since(since):
     """read_run_record() for every run folder under runs/ that finished at or
-    after `since`, oldest first. A failed run writes no run folder, so it is not
-    among them."""
+    after `since`, oldest first. Failed runs write no run folder."""
     base = ROOT / "runs"
     out = []
     for d in settings.list_dir(base, "20*_r*"):
@@ -1156,19 +1111,14 @@ RUN_LOCK = ROOT / "runs" / ".run.lock"
 
 
 def take_run_lock(dest):
-    """Refuse to start while another run is active in this folder.
+    """Take the run lock, or raise SystemExit if another run is active in this folder.
 
-    Two runs started together in one folder copied each other's files into
-    their run folders: collect_run_folder takes every artefact modified after
-    the run started, and it cannot tell which run wrote a file. Collecting only
-    files a run wrote would not be enough either, because two runs of the same
-    cell write the same canonical files and the later write replaces the earlier
-    one. So only one run may be active at a time.
-
-    The lock is an flock on runs/.run.lock, so the operating system releases it
-    when the process exits, including on a crash or kill. The file holds the
-    active run's details for the refusal message; it is not the lock itself, and
-    a leftover file does not block anything.
+    collect_run_folder copies every artefact modified after the run started and
+    cannot tell which run wrote it, and two runs of one cell write the same
+    canonical files, so only one run may be active at a time. The lock is an
+    flock on runs/.run.lock, released by the OS when the process exits. The file
+    holds the active run's details for the message; a leftover file blocks nothing.
+    Returns the open file handle, which must stay open.
     """
     import fcntl
     import time as _time
@@ -1196,23 +1146,22 @@ def take_run_lock(dest):
 
 
 def execute(plan, args):
-    """Run the plan, and make a failure impossible to mistake for a result.
+    """Run the plan so that a failure cannot be mistaken for a result. Returns 0 or 1.
 
-      1. EVERY ARM-RUN DIRECTORY THIS RUN WILL WRITE IS EMPTIED AT THE START and
-         holds RUN_IN_PROGRESS.txt until its own outputs are written. A run that
-         fails leaves FAILED.txt there, naming the step, and no chart.
-      2. THE RUN FOLDER AND ITS run.log ARE WRITTEN ONLY ON SUCCESS. A failed run's
-         log is kept as runs/<name>_FAILED.log.
-      3. A FAILURE EXITS 1 WITH ONE LINE NAMING THE STEP, its script and its
-         universe, above the traceback.
+      1. Every arm-run directory the run will write is emptied at the start and
+         holds RUN_IN_PROGRESS.txt until its outputs are written. On failure it
+         holds FAILED.txt naming the step, and no chart.
+      2. The run folder and its run.log are written only on success. A failed
+         run's log is kept as runs/<name>_FAILED.log.
+      3. A failure returns 1 and prints one line naming the step, its script and
+         its universe, after the traceback.
     """
     import sys as _sys
     import traceback
     state = {"step": "before the first step", "pending": [], "t_start": None}
     dest = run_folder(plan, args)
     (ROOT / "runs").mkdir(exist_ok=True)
-    # Held until this process exits, which releases it. Kept in a local so the
-    # file handle is not closed early.
+    # Held until the process exits; kept in a local so the handle stays open.
     lock = take_run_lock(dest)  # noqa: F841
     log_tmp = ROOT / "runs" / f".{dest.name}.log.inprogress"
     fh = open(log_tmp, "w")
@@ -1247,9 +1196,7 @@ def execute(plan, args):
         if not fh.closed:
             fh.close()
     log_tmp.rename(dest / "run.log")
-    # AFTER THE RUN IS COMPLETE AND ONLY ON SUCCESS. Neither call raises or changes
-    # the exit code. refresh_dashboard writes to dashboard/ and appends its result
-    # to this run's run.log.
+    # Only on success. Neither call raises or changes the exit code.
     refresh_dashboard(dest / "run.log")
     readme_table_check()
     return 0
@@ -1277,22 +1224,15 @@ def _append_to_log(log_path, lines):
 
 
 def refresh_dashboard(log_path=None):
-    """Re-export dashboard/dashboard_data.json and rebuild dashboard/dashboard.html, so
-    the page includes the run that just finished.
+    """Re-export dashboard/dashboard_data.json and rebuild dashboard/dashboard.html.
 
-    Runs `dashboard.py export` and then `dashboard.py build` as
-    subprocesses, within DASHBOARD_TIMEOUT_S together. Both write to temporary files in
-    dashboard/, which replace the live files only when both steps succeed: on any
-    error or timeout the previous dashboard is left as it was. Any warning the export
-    prints about dashboard/PUBLISHED_RUNS.txt (a newer run of a published combination
-    with different headline figures) is passed on, one line each. The page is replaced
-    before the data file, so the page that opens is never older than the data. Called
-    only after the run folder and run.log exist; the run's own outputs and exit code
-    do not depend on it.
-
-    The result is appended to log_path (the run's run.log): one line on success; on
-    failure the reason and the last DASHBOARD_ERROR_LINES lines of the failing step's
-    output.
+    Runs `dashboard.py export` then `dashboard.py build` as subprocesses, within
+    DASHBOARD_TIMEOUT_S together, writing temporary files that replace the live
+    ones only when both succeed; otherwise the previous dashboard stays. The page
+    is replaced before the data file. Export warnings about
+    dashboard/PUBLISHED_RUNS.txt are passed on. The result is appended to log_path:
+    one line on success, or the reason and the last DASHBOARD_ERROR_LINES lines of
+    the failing step's output.
     """
     import subprocess
     import time as _time
@@ -1344,9 +1284,10 @@ def refresh_dashboard(log_path=None):
 
 
 def readme_table_check():
-    """Read-only: compare README.md's tax-on tables with `run.py --report
-    readme_tax_tables --print`, which writes nothing. Prints one warning line naming each table that
-    differs, and nothing when they agree. Writes no file."""
+    """Compare README.md's tax-on tables with `run.py --report readme_tax_tables --print`.
+
+    Prints one warning line naming the tables that differ, nothing when they
+    agree. Writes no file."""
     import subprocess
     begin = "<!-- tax-on tables: written by run.py --report readme_tax_tables; do not edit by hand -->"
     end = "<!-- end of tax-on tables -->"
@@ -1388,9 +1329,9 @@ def _pit_setup(plan):
     """Pit runs only: check the pit inputs against data/RAW_DATA_SHA256_PIT.txt,
     load every selected universe's membership, and print its record.
 
-    The verdict, the residual survivorship and the look-ahead note go into this log
-    here, into RUN.txt (_survivorship_section) and into every params JSON
-    (v34_common), so no pit figure travels without them.
+    The record (verdict, residual survivorship, look-ahead note) also goes into
+    RUN.txt (_survivorship_section) and every params JSON (backtest_runs), so no
+    pit figure travels without it.
     """
     from settings import survivorship_axis as _sva
     if _sva.is_default():
@@ -1408,7 +1349,7 @@ def _pit_setup(plan):
     for u in plan["universes"]:
         m = market_data.load(u.membership_file, index_name=u.tag, price_dir=u.raw_data_dir,
                      allow_invalid=True)
-        # CURRENT MEMBERS ARE THE FILE'S LAST ROW: who is in the index today.
+        # Current members are the file's last row.
         rec = market_data.pit_record(m, u.raw_data_dir, m.lists[-1],
                              u.date_range[0], u.date_range[1])
         rec["window_start"] = str(u.date_range[0].date())
@@ -1423,7 +1364,7 @@ def _pit_setup(plan):
 
 
 def _execute(plan, args, state):
-    """Run the plan in ONE process, carrying backtest_runs.py's four safety mechanisms."""
+    """Run the plan in one process; `state` records the current step for execute()."""
     import importlib
     import time
 
@@ -1431,34 +1372,24 @@ def _execute(plan, args, state):
     if mod is None:
         _, mod, _ = pipeline_steps(plan["universes"])
 
-    # TELL THE STEPS WHAT WAS SELECTED, not just what is registered.
-    # A step that builds MULTI-UNIVERSE output cannot get this from REGISTRY: with
-    # `--universe midcap150,nifty100` the registry still holds six more, and the
-    # fair-comparison chart would put universes on the page that nobody asked for. Set once, here,
-    # before any step runs, so every step sees the same answer.
-    # PRE-FLIGHT FIRST, BEFORE ANY SELECTION IS RECORDED OR ANY STEP RUNS.
     preflight(args, plan)
 
     import settings
+    # Record the selection, not just what is registered: multi-universe outputs
+    # must show only the selected universes. Set once, before any step runs.
     settings.universe_axis.set_selection([u.tag for u in plan["universes"]])
-    # THE SAME FOR ARMS. run_v34 is reached through the ENGINE, a pipeline step
-    # selected by universe, so it cannot be handed the arm selection as an
-    # argument the way run_arm is -- it has to read it. Set here, once, beside
-    # the universe selection.
+    # run_v34 is reached through a pipeline step selected by universe, so it reads
+    # the arm selection rather than taking it as an argument.
     import portfolio as _arms
     _arms.set_selection([a.name for a in plan["arms"]])
-    # CADENCE, PROFILE AND TAX were recorded in main(), before the plan was built,
-    # so the plan, --dry-run and this run compose paths from one selection.
+    # Cadence, profile, tax and the other axes were recorded in main().
     from settings import cadence as _cad  # noqa: F401
     import costs
     import settings
     from settings import tax as _tax  # noqa: F401
-    # THE FIFTH AXIS was set in main(), before the plan was built, because the
-    # registry swap has to precede it. Here, in a pit run, each universe's
-    # membership is loaded and its record printed before any number exists.
+    # In a pit run, load each universe's membership and print its record first.
     _pit_setup(plan)
-    # THE SIXTH AXIS was set in main() too. Said here, before any number exists,
-    # and the cells the port cannot check are named.
+    # Announce a drawdown limit and the cells the port cannot check.
     from settings import dd_axis as _dda
     if not _dda.is_default():
         print("\n" + "!" * 90)
@@ -1466,40 +1397,22 @@ def _execute(plan, args, state):
               f"on has been validated")
         print(f" {_dd_port_note(args)}")
         print("!" * 90, flush=True)
-    # LOUD, AT THE START, BEFORE ANY NUMBER EXISTS. A run under a non-default
-    # profile completes and exits 0, which is indistinguishable from a run that was
-    # checked unless something says otherwise. costs.gate_status() owns the
-    # words; this prints them where the reader is looking before the output
-    # scrolls, and the same sentence is written into v34_params{SFX}.json so it
-    # survives the terminal.
+    # A run under a non-default profile exits 0 like a checked run, so its gate
+    # status (costs.gate_status) is printed at the start and again at the end, and
+    # written into v34_params{SFX}.json.
     _gs = costs.gate_status()
     if _gs:
         print("\n" + "!" * 90)
         print(f" PROFILE '{settings.profile_axis.selected()}' -- {_gs}")
         print("!" * 90, flush=True)
 
-    # SAFETY 1 -- the determinism pin is already set, at the top of this file,
-    # before any numeric import. Nothing to do here; it is listed so the four are
-    # accounted for in one place.
-
-    # THE WORKING DIRECTORY IS ROOT, AND THAT IS NOT COSMETIC.
-    # backtest_runs.run() spawned every step with an explicit cwd=ROOT. In process there
-    # is no cwd argument, so a step is handed whatever directory the shell happened
-    # to be in -- and nautilus_port.py nt_export_scores builds its four input paths as
-    # bare relatives ("results/metrics/v5_expanding_cache.csv"). Without this,
-    # run.py works from the repo root and fails from anywhere else, on one step,
-    # with a FileNotFoundError that names a path the reader can see exists.
+    # Steps run in process and some resolve paths relative to the working
+    # directory, so work from ROOT whatever directory the shell is in.
     _os.chdir(ROOT)
 
 
-    # SAFETY 3 -- --fresh deletes the SELECTED universes' panels and nothing else.
-    # It used to walk two fixed lists: every registered universe's permanent panel
-    # and fourteen /tmp names, none of them a live universe's. So it deleted seven
-    # unselected universes' panels and missed the selected one's /tmp copy, and
-    # the build step then reused that copy -- "full rebuild" printed, nothing
-    # rebuilt. Without --fresh nothing is restored or copied: there is one panel
-    # per universe, and build_scores decides from its content key whether it is
-    # current.
+    # --fresh deletes the selected universes' panels and nothing else. Without it,
+    # build_scores decides from each panel's content key whether it is current.
     if args.fresh:
         import model
         import settings
@@ -1511,8 +1424,7 @@ def _execute(plan, args, state):
             print(f"--fresh: {u.tag}: deleted {len(gone)} panel file(s) under "
                   f"{show(u.score_cache.parent)}/; they are rebuilt below")
 
-    # MARK EVERY ARM-RUN DIRECTORY THIS RUN WILL WRITE, before any step runs.
-    # See execute(): emptied now, RUN_IN_PROGRESS.txt until run_arm writes it.
+    # Empty and mark every arm-run directory this run will write (see execute()).
     for u, a in plan["arm_runs"]:
         d = settings.run_dir(u, a, args.rebal)
         d.mkdir(parents=True, exist_ok=True)
@@ -1524,19 +1436,16 @@ def _execute(plan, args, state):
             "A run writing this directory started and has not finished.\n")
         state["pending"].append(d)
 
-    # Stated once per run, as run_all.main() did, so the log itself records which
-    # universe construction produced the numbers under it.
+    # State once per run which universe construction produced the numbers below.
     import market_data
     print(f"SURVIVORSHIP: {market_data.describe_state()}\n")
-    # THE BIAS LABEL of every selected universe that carries one (Universe.bias_note),
-    # in the log as well as RUN.txt, so no figure under it travels without it.
+    # The bias label of every selected universe that has one, in the log and RUN.txt.
     for u in plan["universes"]:
         if getattr(u, "bias_note", None):
             print(f"BIAS ({u.tag}): {u.bias_note}\n")
 
-    # CALENDAR SESSIONS THE DATA LACKS, REPORTED ONLY. A session inside the window
-    # where fewer than half of the names spanning it have a row is printed here
-    # and written to RUN.txt.
+    # Calendar sessions the data lacks, reported only: sessions in the window where
+    # fewer than half of the names spanning them have a row. Also written to RUN.txt.
     import market_data
     state["thin"] = {u.tag: market_data.thin_sessions(u.prepare_data_dir())
                      for u in plan["universes"]}
@@ -1553,40 +1462,28 @@ def _execute(plan, args, state):
     state["t_start"] = t_start
     for label, scr, tag in plan["pipeline"]:
         state["step"] = f"{label} {scr}" + (f" [{tag}]" if tag else "")
-        # The step that owns a panel decides whether to rebuild it (model.run
-        # returns early); --fresh unlinks the panel above so the step finds no
-        # cache. The input guard is evaluated against this row's universe (`tag`),
-        # not the run's selection, so a per-universe step never demands another
-        # universe's files.
+        # Inputs are checked against this row's universe, not the whole selection,
+        # so a per-universe step never demands another universe's files.
         mod["check_inputs"](label, scr, tag)
         print("\n" + "=" * 90); print(f">>> {label}  {scr}"); print("=" * 90, flush=True)
         t0 = time.time()
-        # IN PROCESS, NOT SPAWNED. Every step has main() (S4). pinned()
-        # restores any shared module global a step reassigns, which a subprocess used
-        # to get for free by exiting.
+        # Steps run in process; pinned() restores any watched global a step reassigns.
         with pinned(
                 report=lambda ch: print(f"    [restored leaked globals: "
                                         f"{', '.join(f'{m}.{a}' for m, a, _, _ in ch)}]"),
                 on_uncovered=lambda ms: print(f"    [note: {', '.join(ms)} imported "
                                               f"inside the step; not covered by the guard]")):
-            # THE CONTRACT, AT THE ONE DISPATCH SITE. One branch on arity, and
-            # both forms go through the same pinned() guard, the same
-            # check_inputs, the same timing and logging above and below.
+            # The single dispatch site: one branch on arity.
             _step = mod["step_function"](scr)
-            # PIT RUNS: this universe's membership for the step; None otherwise, and
-            # for a whole-run step (make_daily_log sets it per universe itself).
+            # Pit runs: this universe's membership; None otherwise and for whole-run
+            # steps (make_daily_log sets it per universe itself).
             import market_data
             market_data.MEMBERSHIP = market_data.membership_for(REGISTRY[tag]) if tag else None
             _step(REGISTRY[tag]) if tag else _step()
         print(f"    [{label} done in {(time.time()-t0)/60:.1f} min]")
 
-    # A DROPPED COMBINATION IS ANNOUNCED, NOT SILENTLY OMITTED.
-    # arm_steps() separates the (universe, arm) pairs that cannot run from the ones
-    # that can (today none is excluded). print_plan showed them under SKIPPED, but
-    # only on --list/--dry-run: an actual run once did three of four requested
-    # combinations and said nothing about the fourth. A selection that quietly does less than it was
-    # asked is the failure this project keeps finding; it is reported here, in the
-    # run's own log, where the person who asked for it will read it.
+    # Any (universe, arm) pair arm_steps() could not run is reported in the run log,
+    # not only by --list. arm_steps() currently skips none.
     if plan["skipped"]:
         print("\n" + "=" * 90)
         print(f"NOT RUN ({len(plan['skipped'])}) -- combinations a frozen universe "
@@ -1617,26 +1514,20 @@ def _execute(plan, args, state):
     print(f"DONE in {(time.time()-t_start)/60:.1f} min   "
           f"({len(plan['pipeline'])} pipeline steps, {len(plan['arm_runs'])} arm runs)")
     print("=" * 90)
-    # AND AGAIN AT THE END, because the start banner is 200 lines up by now and
-    # "DONE" is the line a reader stops at. Saying it twice is the point: the one
-    # thing that must not be inferred from a clean exit is that the numbers were
-    # checked.
+    # The gate status again at the end, where a reader stops.
     _gs2 = costs.gate_status()
     if _gs2:
         print("!" * 90)
         print(f" PROFILE '{settings.profile_axis.selected()}' -- {_gs2}")
-        # AND WHAT THE CAP ACTUALLY DID, COUNTED FROM THE ARTEFACTS THIS RUN JUST
-        # WROTE. Only at the end: at the start banner the files do not exist yet,
-        # and a start-of-run claim about them would be either stale or invented,
-        # which is the defect costs.py records where CAP_INERT_NOTICE used to be.
+        # What the cap did, counted from the artefacts this run wrote; only known
+        # at the end.
         for _line in costs.cap_report(
                 [(u.tag, a.name) for u, a in plan["arm_runs"]]):
             print(_line)
         print("!" * 90, flush=True)
-    # THE COST SUMMARY OF EVERY ARM THIS RUN AUDITED, LAST, so the run log ends
-    # with charges, slippage and tax. Written by reports.py inside the
-    # audit step, which has already reconciled every figure in it; printed only
-    # when this run wrote it, so a summary from an earlier run is never shown.
+    # The cost summary of every arm, last, so the log ends with charges, slippage
+    # and tax. Written and reconciled by the audit step; printed only if this run
+    # wrote it.
     import backtest_runs as _as
     for u, a in plan["arm_runs"]:
         f = Path(u.metrics_dir) / f"COST_SUMMARY_{_as.artefact_tag(u, a)}.txt"

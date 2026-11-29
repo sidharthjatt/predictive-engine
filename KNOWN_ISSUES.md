@@ -1,29 +1,31 @@
 # Known issues
 
-Open defects, limits and deliberate decisions, as they stand now.
+Open defects, limits and decisions. Each entry states the limit, its effect, and
+what to do about it.
 
 ## Reading the results
 
-### Noise tests cannot be rerun
+### The drawdown stop band cannot be regenerated
 
-The noise harness is gone. `experiments/DRAWDOWN_STOP_BAND.csv` is still read by
-`portfolio.py`, but nothing can recompute it; a new noise test is a new trial.
+`portfolio.py` reads `experiments/DRAWDOWN_STOP_BAND.csv`, but no code in the
+repository produces it. Treat the file as fixed input; a new noise test needs its own
+harness and counts as a new trial.
 
 ### Pit cells are not covered by nt_verify
 
 The port has no membership rule, so pit runs skip the Nautilus steps. Pit figures are
-engine figures only.
+engine figures only and have no independent bookkeeping check.
 
 ### microcap250's with-survivorship prices come from a different source
 
-Its with-survivorship files differ from the static copies by a few paise (another
-data source), so microcap250 pit against static mixes a data change with the
-membership change.
+Its with-survivorship files differ from the static copies by a few paise, so
+microcap250 pit against static mixes a price-source change with the membership
+change. Do not read the whole difference as survivorship bias.
 
 ### VIJAYA has no with-survivorship price file
 
 The nifty500 and smallcap250 membership files list VIJAYABANK, which has no price
-file, so pit runs count it as a member with no prices.
+file, so pit runs count it as a member that can never be bought.
 
 ### Charges use today's rate table for every fill; tax is dated
 
@@ -61,7 +63,9 @@ headline buy & hold never sells; the "sold on the last day" sale is not capped.
 ### When in the day the annual tax is deducted
 
 Before the day's fills, so it reduces the cash the morning's orders use (a 31 March
-assessment and the final settlement come after the fills). This is a choice.
+assessment and the final settlement come after the fills). A realised gain that falls
+into an already-assessed financial year is not taxed; the run prints a warning with
+the count when that happens.
 
 ### The LTCG exemption follows the financial year; the rate follows the sale date
 
@@ -82,13 +86,16 @@ and before a split more shares fit than could have been bought that day.
 
 ### v5 and v6 are not gated
 
-Both are rejected and none of their cells is checked. Their figures predate the
-current data and tax ledger.
+Both are rejected arms and none of their cells is checked. Rerun a v5 or v6 cell on
+the current data and tax ledger before quoting it.
 
-### validate_engine and validate_sizing answer T3 with different engines
+### validate_engine and validate_sizing run the sub-period test on different engines
 
-They use different engines and have disagreed in sign. Quote a T3 result with its
-engine named.
+Both checks include T3, a sub-period split: inverse-volatility sizing must beat
+equal-rupee sizing on Sharpe in 2019-2022 and in 2023-2026, each half tested on its
+own. `validate_engine` runs it on `portfolio.backtest_exposure`, the engine the runs
+use; `validate_sizing` runs it on the simpler `backtest` in `checks.py`. The two can
+disagree in sign on the same universe, so quote a T3 result with its check named.
 
 ### The port is certified at cadence 20 only
 
@@ -107,7 +114,7 @@ check here if nt_verify fails on v1 or v3 after a data gap.
 ### Cross-platform identity is proven on one universe
 
 macOS and Linux give the same bits through the numpy replacements and `read_table`,
-but this has been shown on midcap50 only.
+but this is shown on midcap50 only.
 
 ### platform_identity needs a git checkout or a tracked-file manifest
 
@@ -122,10 +129,11 @@ No gate runs the README commands. Use the venv interpreter for everything.
 Several checks list files with `git ls-files`, so run `checks.py` after `git add` and
 before `git commit`.
 
-### A check has to test the code that shipped
+### No check confirms that every universe appears in every per-universe table
 
-When a change is said to be verified, run the path yourself. No check confirms that
-every universe appears in every per-universe table.
+A universe missing from a report table goes unnoticed by the gates. After changing a
+report, check its tables by hand and run the changed path yourself before calling it
+verified.
 
 ## Data and calendar
 
@@ -157,7 +165,11 @@ It was a session, but no file has it, so later rebalances fall one session late.
 
 ### The calendar density guard compares against the per-year median
 
-A long-run median falsely flagged universes whose names mostly listed late.
+A date the calendar removes must carry fewer symbols than a normal day of its own
+year. A median over the whole history would flag universes whose names mostly listed
+late, such as smallcap250. The per-year rule is the weaker test: over seven universes
+it passes 23 dates that the whole-history rule flags, each at 0.53-0.60 of its year's
+median.
 
 ### The vendor's `_gap_filled` and `_dq_score` columns are not read
 
@@ -199,14 +211,10 @@ It may be cited by stem or glob in another file, or its output may be.
 
 Search for the stem and matching globs too.
 
-### Two merged pull request refs on GitHub hold rewritten history
+### Two pull request refs on GitHub hold commits that are on no branch
 
-`refs/pull/1/head` and `refs/pull/2/head` keep pre-rewrite commits; only GitHub
-support can delete them.
-
-### Retired scripts are not in the repository
-
-Old studies and standalone checks exist only in git history.
+`refs/pull/1/head` and `refs/pull/2/head` point at commits outside the branch
+history. Only GitHub support can delete them.
 
 ## Out of scope
 

@@ -28,14 +28,14 @@ from settings import PROJECT_ROOT, list_dir
 
 
 # ======================================================================================
-# READING PRICE AND PANEL FILES.
+# Reading price and panel files.
 # ======================================================================================
 
 # ============================================================================
-# CENTRAL DATE HANDLING -- read every raw data file through read_price_csv().
+# Date handling: read every raw data file through read_price_csv().
 # The date format is detected from the data:
-#   a value above 12 in slot 1  -> that slot is the DAY  -> dayfirst=True
-#   a value above 12 in slot 2  -> that slot is the DAY  -> dayfirst=False
+#   a value above 12 in slot 1  -> that slot is the day  -> dayfirst=True
+#   a value above 12 in slot 2  -> that slot is the day  -> dayfirst=False
 #   above 12 in both slots      -> corrupt or mixed -> raise
 #   never above 12 anywhere     -> ambiguous -> warn and assume DD-MM
 # ============================================================================
@@ -48,7 +48,7 @@ def smart_parse_dates(s, source=""):
     if len(sample) == 0:
         return pd.to_datetime(s, errors="coerce")
 
-    # ISO (YYYY-MM-DD) -- unambiguous, year first
+    # ISO (YYYY-MM-DD): unambiguous, year first
     if sample.str.match(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}").mean() > 0.9:
         return pd.to_datetime(s, errors="coerce")
 
@@ -76,7 +76,7 @@ def smart_parse_dates(s, source=""):
 
 
 # ---------------------------------------------------------------------------
-# THE ONE READER FOR TABULAR DATA, AND THE ONE WRITER FOR PANELS
+# The one reader for tabular data, and the one writer for panels
 # ---------------------------------------------------------------------------
 # pandas' default CSV float parser gives different last bits on macOS and Linux;
 # float_precision="round_trip" is exact on both. Every CSV read goes through
@@ -123,7 +123,7 @@ def read_price_csv(path, date_col="date", **kw):
 
 
 # ======================================================================================
-# PLATFORM-IDENTICAL VARIANCE.
+# Platform-identical variance.
 # ======================================================================================
 # pandas' rolling and groupby variance give different bits on amd64 and macOS.
 # These functions compute the mean, the deviations and the sum of squares as
@@ -138,7 +138,7 @@ def _rolling_var_1d(x, window, min_periods):
     out = np.full(n, np.nan)
     if n == 0:
         return out
-    # PAD THE FRONT so the first window-1 positions are partial windows, as in
+    # Pad the front so the first window-1 positions are partial windows, as in
     # pandas, which computes them when min_periods < window.
     xp = np.concatenate([np.full(window - 1, np.nan), x])
     win = sliding_window_view(xp, window)
@@ -169,19 +169,13 @@ def rolling_std(obj, window, min_periods=None):
 def group_mean_std(values, groups):
     """Per-row mean and sample standard deviation of `values` within `groups`.
 
-    Replaces groupby(groups).transform("mean") / ("std"). NaN is ignored; a group
-    with no value has mean NaN and one with fewer than two has sd NaN. Returns two
-    arrays aligned with `values`.
+    Use it instead of groupby(groups).transform("mean") / ("std"). NaN is ignored;
+    a group with no value has mean NaN and one with fewer than two has sd NaN.
+    Returns two arrays aligned with `values`.
 
-    EACH GROUP DEPENDS ON ITS OWN VALUES ONLY, SINCE 2026-10-22. Until then the
-    values were laid out as one (group x position) matrix as wide as the LARGEST
-    group and reduced with nanmean and nanvar along rows. numpy's pairwise
-    summation splits a row by the row's length, so the last bits of every date's
-    mean and sd depended on the widest cross-section of any date, later dates
-    included: tools/lookahead_proof.py found the z-scored features of 2009 changed
-    when data after 2019 was removed. Now each group's sum is math.fsum, the
-    correctly rounded sum, which depends only on the group's values (not their
-    order or any other group), and is the same on every platform.
+    Each group's sums are math.fsum, the correctly rounded sum, so a group's mean
+    and sd depend only on its own values (not their order or any other group, so
+    not on later dates) and are the same on every platform.
     """
     import math
     v = np.asarray(values, dtype="float64")
@@ -207,7 +201,7 @@ def group_mean_std(values, groups):
 
 
 # ======================================================================================
-# FEATURES.
+# Features.
 # ======================================================================================
 # Five factor families, so the signal does not rest on momentum alone: momentum,
 # reversal, volatility/risk (idio vol, beta, downside vol), liquidity/volume
@@ -250,7 +244,7 @@ def add_stock_features(df):
 
     `close` is the adjusted price and every return-based feature uses it.
     `raw_close` is the unadjusted close, used only for amihud_20's rupee volume:
-    adj_close is back-adjusted for dividends paid AFTER the row's date and volume
+    adj_close is back-adjusted for dividends paid after the row's date and volume
     is not, so a rupee volume built from adj_close would depend on later sessions.
     """
     df = df.sort_values("date").copy()
@@ -263,29 +257,28 @@ def add_stock_features(df):
     r = r.mask(bad)
     df["ret_1d"] = r
 
-    # ---------------- A. MOMENTUM (trimmed) ----------------
+    # ---------------- A. Momentum ----------------
     df["mom_20"] = c / c.shift(20) - 1
     df["mom_120"] = c / c.shift(120) - 1
-    # classic 12-1: 12-month momentum SKIPPING the last month, to avoid reversal
+    # classic 12-1: 12-month momentum skipping the last month, to avoid reversal
     df["mom_12_1"] = c.shift(21) / c.shift(252) - 1
 
-    # ---------------- B. REVERSAL ----------------
+    # ---------------- B. Reversal ----------------
     # short-term losers bounce back (a documented anomaly, the inverse of momentum)
     df["rev_5"] = -(c / c.shift(5) - 1)
     df["rev_1"] = -r
 
-    # ---------------- C. VOLATILITY / RISK ----------------
-    # Rolling std kept after testing EWMA both ways (see note below).
-    # EWMA tested: RiskMetrics 0.94/0.97 and horizon-matched 0.9524/0.9836.
-    # Both were worse on BOTH universes and broke inverse-vol validation
-    # (T2 seed / T3 sub-period / T4 window all failed vs 4/4 PASS on rolling).
+    # ---------------- C. Volatility / risk ----------------
+    # Rolling std, not EWMA: EWMA (RiskMetrics 0.94/0.97, horizon-matched
+    # 0.9524/0.9836) did worse on both universes tested and failed the inverse-vol
+    # validation (seed, sub-period and window tests) that rolling std passes.
     df["vol_20"] = rolling_std(r, 20)
     vol_60 = rolling_std(r, 60)
     df["vol_ratio"] = df["vol_20"] / (vol_60 + 1e-9)      # is volatility expanding or contracting
     # downside vol: std of negative days only (asymmetric risk)
     df["downside_vol_60"] = rolling_std(r.where(r < 0), 60, min_periods=20)
 
-    # ---------------- D. LIQUIDITY / VOLUME ----------------
+    # ---------------- D. Liquidity / volume ----------------
     # Amihud illiquidity: |return| / rupee volume. High = illiquid = risk premium
     rupee_vol = df["raw_close"] * v
     df["amihud_20"] = (r.abs() / (rupee_vol + 1)).rolling(20).mean() * 1e9
@@ -297,7 +290,7 @@ def add_stock_features(df):
     vol_dir = np.sign(v.rolling(5).mean() / v.rolling(20).mean() - 1)
     df["vol_price_div"] = px_dir * vol_dir
 
-    # ---------------- E. TREND QUALITY ----------------
+    # ---------------- E. Trend quality ----------------
     # what share of days were positive (a smooth uptrend vs a single-day jump)
     df["trend_consistency_20"] = (r > 0).rolling(20).mean()
     # path smoothness: net move / total absolute movement. 1 = straight line
@@ -306,7 +299,7 @@ def add_stock_features(df):
     df["path_smooth_60"] = net / (total + 1e-9)
     df["dist_high_252"] = c / c.rolling(252).max() - 1
 
-    # ---------------- RSI (kept, it's not pure momentum) ----------------
+    # ---------------- RSI (not pure momentum) ----------------
     delta = c.diff()
     up = delta.clip(lower=0).rolling(14).mean()
     dn = (-delta.clip(upper=0)).rolling(14).mean()
@@ -317,8 +310,9 @@ def add_stock_features(df):
 
 def add_market_relative_features(panel, member_col=None):
     """Beta and idiosyncratic volatility, measured against the market.
-    Market = the equal-weight return of the universe (past-only, no lookahead).
-    This has to happen at panel level because the market is built from all stocks.
+
+    The market is the equal-weight return of the universe (past-only). This runs
+    at panel level because the market is built from all stocks.
 
     `member_col` names a boolean column; when given, the market on each date is
     the mean over the rows where it is True. build_panel passes the point-in-time
@@ -370,14 +364,13 @@ def add_market_relative_features(panel, member_col=None):
 
 
 def cross_sectional_normalize(panel, feats):
-    """Z-score every feature across the cross-section, each day.
-    Why: volatility levels in 2020 were nothing like 2016, so comparing absolute
-    values across time is wrong. What matters is where a stock stands relative to
-    its peers ON THAT DAY. This is the main fix for regime drift.
+    """Z-score every feature across the cross-section, each day, clipped at +-3.
+
+    Feature levels drift across regimes (volatility in 2020 was nothing like
+    2016), so a stock is measured against its peers on the same day.
     """
-    # THE MEAN AND STANDARD DEVIATION COME FROM numerics.group_mean_std, not
-    # groupby().transform("mean"/"std"): pandas' grouped variance gave different
-    # last bits on macOS and Linux, and every feature passes through here.
+    # group_mean_std, not groupby().transform("mean"/"std"): pandas' grouped
+    # variance gives different last bits on macOS and Linux.
     out = panel.copy()
     for f in feats:
         mu, sd = group_mean_std(out[f].to_numpy(), out["date"].to_numpy())
@@ -386,11 +379,11 @@ def cross_sectional_normalize(panel, feats):
 
 
 # ======================================================================================
-# PRICES, TRADING CALENDAR AND THE PANEL.
+# Prices, trading calendar and the panel.
 # ======================================================================================
 
 # ---------------------------------------------------------------------------
-# THE CANONICAL PRICE COLUMN -- adj_close, repaired, applied at the load boundary
+# The canonical price column: adj_close, repaired, applied at the load boundary
 # ---------------------------------------------------------------------------
 # adj_close is the price. Where it is provably wrong (outside its own session's
 # [low, high]) the row takes close; nothing is interpolated. open, high and low
@@ -402,21 +395,19 @@ PRICE_COLS = ["date", "open", "high", "low", "close", "adj_close", "volume"]
 def canonical_price(raw):
     """Return (df, n_fallback) with adj_close as the price column.
 
-    `raw` needs open/high/low/close/adj_close. The returned frame carries the same
-    column names -- `close` now HOLDS the canonical price, and open/high/low are on
-    that same basis -- so every downstream consumer inherits the switch without
-    knowing it happened. adj_close is dropped: keeping it would leave two columns
-    claiming to be the adjusted price.
+    `raw` needs open/high/low/close/adj_close. The returned frame keeps the same
+    column names: `close` holds the canonical price and open/high/low are on the
+    same basis, so downstream code needs no change. adj_close is dropped so that
+    only one column claims to be the adjusted price.
     """
     d = raw.copy()
     a, lo, hi = d["adj_close"], d["low"], d["high"]
-    # Evaluated against the RAW low/high, which is the point: the test asks whether
-    # adj_close belongs to the same session as the bar it is filed under. Scaling
-    # first would make the comparison circular and always pass.
+    # Tested against the raw low/high: the question is whether adj_close belongs to
+    # the session it is filed under. Scaling first would make the test circular.
     bad = (a <= 0) | (a < lo) | (a > hi)
     price = a.where(~bad, d["close"])
-    # close > 0 on every row of every universe (checked: 0 non-positive closes in
-    # 1,546,394 rows), so this division cannot produce an inf through the fallback.
+    # close > 0 on every row of every universe (0 non-positive closes in 1,546,394
+    # rows), so this division cannot produce an inf through the fallback.
     ratio = price / d["close"]
     for c in ("open", "high", "low"):
         d[c] = d[c] * ratio
@@ -425,13 +416,13 @@ def canonical_price(raw):
 
 
 # ---------------------------------------------------------------------------
-# NSE TRADING CALENDAR -- applied at panel construction so it cannot be bypassed
+# NSE trading calendar, applied at panel construction so it cannot be bypassed
 # ---------------------------------------------------------------------------
 TRADING_CALENDAR = Path(__file__).resolve().parent / "data" / "nse_trading_calendar.csv"
 
 
 def _load_calendar():
-    """data/nse_trading_calendar.csv -- TRACKED SOURCE DATA, not a derived file."""
+    """The set of sessions in data/nse_trading_calendar.csv, tracked source data."""
     if not TRADING_CALENDAR.exists():
         raise FileNotFoundError(
             f"{TRADING_CALENDAR} missing.\n"
@@ -440,10 +431,10 @@ def _load_calendar():
             "    git checkout -- data/nse_trading_calendar.csv\n"
             "\n"
             "  DO NOT TRY TO REBUILD IT. There is nothing left to rebuild it from.\n"
-            "  It was computed once, from a retired universe's raw files, by\n"
-            "  results/make_trading_calendar.py. Both were deleted on 2026-09-11 in\n"
-            "  commit 2fe48ff, so that script is not in the tree and restoring it\n"
-            "  would not help: the raw files it read are gone too.\n"
+            "  It was computed once, from raw price files that are not in this\n"
+            "  repository. No script in the tree generates it, and none could:\n"
+            "  the inputs it would need are not available. Restoring it from\n"
+            "  git is the only remedy.\n"
             "\n"
             "  IF YOU NEED SESSIONS PAST 2026-06-08, that is a different problem and\n"
             "  this message is not the answer to it. Extending the file is an\n"
@@ -459,39 +450,23 @@ def _load_calendar():
 
 
 def _check_calendar(cal, panel, tag=""):
-    """Fail loudly if the calendar cannot be trusted for THIS panel.
+    """Raise AssertionError if the calendar cannot be trusted for this panel.
 
-    Two guards, both aimed at the one real weakness of a calendar derived from one
-    retired universe's files: that it could be narrowed, truncated or re-sourced.
+    Two guards against a calendar that was narrowed, truncated or re-sourced:
 
-      RANGE   -- the calendar must span the panel's own range. Catches truncation.
-      DENSITY -- every date the filter removes must be THIN, i.e. carry fewer
-                 symbols than a normal day OF ITS OWN YEAR. A phantom holiday
-                 shows ~32 of 148 midcap150 symbols against that year's ~96, so it
-                 passes; a genuine session wrongly dropped would be AT FULL
-                 DENSITY FOR ITS OWN ERA and fires the assertion.
+      range    the calendar must span the panel's own range (truncation).
+      density  every date the filter removes must carry fewer symbols than the
+               median day of its own year. A phantom holiday shows ~32 of 148
+               midcap150 symbols against that year's ~96, so it passes; a real
+               session wrongly dropped would be at full density and raises.
 
-    "FULL DENSITY" WAS UNQUALIFIED UNTIL 2026-09-19, AND THE OMISSION WAS THE
-    WHOLE DEFECT. Full against what was never stated. The code compared against
-    the median of the panel's ENTIRE history, 2000-2026, which is a good proxy
-    for "a normal day" only while a panel's density is roughly flat across that
-    span. smallcap250's is not: 125 symbols is its 26-year median and 237 is its
-    2025 median, because most of its 248 names did not exist for most of those
-    years. Twenty-three phantom holidays carrying 125-142 symbols cleared the
-    26-year median and aborted the run, while sitting at 0.53-0.60 of their own
-    era. The threshold is per-year now, and the sentence above says which.
+    The median is per year because a panel's density is not flat: smallcap250 has
+    a 26-year median of 125 symbols and a 2025 median of 237, so a whole-history
+    median would flag phantom holidays from recent years. KNOWN_ISSUES.md gives
+    the margin. "The calendar has fewer days than the panel" is not a test: the
+    removed phantom dates make that true by construction.
 
-    THIS IS A LOOSENING. Measured over seven universes on 2026-09-19, the
-    per-year rule flags a SUBSET of what the global rule flagged -- it passes
-    exactly those 23 dates and changes nothing else anywhere. It is not tighter
-    and is not a correction of an unsound test; it is a deliberately weaker test
-    with measured margin behind it. See KNOWN_ISSUES.md for the margin.
-
-    The literal check "calendar covers fewer days than the panel" is deliberately
-    NOT used: the midcap150 panel legitimately holds 6,810 dates against the calendar's
-    6,574, because 236 of them are the phantom dates being removed. That check
-    would fail by construction on exactly the case the filter is built for. The
-    density guard is the same intent expressed so it fires only when wrong.
+    Returns the sorted dates the calendar removes from the panel.
     """
     cmin, cmax = min(cal), max(cal)
     pmin, pmax = panel["date"].min(), panel["date"].max()
@@ -500,10 +475,9 @@ def _check_calendar(cal, panel, tag=""):
             f"trading calendar does not span the {tag} panel: calendar "
             f"{cmin.date()}..{cmax.date()} vs panel {pmin.date()}..{pmax.date()}")
     per_date = panel.groupby("date")["symbol"].nunique()
-    # PER-YEAR, NOT GLOBAL. A year with no dates cannot be indexed, so the
-    # global median remains the fallback for a date whose year is somehow
-    # absent -- which cannot happen for a date drawn from this panel, and is
-    # written anyway rather than left to raise a KeyError inside a guard.
+    # Per-year median. The global median is a fallback for a date whose year is
+    # absent, which cannot happen for a date from this panel but avoids a KeyError
+    # inside a guard.
     era = per_date.groupby(per_date.index.year).median()
     gmed = per_date.median()
     removed = sorted(set(panel["date"].unique()) - cal)
@@ -521,9 +495,9 @@ def _check_calendar(cal, panel, tag=""):
     return removed
 
 
-# THE OTHER DIRECTION, REPORTED AND NEVER ACTED ON. _check_calendar asks whether
-# the calendar removes a session the data has. This asks whether the data lacks a
-# session the calendar has. Nothing here changes a panel or a result.
+# The other direction, reported and never acted on. _check_calendar asks whether
+# the calendar removes a session the data has; thin_sessions asks whether the data
+# lacks a session the calendar has. Nothing here changes a panel or a result.
 THIN_SESSION_SHARE = 0.5
 
 
@@ -558,40 +532,27 @@ def thin_sessions(data_dir, lo=None, hi=None, share=THIN_SESSION_SHARE):
 def build_panel(horizon, data_dir, pin_scorable=None):
     """Build the full feature panel from one universe's raw stock CSVs.
 
-    `data_dir` IS REQUIRED, AND THAT IS THE POINT. It used to default to None and
-    fall back to a retired universe's folder, so any caller that forgot to pass a
-    universe silently built a DIFFERENT universe's panel and reported it under the
-    caller's name. Nothing failed; the numbers were simply another universe's.
-    That folder no longer exists, so the fallback would now be a confusing
-    FileNotFoundError deep in a glob; this raises at the call instead, naming what
-    is missing.
+    `data_dir` is required, with no default, so a caller cannot build one
+    universe's panel and report it under another's name; None raises ValueError.
 
-    (This previously lived in engine_v2.py and was nearly lost when that file was
-    deleted. It is permanent here now.)
+    No session's price depends on a later session: adj_close is used as
+    delivered, with only the close fallback of canonical_price.
 
-    NO SESSION'S PRICE DEPENDS ON A LATER SESSION. Until 2026-10-22 each file was
-    passed through results/ratio_clean.py first, which decided whether to repair
-    session t by looking up to five sessions ahead. That repair is gone: adj_close
-    is used as delivered, with the close fallback of canonical_price only.
+    `fwd_ret` is the close `horizon` of the symbol's own rows ahead and
+    `label_end` is that row's date, so training_set can purge by when a label
+    ends. No training rank is computed here.
 
-    THE LABEL CARRIES THE DATE IT ENDS ON. `fwd_ret` is the close `horizon` of the
-    symbol's own rows ahead, and `label_end` is that row's date. A symbol with
-    missing sessions has a label that ends later than `horizon` sessions after its
-    row; score_monthly uses a row for training only once `label_end` has passed
-    the purge limit (training_set). No training rank is computed here.
-
-    IN A PIT RUN THE CROSS-SECTIONS ARE THE MEMBERS ON THE DATE. The equal-weight
-    market behind beta_60 and idio_vol_60 and the z-score peer group take only the
-    rows survivorship.member_mask keeps: members on the date, and every row before
-    the first effective date (where no membership is defined). In static mode the
-    mask keeps every row.
+    In a pit run the equal-weight market behind beta_60 and idio_vol_60 and the
+    z-score peer group take only the rows member_mask keeps: members on the date,
+    and before the first effective date the first list's symbols. In static mode
+    the mask keeps every row.
     """
     if data_dir is None:
         raise ValueError(
             "build_panel(horizon, data_dir): data_dir is required and must name "
             "the universe's raw directory -- pass REGISTRY[tag].prepare_data_dir() "
-            "or u.data_dir. It used to default to a retired universe's folder, "
-            "which meant a caller that omitted it silently built and reported "
+            "or u.data_dir. A default would let a caller that omitted it "
+            "silently build and report "
             "the wrong universe. See settings.py.")
     frames = []
     _src = data_dir
@@ -601,26 +562,23 @@ def build_panel(horizon, data_dir, pin_scorable=None):
         d0 = read_price_csv(f)[["date", "close"]].dropna()
         _raw.append(pd.DataFrame({"date": d0["date"], "symbol": f.stem}))
     _pre = pd.concat(_raw, ignore_index=True)
-    # Guard BEFORE filtering: the check needs the unfiltered panel to see whether
+    # Guard before filtering: the check needs the unfiltered panel to see whether
     # any date the calendar would remove is at full symbol density.
     _removed = _check_calendar(_cal, _pre, tag=str(Path(_src).name))
     _dropped = 0
     _fallback = {}
     for f in list_dir(_src, "*.csv"):
         raw = read_price_csv(f).sort_values("date")
-        # THE LOAD BOUNDARY. adj_close is selected here and resolved into `close`
-        # by canonical_price immediately, so the panel below -- and therefore every
-        # px/op pivot every consumer builds from it -- is on the adjusted basis.
-        # This is the ONLY place the choice is made. The unadjusted close is kept
-        # as raw_close for amihud_20 alone: adj_close is back-adjusted for
-        # dividends paid after the row's date, so a rupee volume built from it
-        # would depend on later sessions.
+        # The load boundary, and the only place the price basis is chosen:
+        # canonical_price resolves adj_close into `close`, so the panel and every
+        # px/op pivot built from it are on the adjusted basis. The unadjusted close
+        # is kept as raw_close for amihud_20 alone (see add_stock_features).
         raw = raw[PRICE_COLS].dropna()
         raw["raw_close"] = raw["close"]
         raw, _nfb = canonical_price(raw)
         if _nfb:
             _fallback[f.stem] = _nfb
-        # Market-holiday rows are removed BEFORE any feature is computed, so a
+        # Market-holiday rows are removed before any feature is computed, so a
         # phantom session cannot enter a rolling window, the market return,
         # the union date index, or an execution price.
         _n = len(raw)
@@ -632,11 +590,9 @@ def build_panel(horizon, data_dir, pin_scorable=None):
         d["symbol"] = f.stem
         d["fwd_ret"] = d["close"].shift(-horizon) / d["close"] - 1
         d["label_end"] = d["date"].shift(-horizon)
-        # THE LABEL MUST ALSO BE PROTECTED, not just the features. fwd_ret spans
-        # [t+1, t+horizon]; if a flagged artefact sits anywhere in that span the
-        # label is a data error rather than a return, so it is dropped. Masking
-        # only ret_1d would leave rows whose own features are clean but whose
-        # TARGET is contaminated, and the model would fit that.
+        # The label is protected too. fwd_ret spans [t+1, t+horizon]; if a flagged
+        # artefact sits anywhere in that span the label is a data error rather
+        # than a return, so it is dropped.
         b = d["bad_ret"].astype(float).shift(-1)
         fwd_bad = b[::-1].rolling(horizon, min_periods=1).max()[::-1]
         d.loc[fwd_bad.fillna(0) > 0, "fwd_ret"] = np.nan
@@ -644,10 +600,9 @@ def build_panel(horizon, data_dir, pin_scorable=None):
     p = pd.concat(frames, ignore_index=True)
     print(f"    trading calendar: {len(_removed)} non-trading date(s) removed, "
           f"{_dropped:,} rows across {len(frames)} symbols")
-    # PRINTED EVERY RUN, INCLUDING WHEN IT IS ZERO. A silent zero and a silently
-    # grown count look identical in a log that only speaks up on trouble, and the
-    # whole point of the count is to notice a data refresh that made adj_close
-    # worse. Per symbol, because a new offender matters more than a bigger total.
+    # Printed every run, zero included, so a data refresh that makes adj_close
+    # worse shows in the log. Per symbol, because a new offender matters more than
+    # a bigger total.
     _tfb = sum(_fallback.values())
     print(f"    canonical price: adj_close on {len(p) - _tfb:,} rows, "
           f"close fallback on {_tfb:,} "
@@ -671,27 +626,24 @@ def build_panel(horizon, data_dir, pin_scorable=None):
             list(zip(p["date"], p["symbol"])), index=p.index).isin(pin_scorable)
         scorable = scorable & _pin
 
-    # TOUCH POINT 1 -- point-in-time membership, applied to the SCORE side only,
-    # and BEFORE the z-score, so a name that is not a member on the date is
-    # neither scored nor part of the peer group the members are scored against.
-    # Rows are never dropped: `p` is also the price panel every consumer pivots,
-    # and deleting prices for a non-price reason lets the downstream ffill bridge
-    # the hole (+24,772.7% on PATANJALI). In static mode `member` is all True.
+    # Touch point 1: point-in-time membership, applied to the score side only and
+    # before the z-score, so a non-member on the date is neither scored nor part of
+    # the peer group. Rows are never dropped: `p` is also the price panel, and
+    # deleting prices for a non-price reason lets the downstream ffill bridge the
+    # hole with a manufactured return. In static mode `member` is all True.
     scorable = scorable & p["member"]
 
-    # The cross-sectional z-score is computed over the SCORABLE rows only.
-    # Normalising over the full panel would silently widen the peer group, because
-    # a row missing one feature would still contribute to the mean and standard
-    # deviation of the other sixteen.
+    # The cross-sectional z-score is computed over the scorable rows only, so a row
+    # missing one feature does not enter the mean and standard deviation of the
+    # other sixteen.
     z = cross_sectional_normalize(p.loc[scorable].copy(), FEATS_V2)
     p.loc[scorable, FEATS_V2] = z[FEATS_V2].to_numpy()
     p.loc[~scorable, FEATS_V2] = np.nan
 
-    # Recomputed AFTER normalising, so the flag states what is actually true of the
-    # row. On a day with a single scorable stock the group standard deviation is
-    # NaN and the z-score comes back NaN, which would otherwise leave a row marked
-    # scorable while carrying NaN features. 498 rows, all between 2001 and 2003,
-    # none inside any backtest window -- but the flag has to mean what it says.
+    # Recomputed after normalising: on a day with a single scorable stock the group
+    # standard deviation is NaN, so its z-scores are NaN and the row is not
+    # scorable. That affects 498 rows, all in 2001-2003, outside every backtest
+    # window.
     scorable = p[FEATS_V2].notna().all(axis=1)
 
     p["scorable"] = scorable
@@ -699,9 +651,8 @@ def build_panel(horizon, data_dir, pin_scorable=None):
     return p
 
 
-# THE COLUMNS score_monthly NEEDS FROM A build_panel PANEL, and the columns the
-# raw panel cache keeps. One list, read by every caller that trims a panel before
-# scoring it.
+# The columns score_monthly needs from a build_panel panel, and the columns the raw
+# panel cache keeps. Read by every caller that trims a panel before scoring it.
 SCORE_INPUT_COLS = (["date", "symbol", "open", "close", "year", "fwd_ret", "label_end",
                      "scorable"] + FEATS_V2)
 
@@ -714,7 +665,7 @@ def precompute(px, vol_win=VOL_WIN):
 
 
 # ======================================================================================
-# POINT-IN-TIME MEMBERSHIP.
+# Point-in-time membership.
 # ======================================================================================
 # Static runs use today's members over the whole window (survivorship bias); pit
 # runs use the membership in force on each date (SURVIVORSHIP_MODE, set_mode()).
@@ -745,10 +696,8 @@ RENAMES = {
 }
 
 
-# WRITTEN INTO EVERY PIT RUN'S RECORD. Measured by survivorship_attribution.py on
-# the supplier's files: the 2018 and 2019 rows of the Nifty 50 file list JIOFIN,
-# listed in 2023, and TRENT, BEL, INDIGO and MAXHEALTH, which joined in 2024 and
-# 2025. Read as membership, such a row makes a later member eligible early.
+# Written into every pit run's record. Read as membership, a row that lists a later
+# member makes that name eligible early.
 LOOKAHEAD_NOTE = (
     "The symbols column reads like today's member list edited backwards (the 2018 "
     "and 2019 rows of the Nifty 50 file list JIOFIN, listed in 2023, and TRENT, BEL, "
@@ -784,9 +733,8 @@ class MembershipError(Exception):
     """Raised when a membership file cannot be trusted. Never downgraded to a warning."""
 
 
-# Names that must appear somewhere in a genuine history of these indices. If a file
-# claims to be Nifty 100 membership and contains no Reliance, the file is wrong --
-# there is no reading of the data under which that is a coverage gap.
+# Names that must appear somewhere in a genuine history of these indices. A Nifty
+# 100 membership file with no Reliance is wrong, not a coverage gap.
 SANITY_ANCHORS = {
     "nifty100": ["RELIANCE", "INFY", "TCS", "HDFCBANK", "ICICIBANK", "ITC", "SBIN"],
     "nifty50": ["RELIANCE", "INFY", "TCS", "HDFCBANK", "ICICIBANK", "ITC", "SBIN"],
@@ -794,18 +742,15 @@ SANITY_ANCHORS = {
 }
 
 
-# A constituent symbol is an equity ticker. These patterns are debt or derivative
-# identifiers that appeared in the first broken file (e.g. "722HPCL29" = 7.22% HPCL
-# 2029, a debenture) and cannot be index constituents.
+# A constituent symbol is an equity ticker. These patterns are debt identifiers
+# (e.g. "722HPCL29" = 7.22% HPCL 2029, a debenture) that cannot be index constituents.
 def _looks_non_equity(sym: str) -> bool:
     """Flag debt identifiers without flagging equities that start with a digit.
 
-    A first version rejected anything beginning with a digit, which is wrong:
-    3MINDIA (3M India) and 8KMILES (8K Miles Software) are ordinary NSE equities.
-    A bond identifier is a coupon followed by an issuer and a maturity year --
-    722HPCL29 is 7.22% HPCL 2029 -- so it carries THREE OR MORE leading digits and
-    ends in a two-digit year. That pattern is what is rejected, not the leading
-    digit alone."""
+    3MINDIA and 8KMILES are ordinary NSE equities, so a leading digit alone is not
+    rejected. A bond identifier is a coupon, an issuer and a maturity year
+    (722HPCL29 is 7.22% HPCL 2029): three or more leading digits and a two-digit
+    year at the end."""
     if not sym:
         return True
     if len(sym) > 20:
@@ -813,19 +758,15 @@ def _looks_non_equity(sym: str) -> bool:
     lead = len(sym) - len(sym.lstrip("0123456789"))
     if lead >= 3 and sym[-2:].isdigit():
         return True               # 722HPCL29, 1025GOI30, 828GS2027
-    # Issuer code followed by a FOUR-digit year, with no coupon prefix: GS2027.
-    # Four trailing digits forming a plausible year is a debt signature, and no NSE
-    # equity ticker ends that way. Kept deliberately narrow -- see the note below on
-    # what is NOT claimed.
+    # Issuer code followed by a four-digit year, with no coupon prefix: GS2027. No
+    # NSE equity ticker ends in a plausible year. Kept narrow; see the note below.
     if re.fullmatch(r"[A-Z&\-]{2,8}(19|20)\d{2}", sym):
         return True
-    # NOT DETECTED, AND DELIBERATELY SO: an issuer code plus a TWO-digit year with no
-    # coupon prefix (NHAI31, IRFC24, IIFL27 in shape). Rejecting every symbol that
-    # ends in two digits would be the only way to catch those, and that cannot be
-    # done safely -- it is indistinguishable from an equity ticker by pattern alone,
-    # and a false positive here rejects a whole valid membership file. Verified
-    # against 938 real tickers drawn from this repo's price files and the membership
-    # file itself: zero equities are rejected by the rules above.
+    # Not detected: an issuer code plus a two-digit year with no coupon prefix
+    # (NHAI31, IRFC24, IIFL27 in shape). By pattern it cannot be told from an
+    # equity ticker, and a false positive rejects a whole valid membership file.
+    # The rules above reject none of 938 real tickers from the price and
+    # membership files.
     return False
 
 
@@ -872,8 +813,8 @@ def _read_raw(path) -> pd.DataFrame:
             df = df.rename(columns={cols[opt]: opt})
         else:
             df[opt] = ""
-    # Try ISO first, then day-first. Doing it in this order avoids pandas warning
-    # on ISO input, and avoids silently reading 03/02/2019 as 2 March.
+    # ISO first, then day-first: avoids a pandas warning on ISO input and reading
+    # 03/02/2019 as 2 March.
     raw = df["effective_date"].astype(str)
     parsed = pd.to_datetime(raw, format="%Y-%m-%d", errors="coerce")
     if parsed.isna().any():
@@ -897,10 +838,9 @@ def validate(path, index_name: str = "nifty100", price_dir=None,
              expected_size: int | None = None) -> ValidationResult:
     """Check a membership file without loading it into the engine.
 
-    Returns a ValidationResult. Does not raise -- use load() for that, or check
-    result.ok yourself. price_dir is optional; when given, price coverage is
-    measured and reported as a warning rather than an error, because a coverage
-    gap is a limitation to disclose, not a reason the file is wrong.
+    Returns a ValidationResult and does not raise; load() raises, or check
+    result.ok. When price_dir is given, price coverage is reported as a warning,
+    not an error: a coverage gap is a limitation to disclose, not a wrong file.
     """
     res = ValidationResult(ok=True)
     df = _read_raw(path)
@@ -928,8 +868,8 @@ def validate(path, index_name: str = "nifty100", price_dir=None,
         res.errors.append(
             f"{len(missing)} anchor names appear in ZERO of the {len(df)} lists: "
             f"{', '.join(missing)}. These are among the largest constituents of "
-            f"{index_name} and cannot be absent from a genuine history. This is the "
-            f"exact failure mode of the first file supplied to this project.")
+            f"{index_name} and cannot be absent from a genuine history. A membership "
+            f"file with this defect is not a point-in-time history.")
     present = {a: sum(a in L for L in lists) for a in anchors if a in all_syms}
     if present:
         res.stats["anchor presence (of %d dates)" % len(df)] = ", ".join(
@@ -967,11 +907,11 @@ def validate(path, index_name: str = "nifty100", price_dir=None,
             "symbols column alone and cannot be cross-checked.")
 
     # --- 4b. cumulative-list detection -------------------------------------
-    # A membership list is a snapshot. A script that accumulated names instead of
-    # removing exclusions produces lists that only grow. Three conditions must all
-    # hold, so a stable history (identical rows) or a single index expansion does
-    # not fire: substantial growth end to end, growth over several separate
-    # reconstitutions, and names almost never leaving.
+    # A membership list is a snapshot; a script that accumulates names instead of
+    # removing exclusions produces lists that only grow. All three conditions must
+    # hold, so a stable history or a single index expansion does not fire:
+    # substantial growth end to end, growth over several reconstitutions, and names
+    # almost never leaving.
     grew = [i for i in range(1, len(lists)) if lists[i - 1] < lists[i]]
     added = sum(len(lists[i] - lists[i - 1]) for i in range(1, len(lists)))
     removed = sum(len(lists[i - 1] - lists[i]) for i in range(1, len(lists)))
@@ -993,12 +933,10 @@ def validate(path, index_name: str = "nifty100", price_dir=None,
             inc_i = _split(df.iloc[i]["inclusions"])
             for e in _split(df.iloc[i]["exclusions"]):
                 total_exc += 1
-                # A name listed in BOTH inclusions and exclusions on the same date is
-                # the one legitimate way an excluded name can still be in that row's
-                # symbols -- removed and re-added in the same reconstitution. Counting
-                # it as an unremoved exclusion would be a false positive, so it is
-                # excluded from that count and checked separately below: rare is
-                # plausible, routine is a defect in its own right.
+                # A name in both inclusions and exclusions on one date (removed and
+                # re-added in the same reconstitution) may legitimately stay in that
+                # row's symbols. It is counted separately below: rare is plausible,
+                # routine is a defect.
                 if e in inc_i:
                     both += 1
                     continue
@@ -1008,9 +946,9 @@ def validate(path, index_name: str = "nifty100", price_dir=None,
         if total_exc:
             res.stats["names in both inclusions and exclusions"] = \
                 f"{both} of {total_exc}"
-        # BOTH conditions, not either: an absolute floor so a one-off re-add in a
-        # small file stays a warning, and a proportional floor so a handful of them
-        # in a long history does not become an error on volume alone.
+        # Both conditions: an absolute floor so a one-off re-add in a small file
+        # stays a warning, and a proportional floor so a handful in a long history
+        # does not become an error on volume alone.
         if both >= 3 and both >= 0.05 * total_exc:
             res.errors.append(
                 f"{both} of {total_exc} exclusion entries name a symbol that the SAME "
@@ -1084,24 +1022,21 @@ class Membership:
     validation: ValidationResult
 
     def __post_init__(self):
-        # np.searchsorted against a LIST of Timestamps works on some pandas/numpy
-        # combinations and raises TypeError on others ("'<' not supported between
-        # instances of 'Timestamp' and 'int'"). A real datetime64 array behaves
-        # identically everywhere, so the comparison basis is fixed once here rather
-        # than depending on the environment.
+        # np.searchsorted against a list of Timestamps raises TypeError on some
+        # pandas/numpy combinations; a datetime64 array behaves the same everywhere.
         object.__setattr__(self, "_dates64",
                            np.array(self.dates, dtype="datetime64[ns]"))
 
     def _pos(self, when):
-        """Index of the membership list in force at each date in `when`.
-        -1 where the date precedes the first effective date."""
+        """Index of the membership list in force at each date in `when`; -1 where
+        the date precedes the first effective date."""
         vals = pd.DatetimeIndex(pd.to_datetime(when)).values
         return np.searchsorted(self._dates64, vals, side="right") - 1
 
     def members_on(self, date) -> set:
-        """The membership in force on `date` -- the most recent effective_date at
-        or before it. Empty before the first effective date, which is correct: the
-        universe is not defined before the history starts."""
+        """The membership in force on `date`: the list of the most recent
+        effective_date at or before it. Empty before the first effective date,
+        where the universe is not defined."""
         i = int(self._pos([pd.Timestamp(date)])[0])
         if i < 0:
             return set()
@@ -1111,7 +1046,7 @@ class Membership:
         return symbol.upper() in self.members_on(date)
 
     def forced_exits(self, held, date) -> set:
-        """Of the names currently held, those no longer in the index on `date`.
+        """Of the names currently held, those not in the index on `date`.
 
         Under EXIT_POLICY="forced" these are sold regardless of their rank or
         buffer status. Under "buffer" this returns an empty set and the normal
@@ -1126,8 +1061,8 @@ class Membership:
     def eligible_mask(self, panel_dates, symbols) -> pd.DataFrame:
         """Boolean DataFrame [date x symbol], True where the symbol was a member.
 
-        Use this to mask scores before ranking, so a name is only ever selectable
-        on dates it was actually in the index."""
+        For masking scores before ranking, so a name is selectable only on dates
+        it was in the index."""
         idx = pd.DatetimeIndex(pd.to_datetime(panel_dates))
         cols = [s.upper() for s in symbols]
         out = pd.DataFrame(False, index=idx, columns=cols)
@@ -1240,8 +1175,9 @@ def member_mask(panel, membership, date_col="date", symbol_col="symbol"):
 
 
 def buyhold_columns(columns, first_date, membership):
-    """Static mode returns `columns` itself, so a static buy & hold is computed from
-    the same object it always was.
+    """The buy & hold columns: in a pit run, the members on `first_date`.
+
+    Static mode returns `columns` itself, not a copy.
     """
     if not is_pit() or membership is None:
         return columns
@@ -1331,20 +1267,15 @@ def describe_state() -> str:
             f"point-in-time membership")
 
 
-# The point-in-time membership history, or None. This is the ONE place it is held,
-# so `market_data.MEMBERSHIP` is what every consumer reads -- test_exposure included.
-# Setting it is not enough on its own: sv.set_mode("pit") must also be called, and
-# every survivorship call site below is guarded on that, so leaving the mode at
-# "static" keeps all three touch points byte-identical no-ops.
-#
-# It stays None here because no membership file has passed sv.validate() yet. The
-# only file supplied to this project fails the gate (no RELIANCE, INFY, ITC, SBIN
-# or ICICIBANK in any of its 76 lists, a bond ticker among the constituents, and
-# list[t] != list[t-1] + inclusions - exclusions on 20 of 75 transitions).
+# The point-in-time membership history, or None. This is the one place it is held,
+# so `market_data.MEMBERSHIP` is what every consumer reads, backtest_exposure
+# included. Setting it is not enough: set_mode("pit") must also be called, and
+# every survivorship call site is guarded on that, so in static mode the touch
+# points are no-ops. run.py sets it per universe from PIT_MEMBERSHIPS.
 MEMBERSHIP = None
 
 
-# PIT RUNS ONLY: {tag: Membership}, filled once by run.py when --survivorship pit
+# Pit runs only: {tag: Membership}, filled once by run.py when --survivorship pit
 # is selected. run.py sets MEMBERSHIP from it before each universe's step and arm
 # run; a step that loops over universes itself (make_daily_log) calls
 # membership_for(u) per universe. Empty in a static run, so membership_for() is
@@ -1363,7 +1294,7 @@ def membership_for(u):
 
 
 # ======================================================================================
-# TRADABILITY: A NAME TRADES ONLY ON A SESSION WITH A ROW.
+# Tradability: a name trades only on a session with a row.
 # ======================================================================================
 # px and op are forward-filled pivots, so a symbol that did not trade still has a
 # price. A name is bought or sold only on a session with a raw row (valid open and
@@ -1396,16 +1327,12 @@ def sessions_with_row(data_dir, cal):
 
 
 def median_volume(data_dir, cal, lo=None, hi=None, win=20):
-    """{symbol: {date: prior-`win`-session MEDIAN volume}} -- the cap's denominator.
+    """{symbol: {date: prior-`win`-session median volume}}, the cap's denominator.
 
-    PRIOR, so the cap never uses the day's own volume -- that would be look-ahead
-    on the very quantity the cap exists to constrain. MEDIAN rather than mean,
-    because one block trade should not licence a large fill: AIIL's mean is dragged
-    up by occasional 300,000-share days against a median of 1,272.
-
-    THE `win` SESSIONS BEFORE `lo` ARE READ, and the result is then cut to `lo`
-    onwards. The extra rows are all before the date they serve, so the shift still
-    keeps the day's own volume out.
+    Prior, so the cap never uses the day's own volume (look-ahead on the quantity
+    the cap constrains). Median rather than mean, so one block trade does not
+    licence a large fill. The `win` sessions before `lo` are read so the first
+    dates have a full window; the result is then cut to `lo` onwards.
     """
     import pandas as pd
     out = {}
@@ -1427,7 +1354,7 @@ def median_volume(data_dir, cal, lo=None, hi=None, win=20):
 
 
 # ---------------------------------------------------------------------------
-# STUCK POSITIONS.
+# Stuck positions.
 # ---------------------------------------------------------------------------
 # A name whose file ends while held is never sold. For each cell still holding
 # one on its last session, this reports the position and the end equity, CAGR and
@@ -1441,7 +1368,7 @@ def last_rows(u):
 
 
 # ---------------------------------------------------------------------------
-# TRADEABILITY -- the price-side flag
+# Tradeability: the price-side flag
 # ---------------------------------------------------------------------------
 # {symbol: frozenset(sessions with a row)}, or None for no rule. A module global,
 # like MEMBERSHIP, so every backtest_exposure call site gets the rule without a

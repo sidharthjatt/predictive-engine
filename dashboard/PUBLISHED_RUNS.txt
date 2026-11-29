@@ -3,10 +3,9 @@
 #
 # [published]: one folder per combination of settings; its runs are the ones the
 # dashboard shows for that combination, and they feed check f and the ladder.
-# [superseded]: earlier runs of published combinations, kept on disk and not shown.
 #
-# A finished folder in neither list is shown apart as ad hoc. To publish a rerun,
-# move its folder into [published] and the folder it replaces into [superseded].
+# A finished folder not listed here is shown apart as ad hoc. To publish a rerun,
+# replace the folder of the same combination with the new one.
 
 [published]
 20261128T013731_nifty50_all_r20_tax
@@ -93,5 +92,3 @@
 20261128T231738_nifty100_all_r20_tax_pit
 20261128T231857_nifty100_all_r20_tradeable_pit
 20261128T232023_nifty100_all_r20_tradeable_tax_pit
-
-[superseded]

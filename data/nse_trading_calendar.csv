@@ -1,44 +1,22 @@
-# NSE TRADING CALENDAR -- TRACKED SOURCE DATA. Not a derived artefact.
+# NSE trading calendar: one row per session. Tracked source data, not generated
+# by any step in this repository; restore it from git if it is missing.
 #
-# This file was ONCE computed. It is not computed any more: the universe it was
-# computed from has been deleted, the script that computed it has been retired
-# with it, and no step regenerates it. It is now an OBSERVATION the repository
-# carries, in the same class as a raw price file -- which is what it always was
-# in substance, since a trading calendar is a record of what the exchange did.
-#
-# provenance:  union of trading dates across the raw CSVs of a retired 58-name
-#              universe in data/raw/nifty50, written by results/make_trading_calendar.py
-#              -- THAT SCRIPT NO LONGER EXISTS. It was deleted on 2026-09-11 in
-#              commit 2fe48ff, together with that universe and its raw files.
-#              This file is frozen tracked source data: restore it from git, do
-#              not look for a step that regenerates it.
-# last_derived_sha256:
-#              84365a97ca316000ba992e07e2b32de889006e9fcd419ef34893bbbeb5fed74e
-#              -- sha256 of this file, header included, as that script last wrote
-#              it. The dates below are byte-identical to that build; only this
-#              header has changed since.
-# why that one: its files carried no market-holiday rows, unlike 70 of the 148
-#              MidCap150 files and 24 of the 100 Nifty 100 files. midcap150 u nifty100 covers
-#              every session listed here, but ADDS 279 phantom dates -- and 247 of
-#              those appear in BOTH, so the two surviving universes corroborate
-#              each other's errors rather than cross-checking them. That is why
-#              this file is frozen rather than reparented.
-#              DDQ_Latest/config/trading_calendar.yaml was verified and rejected.
+# Contents: the union of trading dates of a price set that carries no
+# market-holiday rows. The MidCap150 and Nifty 100 files are not used for this:
+# 70 of the 148 MidCap150 files and 24 of the 100 Nifty 100 files carry holiday
+# rows, and the two sets share most of those phantom dates, so they cannot
+# check each other.
 #
 # days: 6574   range: 2000-01-03 to 2026-06-08
 #
-# THE END DATE IS A DATA BOUNDARY, NOT A MARKET BOUNDARY.
-#   2026-06-08 is simply the last date present in data/raw/nifty50. The market did
-#   not stop trading on it. The surviving raw data already runs past it -- nifty100 to
-#   2026-06-22, midcap150 to 2026-08-06 -- and those sessions are ABSENT here, so
-#   build_panel drops them. Anyone widening config.BT_END_DATE past 2026-06-08
-#   will meet engine_core._check_calendar's RANGE assertion, which is the intended
-#   behaviour: it refuses rather than silently truncating the panel.
+# The end date is a data boundary, not a market boundary. Sessions after
+# 2026-06-08 are absent, so build_panel drops them, and a backtest end date
+# past it fails market_data._check_calendar's range check rather than silently
+# truncating the panel.
 #
-# EXTENDING THIS FILE IS AN APPEND-ONLY OPERATION, and no tool in this repository
-# performs it today. Deliberately: the source for new sessions is not yet decided,
-# and a wrong tail silently changes every backtest window. Do not hand-edit, and
-# do not "rebuild" -- there is nothing left to rebuild it from.
+# Extending the file means appending sessions from a source that has not been
+# chosen; no tool here does it. Do not hand-edit it: a wrong tail changes every
+# backtest window.
 date
 2000-01-03
 2000-01-04

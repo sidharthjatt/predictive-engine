@@ -22,19 +22,19 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-import costs        # the tax RULES; this file owns the cash
+import costs        # the tax rules; this file owns the cash
 import market_data
 import settings            # the run's execution-realism profile
 from costs import calc_tc
-# SLIPPAGE has one definition, in costs.py. Do not redefine it here: the engines
-# are cross-checked against each other, so a local copy that drifts shows up as a
-# reconciliation failure elsewhere, not as a wrong number here.
+# SLIPPAGE has one definition, in costs.py. The engines are cross-checked against
+# each other, so a local copy that drifted would surface as a reconciliation
+# failure elsewhere, not as a wrong number here.
 from costs import SLIPPAGE
 from settings import capital_axis as _capital_axis
 
 
 # ======================================================================================
-# ARMS: WHAT AN ARM IS, THE DRAWDOWN-STOP SEAL, WHAT A RUN SELECTED.
+# Arms: what an arm is, the drawdown-stop seal, what a run selected.
 # ======================================================================================
 # An arm is a pair of backtest_exposure keyword arguments (mode, sizing), named once
 # here. v5 and v6 are v1 and v3 plus the drawdown stop; they live in STOP_ARMS, not
@@ -61,13 +61,12 @@ class DrawdownStop:
 
 REGISTERED_STOP = DrawdownStop()
 
-# THE BAND FILE. The seal lifts when it is tracked by git at the checked-out commit.
+# The band file. The seal lifts when git tracks it at the checked-out commit.
 BAND_FILE = _ROOT / "experiments" / "DRAWDOWN_STOP_BAND.csv"
 
-# THE TEST FIXTURE. A threshold in (0, 1] given in this environment variable
-# replaces the registered one for every stop arm in the process and its children.
-# It is for wiring tests (0.01 forces exits, 1.0 forces none); a run under it is
-# never a result.
+# The test fixture. A threshold in (0, 1] in this environment variable replaces
+# the registered one for every stop arm in the process and its children. It is for
+# wiring tests (0.01 forces exits, 1.0 forces none); a run under it is never a result.
 FIXTURE_ENV = "DRAWDOWN_STOP_FIXTURE"
 
 
@@ -103,8 +102,8 @@ def require_unsealed(stop):
 
     Called by StopState for every stop any loop runs (engine, reference copy,
     port), so the seal holds however the stop was obtained, not only through
-    Arm.kwargs. A fixture threshold passes; the
-    registered threshold passes only once BAND_FILE is tracked.
+    Arm.kwargs. A fixture threshold passes; the registered threshold passes only
+    once BAND_FILE is tracked.
     """
     if stop.threshold != REGISTERED_STOP.threshold:
         return
@@ -142,7 +141,7 @@ class Arm:
     name: str
     mode: str
     sizing: str
-    label: str          # the exact string v34_common writes into its artefacts
+    label: str          # the exact string backtest_runs writes into its artefacts
     equity_column: str  # the exact column name in v34_equity.csv
     stop: DrawdownStop = None
     parent: str = None
@@ -189,7 +188,7 @@ SHIPPING = [ARMS["v1"], ARMS["v2"]]
 
 
 # ---------------------------------------------------------------------------
-# WHAT THIS RUN SELECTED -- the same distinction settings.py draws.
+# What this run selected: the same distinction settings.py draws.
 # ---------------------------------------------------------------------------
 # ARMS answers "which arms exist"; the selection answers "which arms did the
 # caller ask for". The default is the core four.
@@ -275,17 +274,17 @@ def get(name):
 
 
 # ---------------------------------------------------------------------------
-# READING AN ARM'S CURVE OUT OF v2FINAL_equity.csv
+# Reading an arm's curve out of v2FINAL_equity.csv
 # ---------------------------------------------------------------------------
-# The file carries arm-keyed columns (Arm.equity_column) and the legacy names
-# `strategy` (v2) and `baseline_invvol` (v1). Frozen universes wrote only the
-# legacy names, so equity_series() tries the arm-keyed name first and falls back.
-# The fallback is permanent, not a transition shim.
+# The file carries arm-keyed columns (Arm.equity_column) and the names `strategy`
+# (v2) and `baseline_invvol` (v1). Frozen universes carry only the latter, so
+# equity_series() tries the arm-keyed name first and falls back. The fallback is
+# permanent.
 LEGACY_EQUITY_COLUMN = {"v1": "baseline_invvol", "v2": "strategy"}
 
 
 def suffix(names):
-    """"_v1_v3" for any set of arms, INCLUDING the full four.
+    """"_v1_v3" for any set of arms, including the full four.
 
     Unlike selection_suffix(), which is empty for a full selection, this always
     names the arms, so a four-arm chart gets a file name of its own.
@@ -318,7 +317,7 @@ _STOP_BY_PARAMS = {(a.mode, a.sizing): a for a in STOP_ARMS.values()}
 def by_params(mode, sizing):
     """The named arm for a (mode, sizing) pair, or None if it is not one of the four.
 
-    Deliberately partial: backtest_exposure accepts "const" and "equal", which no
+    Partial on purpose: backtest_exposure accepts "const" and "equal", which no
     named arm uses. path_segment() names any combination.
     """
     return _BY_PARAMS.get((mode, sizing))
@@ -338,7 +337,7 @@ def path_segment(mode, sizing, drawdown_stop=None):
 
 
 # ======================================================================================
-# THE BUY-SHORTFALL RULE: TRIM OR REFUSE A BUY CASH CANNOT PAY FOR.
+# The buy-shortfall rule: trim or refuse a buy cash cannot pay for.
 # ======================================================================================
 #     trim    (default) cut to the largest whole quantity q with q x fill price +
 #             charges(q) <= the cash allowed; refused if q is 0 or below
@@ -348,9 +347,9 @@ def path_segment(mode, sizing, drawdown_stop=None):
 # the Nautilus port. The drawdown-limit top-up keeps its own rule. Suffix "" for
 # trim, "_refuse" (last) and "@refuse" in directory segments.
 
-# THE MINIMUM FILL, a fixed constant and not a run setting. A trimmed buy of
-# fewer than half the wanted shares is refused. Without it, trim leaves stubs of
-# a few shares that the no-resize rule for held names then keeps at that size.
+# The minimum fill, a fixed constant and not a run setting. A trimmed buy of fewer
+# than half the wanted shares is refused. Without it, trim leaves stubs of a few
+# shares that the no-resize rule for held names then keeps at that size.
 MIN_FILL_PCT = 50
 
 # The reason a buy refused by the minimum is logged under.
@@ -409,7 +408,7 @@ def largest_fit(q_wanted, cash_allowed, price_at, charges):
 
 
 # ======================================================================================
-# THE DRAWDOWN-LIMIT OVERLAY.
+# The drawdown-limit overlay.
 # ======================================================================================
 # At each close: cushion C = W - (1 - L) * M and limit E = max(F, min(1, m * C / W)),
 # W the close equity, M its all-time peak. The arm still picks names and its own
@@ -574,7 +573,7 @@ EVENT_COLUMNS = ["date", "event", "equity", "peak", "drawdown_pct", "limit_expos
 
 
 # ======================================================================================
-# THE DRAWDOWN STOP OF v5 AND v6.
+# The drawdown stop of v5 and v6.
 # ======================================================================================
 # The only implementation of the stop; the caller owns orders, cash and holdings.
 # States: IN (a close at or below (1 - threshold) x peak triggers an exit at the
@@ -589,7 +588,7 @@ IN, LIQUIDATING, OUT, REENTERED = "IN", "LIQUIDATING", "OUT", "REENTERED"
 
 class StopState:
     def __init__(self, stop, rebal, n_days):
-        # THE SEAL, checked here so that no loop can run the registered stop before
+        # The seal, checked here so that no loop can run the registered stop before
         # the band file is committed, however it was handed the stop.
         require_unsealed(stop)
         self.stop = stop
@@ -671,7 +670,7 @@ class StopState:
                      "placed (fewer than TOP_N rankable names)")
 
     def at_close(self, i, date, equity, order_placed_today, holdings_left, last):
-        """-> "exit" when an order to sell everything must stand for the next open."""
+        """Return "exit" when an order to sell everything must stand for the next open."""
         if self.state == REENTERED:
             self.state, self.peak, self.peak_date = IN, equity, date
             self._ev("peak reset", "peak reset to the re-entry day's close")
@@ -713,7 +712,7 @@ class StopState:
 
 
 # ======================================================================================
-# RANKING, SIZING, BUY AND SELL DECISIONS AND THE DAILY LOOP.
+# Ranking, sizing, buy and sell decisions and the daily loop.
 # ======================================================================================
 # Crash protection by market-level exposure scaling. The model's rank is relative:
 # in a crash it still ranks the least-falling stock first. Exposure is therefore
@@ -821,13 +820,12 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
         raise TypeError(
             "backtest_exposure(): participation_cap is required. Pass "
             "costs.participation_cap() -- None under the 'research' profile, a "
-            "fraction of prior-20-session median volume under 'tradeable'. It had "
-            "a None default, which meant a caller that omitted it silently "
-            "measured the research profile whatever the run had selected.")
-    # THE SAME CONTRACT FOR THE IMPACT MODEL, CHECKED AT THE CALL. impact()
-    # raises MissingVolume per fill if the median is absent, which is correct but
-    # arrives 1,800 sessions in. A caller that passed a k and no volume series is
-    # wrong before the first bar, so it is told here.
+            "fraction of prior-20-session median volume under 'tradeable'. A default "
+            "would let a caller that omitted it silently "
+            "measure the research profile whatever the run had selected.")
+    # The same contract for the impact model, checked at the call. impact() raises
+    # MissingVolume per fill when the median is absent, but that can be 1,800
+    # sessions in; a k with no volume series is wrong before the first bar.
     if impact_k is not None and (vol20 is _VOL20_REQUIRED or vol20 is None):
         import inspect as _insp
         _f = _insp.stack()[1]
@@ -839,11 +837,10 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
             f"CANNOT fall back to the flat rate -- that would put research "
             f"arithmetic in an artefact labelled tradeable, which is the defect "
             f"class this model exists inside.\n"
-            f"  Pass vol20=tradability.median_volume(...), or impact_k=None.")
-    # THE OTHER HALF OF THE SAME CONTRACT. A cap with no volume series is not a
-    # cap; it is research arithmetic with a tradeable label on the output. The
-    # caller is named because the failure is silent at every other level -- the
-    # profile is right, the filenames are right, and only the numbers are wrong.
+            f"  Pass vol20=market_data.median_volume(...), or impact_k=None.")
+    # A cap with no volume series caps nothing: research arithmetic under a
+    # tradeable label. The caller is named because nothing else would show it; the
+    # profile and the file names are right and only the numbers are wrong.
     if participation_cap is not None and vol20 is _VOL20_REQUIRED:
         import inspect as _insp
         _f = _insp.stack()[1]
@@ -854,24 +851,22 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
             f"exists for the symbol, so without vol20 NO BUY IS EVER CAPPED and "
             f"this call measures the research strategy under a "
             f"'{settings.profile_axis.selected()}' label.\n"
-            f"  Pass vol20=tradability.median_volume(u.prepare_data_dir(), "
-            f"_load_calendar(), settings.BT_START_DATE, settings.BT_END_DATE) as both engines and "
-            f"v34_common do, or declare the intent with "
+            f"  Pass vol20=market_data.median_volume(u.prepare_data_dir(), "
+            f"_load_calendar(), settings.BT_START_DATE, settings.BT_END_DATE) as backtest_runs "
+            f"does, or declare the intent with "
             f"costs.research_only(__name__) if this caller is research-only.")
-    # THE EXEMPTION MAP IS BUILT ONCE, FROM THE VOLUME SERIES, BEFORE ANY FILL.
-    # Defining it by construction is requirement one: a fill that has no median
-    # for any reason OTHER than "its symbol's window has not started" must still
-    # raise, and a map built up front is what makes that distinguishable.
+    # The exemption map is built once, from the volume series, before any fill. A
+    # fill with no median for any reason other than "its symbol's window has not
+    # started" must still raise; the map built up front tells the two apart.
     _imp_first = costs.first_priced_date(vol20) if impact_k is not None else {}
     _imp = {"priced": 0, "exempt": 0}
 
     def _fill_price(side, sym, dt_, raw, qty):
         """(fill price, pending record) for one leg.
 
-        COUNTED ON COMMIT, NOT ON PRICING. A BUY is priced BEFORE the cash tests,
-        so counting here would report fills that were then skipped cash-short --
-        it read 1,008 priced against 1,006 trades on midcap150. The caller calls
-        _commit_impact() once the trade is actually taken.
+        Counted on commit, not on pricing: a buy is priced before the cash tests,
+        so counting here would include buys then skipped as cash-short. The caller
+        calls _commit_impact() once the trade is taken.
         """
         flat = (costs.buy_price if side == "BUY" else costs.sell_price)
         if impact_k is None:
@@ -903,41 +898,37 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
     if vol20 is _VOL20_REQUIRED:
         # research: the cap is None, so the volume series is genuinely unused.
         vol20 = None
-    # REBALANCE CADENCE.
+    # Rebalance cadence.
     _rebal = REBAL if rebal is None else int(rebal)
     if _rebal < 1:
         raise ValueError(f"rebal must be >= 1, got {rebal!r}")
     if funding not in ("cash", "prorata"):
         raise ValueError(f'funding must be "cash" or "prorata", got {funding!r}')
-    # THE STARTING CAPITAL: capital_axis.selected() unless a caller passes one.
+    # Starting capital: capital_axis.selected() unless the caller passes one.
     _cap0 = _capital_axis.selected() if start_capital is None else start_capital
     shares, cash = {}, _cap0
-    # SALES WAITING FOR A ROW: {symbol: the session the sale fell due}. See
-    # touch point 4.
+    # Sales waiting for a row: {symbol: the session the sale fell due}. Filled by
+    # the owed-sale block at the top of the day loop.
     _owed = {}
     cum_tc, n_trades = 0.0, 0
     eq, pending, expo_log = [], None, []
-    # THE DECISION SESSION'S CLOSE, which sizes the next session's buys: the
-    # book's value and the closes at the end of the previous session.
+    # The decision session's close, which sizes the next session's buys: the book's
+    # value and the closes at the end of the previous session.
     _dec_val, _dec_px = None, None
-    # THE TAX LEDGER. None at the default, and `ledger is None` is the only test
-    # on the hot path -- the untaxed run does not construct it, does not record a
-    # lot and does not evaluate a date. tax_enabled is a PARAMETER rather than a
-    # read of tax.selected(), for the same reason rebal and participation_cap are:
-    # the caller owns the selection and the engine stays callable from a test that
-    # never touches the axis.
+    # The tax ledger. None by default; `ledger is None` is the only test on the hot
+    # path, so an untaxed run records no lot. tax_enabled is a parameter rather than
+    # a read of the tax axis, like rebal and participation_cap: the caller owns the
+    # selection and a test can call the engine without touching the axis.
     ledger = costs.Ledger(dates) if tax_enabled else None
     cum_tax = 0.0
-    # THE COST TRAIL (reports.py). Filled only when the caller's audit
-    # dict carries a "costs" key, with every fill and every day's cash at full
-    # precision. It records what the loop already computed and feeds nothing back,
-    # so a run without the key, and every figure of a run with it, is unchanged.
+    # The cost trail (reports.py). Filled only when the caller's audit dict carries
+    # a "costs" key: every fill and every day's cash at full precision. It feeds
+    # nothing back, so no figure depends on whether the key is present.
     _costs = audit.get("costs") if audit is not None else None
 
-    # WITH THE IMPACT MODEL ON, each fill also records the median volume it was
-    # priced against (None for a fill the model exempted), so cost_report can
-    # recompute the impact rate with costs.impact and split it from the flat
-    # slippage. Without the model the record has no such key and is unchanged.
+    # With the impact model on, each fill also records the median volume it was
+    # priced against (None for an exempted fill), so cost_report can recompute the
+    # impact rate with costs.impact and split it from the flat slippage.
     def _cost_fill(dt_, side, sym, q_, ref, fill, tc_, kind, pend=None):
         if _costs is not None:
             rec = {"date": dt_, "side": side, "symbol": sym, "qty": int(q_),
@@ -951,22 +942,21 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
 
     cash_daily = (1 + CASH_YIELD) ** (1 / 252) - 1
 
-    # THE DRAWDOWN STOP (portfolio.py). Nothing here exists when
-    # drawdown_stop is None.
+    # The drawdown stop. Nothing here exists when drawdown_stop is None.
     _stop = drawdown_stop
     if _stop is not None:
         _st = StopState(_stop, _rebal, len(dates))
         _stop_log = audit.setdefault("stop_events", []) if audit is not None else None
         _EXIT_ORDER = ({"_exposure": 0.0}, set())   # sell every holding, buy nothing
 
-    # THE DRAWDOWN-LIMIT AXIS (portfolio.py). Nothing below that
-    # reads _dd runs when it is None, which is every run without --dd.
+    # The drawdown-limit axis. Nothing below that reads _dd runs when it is None,
+    # which is every run without --dd.
     if dd_overlay is _DD_FROM_SELECTION:
         from settings import dd_axis as _dd_axis
         dd_overlay = _dd_axis.selected()
     _dd = dd_overlay
-    # THE FIXED-CAPITAL AXIS (settings.fixed_axis). Nothing below that reads _fixed runs
-    # when it is False, which is every run without --fixed-capital.
+    # The fixed-capital axis (settings.fixed_axis). Nothing below that reads _fixed
+    # runs when it is False, which is every run without --fixed-capital.
     if fixed_capital is _FIXED_FROM_SELECTION:
         from settings import fixed_axis as _fixed_axis
         fixed_capital = _fixed_axis.selected()
@@ -981,9 +971,9 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
             raise ValueError('fixed capital is defined for funding="cash" only')
         _fixed_log = audit.setdefault("fixed", []) if audit is not None else None
     # The idle profit ring-fenced at this morning's open. 0.0 off the axis, and
-    # cash - 0.0 is cash exactly, so the cash tests below are unchanged.
+    # cash - 0.0 is cash exactly, so the cash tests are unaffected.
     _reserve = 0.0
-    # A BUY CASH CANNOT FULLY PAY FOR: trimmed or refused (portfolio.py).
+    # A buy cash cannot fully pay for: trimmed or refused (buy_shortfall).
     if buy_shortfall is None:
         buy_shortfall = settings.shortfall_axis.selected()
     if buy_shortfall not in settings.shortfall_axis.CHOICES:
@@ -1023,8 +1013,8 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
         # A sale due on a session with no row for the name is kept in _owed and
         # filled at the open of the next session with a row. A name whose file has
         # ended is never sold and stays at its last close. The cap applies; a
-        # capped leftover stays owed. A name back in the keep list is no longer
-        # owed.
+        # capped leftover stays owed. A name back in the keep list is dropped from
+        # _owed.
         for s in [x for x in list(_owed) if x in shares]:
             if not market_data.tradeable_on(s, dt):
                 continue
@@ -1124,9 +1114,9 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                             audit["skipped"].append({"date": dt, "side": "SELL", "symbol": s,
                                 "reason": "no open price (NaN/<=0)", "detail": ""})
                         continue
-                    # NO ROW TODAY: THE SALE IS OWED, NOT FILLED at the forward-filled
-                    # open. Touch point 4 sells it at the open of its next session
-                    # with a row. setdefault keeps the session it first fell due.
+                    # No row today: the sale is owed, not filled at the forward-filled
+                    # open. The owed-sale block sells it at the open of its next
+                    # session with a row. setdefault keeps the session it first fell due.
                     if not market_data.tradeable_on(s, dt):
                         if s not in _owed and audit is not None:
                             audit["skipped"].append({"date": dt, "side": "SELL", "symbol": s,
@@ -1134,11 +1124,10 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                                 "detail": "sold at the open of the next session with a row"})
                         _owed.setdefault(s, dt)
                         continue
-                    # SYMMETRIC CAP -- the same helper the BUY and the forced
-                    # exit use. A name the cap would not let you build can no
-                    # longer be unwound in one session either. The uncapped
-                    # remainder STAYS HELD and is logged; the engine has no order
-                    # state to carry it with.
+                    # Symmetric cap, the same helper the buy and the forced exit
+                    # use: a position the cap would not let you build cannot be
+                    # unwound in one session either. The remainder stays held and is
+                    # logged; the engine has no order state to carry it.
                     q = int(shares[s])
                     _capped = _participation_limit(s, dt, participation_cap, vol20)
                     _left = 0
@@ -1173,33 +1162,32 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                     else:
                         del shares[s]
             if targets:
-                # THE BOOK THE BUYS ARE SIZED FROM IS THE ONE AT THE DECISION CLOSE,
-                # less the tax taken before this morning's fills (from gains realised
-                # by then, so known at that close). See the docstring.
+                # Buys are sized from the book at the decision close, less the tax
+                # taken before this morning's fills (on gains realised by then, so
+                # known at that close). See the docstring.
                 port_val = _dec_val - _tax_pre
-                # A HELD NAME WITH NO ROW TODAY has no open; it is valued at its
+                # A held name with no row today has no open; it is valued at its
                 # last close, which `prices` carries forward. Used only for the
-                # fixed-capital log below.
+                # fixed-capital reserve and log.
                 def _vp(s_):
                     return opens.get(s_, np.nan) if market_data.tradeable_on(s_, dt) \
                         else prices.get(s_, np.nan)
                 if _fixed:
-                    # THE FIXED-CAPITAL RING-FENCE (settings.fixed_axis). Profit above the
-                    # base is held back from every purchase; below the base the book
-                    # is the equity, so a loss is not topped up.
+                    # The fixed-capital ring-fence (settings.fixed_axis). Profit above
+                    # the base is held back from every purchase; below the base the
+                    # book is the equity, so a loss is not topped up.
                     _book = min(_cap0, port_val)
                     _held_open = sum(q_ * _vp(s_) for s_, q_ in shares.items()
                                      if not np.isnan(_vp(s_)))
-                    # THE RESERVE IS MEASURED AT THIS OPEN, before the buys: cash
+                    # The reserve is measured at this open, before the buys: cash
                     # after the morning's sells and tax, plus the names held, valued
-                    # as _vp values them. The quantities above still come from the
-                    # decision-close book.
+                    # by _vp. The quantities still come from the decision-close book.
                     _reserve = max(0.0, cash + _held_open - _cap0)
                     invest_val = _book * targets["_exposure"] * 0.98
                 else:
                     invest_val = port_val * targets["_exposure"] * 0.98
                 if _dd is not None:
-                    # ENTRANTS ARE SIZED AT min(E, A) INSTEAD OF A, from the E
+                    # Entrants are sized at min(E, A) instead of A, from the E
                     # decided at the last close, so they are not bought full and
                     # trimmed the same morning.
                     invest_val *= _ds.entry_factor(targets["_exposure"])
@@ -1225,7 +1213,7 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                         if not np.isnan(_dec_px.get(s_, np.nan)))
                     # cash * 0.98 reuses the haircut applied to invest_val above;
                     # it is the allowance for transaction costs and for the
-                    # integer-flooring of every quantity. No new constant.
+                    # integer-flooring of every quantity.
                     if need > 0:
                         f = min(1.0, _cash_dec * 0.98 / need)
                 for s, w in targets.items():
@@ -1237,23 +1225,20 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                             audit["skipped"].append({"date": dt, "side": "BUY", "symbol": s,
                                 "reason": "no open price (NaN/<=0)", "detail": ""})
                         continue
-                    # TOUCH POINT 5 -- NO BUY ON A SESSION WITH NO ROW. The buy is dropped,
-                    # not carried forward. This reason exists because "no open price
-                    # (NaN/<=0)" cannot fire here -- ffill always supplies a price, which is
-                    # why that reason fires ZERO times across every midcap150 and nifty100
-                    # trail while PATANJALI still filled 33,575 shares on a date with no raw
-                    # row.
+                    # Touch point 5: no buy on a session with no row. The buy is
+                    # dropped, not carried forward. The open-price test above cannot
+                    # catch this, because ffill always supplies a price.
                     if not market_data.tradeable_on(s, dt):
                         if audit is not None:
                             audit["skipped"].append({"date": dt, "side": "BUY", "symbol": s,
                                 "reason": "untradeable: no row this session",
                                 "detail": "no trade in a name on a session without a row"})
                         continue
-                    # THE QUANTITY, FROM THE DECISION CLOSE AT THE FLAT RATE,
-                    # unrounded; the cap then shrinks it, and the fill price, at
-                    # this open, charges impact on the quantity actually
-                    # transacted. Under impact_k=None the fill price is the open
-                    # at the flat rate, to the paisa (costs.fill_price).
+                    # The quantity comes from the decision close at the flat rate,
+                    # unrounded; the cap then shrinks it, and the fill price at this
+                    # open charges impact on the quantity transacted. Under
+                    # impact_k=None the fill price is the open at the flat rate, to
+                    # the paisa (costs.fill_price).
                     _size_px = _dec_px.get(s, np.nan) * (1 + SLIPPAGE)
                     if np.isnan(_size_px) or _size_px <= 0:
                         if audit is not None:
@@ -1284,21 +1269,19 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                                 "reason": "qty < 1 after sizing",
                                 "detail": f"target Rs {invest_val*w*f:,.0f} / price {_size_px:,.2f}"})
                         continue
-                    # IMPACT ON THE QUANTITY ACTUALLY TRANSACTED, before the cash
-                    # tests, so a buy that impact makes unaffordable is skipped as
-                    # cash-short rather than overdrawn. Identity when impact_k is
-                    # None. Raises MissingVolume rather than reverting to the flat
-                    # rate when the model is on and the median is absent.
+                    # Impact on the quantity transacted, before the cash tests, so a
+                    # buy that impact makes unaffordable is skipped as cash-short
+                    # rather than overdrawn. Skipped when impact_k is None. Raises
+                    # MissingVolume rather than reverting to the flat rate when the
+                    # model is on and the median is absent.
                     _pend = None
                     if impact_k is not None:
                         pr, _pend = _fill_price("BUY", s, dt, _raw_buy, q)
-                    # A BUY CASH CANNOT FULLY PAY FOR (portfolio.py). A buy that
-                    # fits is filled exactly as before. One that does not is cut to
-                    # the largest whole quantity that fits under "trim" and refused
-                    # under "refuse"; under trim it is refused when that quantity is
-                    # 0 or below portfolio.MIN_FILL_PCT of the wanted quantity.
-                    # The cash is what is left at this point of the morning, after
-                    # the sells, any tax taken today and the higher-ranked buys.
+                    # A buy cash cannot fully pay for is cut to the largest whole
+                    # quantity that fits under "trim" and refused under "refuse";
+                    # under trim it is refused when that quantity is 0 or below
+                    # MIN_FILL_PCT of the wanted quantity. The cash is what is left
+                    # after the sells, any tax taken today and the higher-ranked buys.
                     _short = cash - _reserve < q * pr
                     tc = None if _short else calc_tc(pr, q, "BUY")
                     _short = _short or cash - _reserve < q * pr + tc
@@ -1375,10 +1358,10 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                 _st.after_fills(i, shares, _held_before,
                                 lambda k: pd.Timestamp(dates[k]).date())
 
-        # THE DRAWDOWN-LIMIT ORDER placed at the last close, after the arm's own
-        # fills. See portfolio.py. Each name the order still finds
-        # held is resized by the same ratio: sells first, then top-ups funded from
-        # cash with the usual 0.98 haircut, scaled down together when cash is short.
+        # The drawdown-limit order placed at the last close, after the arm's own
+        # fills (OverlayState). Each name the order still finds held is resized by
+        # the same ratio: sells first, then top-ups funded from cash with the usual
+        # 0.98 haircut, scaled down together when cash is short.
         if _dd is not None and _ds.order is not None:
             _ord = _ds.order
             _before = {s: int(shares[s]) for s in _ord if s in shares}
@@ -1469,8 +1452,8 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                     shares[s] += q
                 _ds.after_fills(dt, _before, {s: int(shares.get(s, 0)) for s in _before})
 
-        # THE LAST-DAY SALE -- see end_sale in the docstring. After the day's
-        # ordinary fills and before the end-of-window tax settlement below.
+        # The last-day sale (end_sale in the docstring), after the day's ordinary
+        # fills and before the end-of-window tax settlement below.
         if end_sale and i == len(dates) - 1:
             for s in list(shares.keys()):
                 # No row on the last session: not sold, valued at its last close.
@@ -1501,7 +1484,7 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
         _grid = i % _rebal == 0 and i < len(dates) - 1
         _reentry_check = False
         if _grid and _stop is not None and _st.state != "IN":
-            # NO NORMAL REBALANCE WHILE THE STOP HOLDS THE ARM OUT. Breadth, when
+            # No normal rebalance while the stop holds the arm out. Breadth, when
             # the stop asks for it, is computed exactly as mode="breadth" does.
             def _breadth():
                 _m = breadth_momentum(mom20, dt)
@@ -1516,11 +1499,9 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                 m = breadth_momentum(mom20, dt)
                 expo = float((m > 0).mean()) if len(m) else 1.0
             elif mode == "const":
-                # Holds a FIXED exposure so that breadth can be compared against
-                # the same average cash level, isolating the timing from the
-                # level. The caller supplies the level; it is read from the
-                # breadth run's own realised mean and is never a literal in this
-                # file.
+                # A fixed exposure, so breadth can be compared against the same
+                # average cash level and the timing isolated from the level. The
+                # caller supplies it from the breadth run's realised mean.
                 if const_expo is None:
                     raise ValueError('mode="const" requires const_expo')
                 expo = float(const_expo)
@@ -1531,19 +1512,17 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
 
             s_ = sc.loc[dt].dropna()
             s_ = s_[[k for k in s_.index if not np.isnan(prices.get(k, np.nan))]]
-            # TOUCH POINT 2 -- only names in the index on this date may be ranked.
+            # Touch point 2: only names in the index on this date may be ranked.
             # market_data.MEMBERSHIP is the single holder; see the note there.
             if market_data.is_pit() and market_data.MEMBERSHIP is not None:
                 _members = market_data.MEMBERSHIP.members_on(dt)
                 s_ = s_[[k for k in s_.index if k in _members]]
             if len(s_) < TOP_N:
-                # THIS REBALANCE IS SKIPPED, AND IT USED TO BE SKIPPED SILENTLY.
-                # With fewer rankable names than TOP_N the branch below does not
-                # run, so no order is planned and the previous holdings carry
-                # on. That is the existing behaviour and it is kept -- changing it
-                # would move published numbers -- but it is now said, with the
-                # date and the count. Once per (date, count, universe width) per
-                # process, so four arms over one panel print it once.
+                # With fewer rankable names than TOP_N the rebalance is skipped and
+                # the previous holdings carry on. Changing that would move published
+                # numbers, so it stays and is printed with the date and the count,
+                # once per (date, count, universe width) per process, so four arms
+                # over one panel print it once.
                 _k = (dt, len(s_), sc.shape[1])
                 if _k not in _THIN_WARNED:
                     _THIN_WARNED.add(_k)
@@ -1551,19 +1530,15 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                           f"names < TOP_N={TOP_N}; rebalance skipped, previous "
                           f"holdings kept", flush=True)
             if len(s_) >= TOP_N:
-                # kind="mergesort" IS STABLE; pandas' default "quicksort" is not.
-                # Two names with the same score were ordered by whatever introsort
-                # happened to leave, so nothing decided which of them was held.
-                # The two kinds return an IDENTICAL full ranking on all 92, so
-                # this moves no published number. It is here so that a tie
-                # arriving later is broken by panel order rather than by the sort
+                # kind="mergesort" is stable; pandas' default "quicksort" is not.
+                # A tie in score is broken by panel order rather than by the sort
                 # algorithm's internal state.
                 rk = s_.sort_values(ascending=False, kind="mergesort")
                 top = list(rk.index[:TOP_N])
                 keep = set(rk.index[:BUFFER])
-                # TOUCH POINT 3 -- forced exits join the sell set. `to_sell` is
-                # computed as `held - keep` above, so removing them from `keep` is
-                # that union. Empty unless mode is pit AND exit policy is forced.
+                # Touch point 3: forced exits join the sell set. Names not in `keep`
+                # are sold, so removing them from `keep` adds them to the sales.
+                # Empty unless the mode is pit and the exit policy is forced.
                 if market_data.is_pit() and market_data.MEMBERSHIP is not None:
                     keep -= market_data.MEMBERSHIP.forced_exits(set(shares.keys()), dt)
                 # sizing: "invvol" (default) weights by 1/vol, "equal" equally,
@@ -1627,9 +1602,9 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
             if _reentry_check:
                 _st.after_reentry_order(pending is not None)
 
-        # TOUCH POINT 6, SECOND HALF -- a year assessed on a day still inside
-        # that year (31 March) is charged AFTER the day's fills, so a sell that
-        # day is taxed with its own year. See costs.Ledger.due_on.
+        # Touch point 6, second half: a year assessed on a day still inside that
+        # year (31 March) is charged after the day's fills, so a sell that day is
+        # taxed with its own year. See costs.Ledger.due_on.
         if ledger is not None:
             _due = ledger.due_on(dt, after_fills=True)
             if _due:
@@ -1693,11 +1668,9 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
                 "invested_pct": round(mtm / pv * 100, 2) if pv > 0 else 0.0,
                 "cash_pct": round(cash / pv * 100, 2) if pv > 0 else 0.0,
                 "cum_tc": round(cum_tc, 2), "cum_trades": n_trades})
-    # THE LEDGER RIDES OUT ON THE AUDIT DICT, NOT ON THE RETURN TUPLE. Widening
-    # the tuple would break every one of this function's callers, and all of them
-    # are untaxed. A caller that wants the tax trail passes an audit dict and
-    # finds it under "tax"; a caller that does not is unaffected, which is what
-    # keeps tax=off byte-identical rather than merely equal.
+    # The ledger leaves on the audit dict, under "tax", not on the return tuple:
+    # widening the tuple would break every caller. A caller without an audit dict
+    # is unaffected, which keeps tax=off byte-identical.
     if _dd is not None and audit is not None:
         audit["dd_events"] = _ds.events
         audit["dd"] = dict(_ds.summary(), marginal_tax=(
@@ -1708,20 +1681,19 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
     if audit is not None and ledger is not None:
         audit["tax"] = {"ledger": ledger, "cum_tax": cum_tax,
                         "lots": pd.DataFrame(ledger.rows), "leaked": ledger.leaked()}
-    # THE COUNT GOES OUT WITH THE RUN. Requirement two: a headline figure from a
-    # size-sensitive run must not be readable without the number of fills that
-    # were priced at the flat rate instead. `impact_out` is an out-parameter for
-    # the same reason `applied_out` is -- the return signature has 25 callers and
-    # a module global is the leak settings.cadence records.
+    # The impact counts leave with the run: a headline figure from a size-sensitive
+    # run must not be readable without the number of fills priced at the flat rate
+    # instead. `impact_out` is an out-parameter because the return signature has
+    # many callers and a module global would leak between runs.
     if impact_out is not None:
         impact_out.update({"k": impact_k, "priced": _imp["priced"],
                            "exempt": _imp["exempt"],
                            "fills": _imp["priced"] + _imp["exempt"],
                            "trades": n_trades})
-    # THE FOURTH VALUE IS WHAT Deployed% AND avg_exposure_pct REPORT. Without the
-    # drawdown limit it is the arm's mean decided exposure, as it always was. With
-    # it, the arm's exposure no longer describes the book, so it is the mean
-    # invested fraction at the close, after the limit's trims and top-ups.
+    # The fourth value is what Deployed% and avg_exposure_pct report. Without the
+    # drawdown limit it is the arm's mean decided exposure. With it, the arm's
+    # exposure does not describe the book, so it is the mean invested fraction at
+    # the close, after the limit's trims and top-ups.
     if _dd is not None:
         return (pd.Series(eq, index=dates), cum_tc, n_trades,
                 float(np.mean(_dd_invested)) if _dd_invested else 1.0)

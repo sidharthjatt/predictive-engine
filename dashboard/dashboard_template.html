@@ -128,7 +128,7 @@ details.settings .sum { color: var(--muted); font-weight: normal; font-size: 13p
 <script>
 "use strict";
 // ---------------------------------------------------------------------------
-// Format check: the same rules as build_dashboard.py validate().
+// Format check: the same rules as dashboard.py validate().
 // ---------------------------------------------------------------------------
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TOP = ["schema","generated_at","repo","data_end","command_template","axes","runs","ladder","known_issues","export_checks"];
@@ -847,7 +847,7 @@ function viewMethods() {
   MAIN.innerHTML = h; bindAxisControls();
 }
 
-// The fixed-capital figures of a run (results/fixed_capital.py), next to the
+// The fixed-capital figures of a run (backtest_runs.py), next to the
 // compounded CAGR of its twin: the same settings with --fixed-capital off.
 function fixedBlock(fx, comp) {
   const F = fx.fixed || {};
@@ -879,7 +879,7 @@ function fixedBlock(fx, comp) {
   return h;
 }
 
-// capacity.py's figures for one run, as one line; "not measured" when absent.
+// costs.capacity_measure's figures for one run, as one line; "not measured" when absent.
 function capText(c) {
   if (!c) return "not measured";
   const f = x => x === null || x === undefined ? "n/a" : `${x.toFixed(2)}%`;
