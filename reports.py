@@ -2200,7 +2200,7 @@ def _replay_fills(led, g, d):
 
 
 def build(mdir, tag, arm, bh, raw_idx=None, cal_sorted=None, op=None):
-    """One forensic log for one already-written audit trail, named by `tag`.
+    """One daily log for one already-written audit trail, named by `tag`.
 
     `bh` is reports.bh_costs' result for the universe, for the totals block.
     `op` is the panel's opens, the price each fill was moved from; without it the
@@ -2737,7 +2737,7 @@ def build(mdir, tag, arm, bh, raw_idx=None, cal_sorted=None, op=None):
 
 def make_daily_log():
     """STEP 15: write DAILY_LOG_<tag>.txt for every selected universe and arm."""
-    print("Building forensic daily logs...")
+    print("Building daily logs...")
 
     # One log per (selected universe, selected arm). Each universe is guarded on
     # its own and skipped with a reason, since DAILY_LOG_*.txt has no consumer.

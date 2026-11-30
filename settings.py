@@ -899,7 +899,6 @@ class Universe:
     # published index series, which is a fact about such a universe, not a
     # missing path.
     index_file: Optional[Path]
-    year_range: Optional[Tuple[int, int]]      # a cut by year; None on every row
     date_range: Optional[Tuple[object, object]]  # live universes cut by date
 
     # The source folder as delivered: constituents and the published index in one
@@ -1124,9 +1123,6 @@ class Universe:
 
         Every current row cuts by date_range (BT_START_DATE..BT_END_DATE).
         """
-        if self.year_range is not None:
-            y0, y1 = self.year_range
-            return index[(index.year >= y0) & (index.year <= y1)]
         d0, d1 = self.date_range
         return index[(index >= d0) & (index <= d1)]
 
@@ -1178,7 +1174,7 @@ _MIDCAP150 = Universe(
         # The published cap-weighted index. Benchmark only, never a tradable name.
         # Base 1-Apr-2005 = 1000, which the file reproduces exactly.
         index_file=_MIDCAP150_SOURCE / f"{_MIDCAP150_INDEX}.csv",
-        year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
+        date_range=(BT_START_DATE, BT_END_DATE),
         display_name="MIDCAP150",
         chart_colours=("#e377c2", "#17becf", "#8fd08f", "#7f7f7f",
                        "#1b9e77", "#e6ab02"),
@@ -1255,7 +1251,7 @@ _NIFTY100 = Universe(
         # The published cap-weighted index. Benchmark only, never a tradable name.
         # Verified, not assumed.
         index_file=_NIFTY100_SOURCE / f"{_NIFTY100_INDEX}.csv",
-        year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
+        date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY 100",
         chart_colours=("#c0392b", "#2e6da4", "#3a9d3a", "#000000",
                        "#7f3f98", "#d95f02"),
@@ -1333,7 +1329,7 @@ _NIFTY50 = Universe(
         # mid-series value, so unlike midcap150's and nifty100's rows there is no
         # base-date reading in the file to verify a methodology against.
         index_file=_NIFTY50_SOURCE / f"{_NIFTY50_INDEX}.csv",
-        year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
+        date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY 50",
         # Chosen by search, not by eye: every colour clears dE2000 >= 10 against
         # midcap150's and nifty100's slots and against each other, in normal
@@ -1423,7 +1419,7 @@ _MIDCAP50 = Universe(
         # mid-series value, so as on nifty50's row there is no base-date reading
         # to check a methodology against. 5,588 rows, 01-01-2004..06-08-2026.
         index_file=_MIDCAP50_SOURCE / f"{_MIDCAP50_INDEX}.csv",
-        year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
+        date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY MIDCAP 50",
         # Chosen by search against the existing eighteen slots in normal vision,
         # deuteranopia and protanopia; minimum dE2000 10.28. Several
@@ -1515,7 +1511,7 @@ _MIDCAP100 = Universe(
         # reading here to check a methodology against. 6,361 rows,
         # 01-01-2001..06-08-2026.
         index_file=_MIDCAP100_SOURCE / f"{_MIDCAP100_INDEX}.csv",
-        year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
+        date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY MIDCAP 100",
         # Best achievable inside the readable band L* 30-72 against the existing
         # 24 slots and each other, in normal vision, deuteranopia and protanopia:
@@ -1604,7 +1600,7 @@ _NIFTY200 = Universe(
         # name. No base value is claimed: the file begins 01-01-2004, a
         # mid-series value. 5,609 rows, 01-01-2004..06-08-2026.
         index_file=_NIFTY200_SOURCE / f"{_NIFTY200_INDEX}.csv",
-        year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
+        date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY 200",
         # Best achievable inside L* 30-72 against the existing 30 slots and each
         # other, in normal vision, deuteranopia and protanopia: minimum dE2000
@@ -1679,7 +1675,7 @@ _SMALLCAP250 = Universe(
         # name. No base value is claimed: the file begins 01-04-2005, a
         # mid-series value. 5,294 rows, 01-04-2005..06-08-2026.
         index_file=_SMALLCAP250_SOURCE / f"{_SMALLCAP250_INDEX}.csv",
-        year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
+        date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY SMALLCAP 250",
         # Best achievable inside L* 30-72 against the existing 36 slots and each
         # other, in normal vision, deuteranopia and protanopia: minimum dE2000 6.80.
@@ -1754,7 +1750,7 @@ _NIFTY500 = Universe(
         # mid-series value. 6,612 rows, 03-01-2000..06-08-2026; with nifty50's,
         # the longest index series of the nine.
         index_file=_NIFTY500_SOURCE / f"{_NIFTY500_INDEX}.csv",
-        year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
+        date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY 500",
         # Best achievable inside L* 30-72 against the existing 42 slots and each
         # other, in normal vision, deuteranopia and protanopia: minimum dE2000 6.14.
@@ -1822,7 +1818,7 @@ _MICROCAP250 = Universe(
         # The published cap-weighted index. Benchmark only, never a tradable
         # name. 5,282 rows, 01-04-2005..06-08-2026; the first row is 1000.0.
         index_file=_MICROCAP250_SOURCE / f"{_MICROCAP250_INDEX}.csv",
-        year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
+        date_range=(BT_START_DATE, BT_END_DATE),
         display_name="NIFTY MICROCAP 250",
         # Greedy maximin search over 6,000 random sRGB colours with L* 30-72
         # (generator seed 20261010), CIEDE2000 under normal vision, deuteranopia
@@ -1900,7 +1896,7 @@ def _mcap_row(tag, folder, bounds, k, colours):
         # The published cap-weighted NIFTY 500. Benchmark only, never a tradable
         # name. 6,612 rows, 03-01-2000..06-08-2026, as nifty500's.
         index_file=src / f"{_MCAP_INDEX}.csv",
-        year_range=None, date_range=(BT_START_DATE, BT_END_DATE),
+        date_range=(BT_START_DATE, BT_END_DATE),
         display_name=f"MARKET CAP {bounds}",
         # Greedy maximin search over 6,000 random sRGB colours with L* 30-72
         # (generator seed 20261016), CIEDE2000 under normal vision, deuteranopia and

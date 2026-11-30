@@ -1,6 +1,5 @@
 # Tracked: code, the data manifests, the trading calendar, the dashboard template
 # and the drawdown stop band. Everything a run, a check or a report writes is not.
-# git has no size rule: nothing here stops a large file outside the folders below.
 
 # Environment
 venv/
@@ -15,22 +14,11 @@ __pycache__/
 # Score and raw panels with their key sidecars, rebuilt on demand.
 cache/
 
-# Run output. settings.py creates results/ at import. Each registered universe
-# has its own metrics line; a new universe needs one here.
+# Run output. settings.py creates results/ and every results_<universe>/metrics/
+# at import.
 runs/
 results/
-results_midcap150/metrics/
-results_nifty100/metrics/
-results_nifty50/metrics/
-results_midcap50/metrics/
-results_midcap100/metrics/
-results_nifty200/metrics/
-results_smallcap250/metrics/
-results_nifty500/metrics/
-results_microcap250/metrics/
-results_mcap1500to5000/metrics/
-results_mcap5001to10000/metrics/
-results_mcapover10000/metrics/
+results_*/metrics/
 
 # Files written by checks.py, checks.py --slow and run.py --report. .gitkeep keeps
 # the folder in a clone because some writers do not create it.

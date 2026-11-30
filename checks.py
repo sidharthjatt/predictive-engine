@@ -8,7 +8,7 @@ The tools, in file order:
   check_all            the runner: gates 0-9 and every delegate, each in its own process
   check_data           raw data against the recorded sha256 manifests
   code_checks          static code checks (platform identity, stop call sites, cost
-                       reconciliation, transitional asserts)
+                       reconciliation, no literal universe in a step)
   engine_tests         synthetic engine tests, one case per process
   gate_compare         compare two artefacts' approved fields
   naming_declare_check every artefact write declares the axes its name carries
@@ -218,7 +218,7 @@ DELEGATES = (
     # every universe and arm, both profiles, tax off and on, and the buy & hold:
     # 144 combinations, nothing written. About 4 minutes.
     ("code_checks", ["cost_reconcile"], False, None),
-    ("code_checks", ["transitional_asserts"], False, None),
+    ("code_checks", ["no_literal_universe"], False, None),
 
     # The port against the reference for every arm, on the certified universes.
     # About 70 s.
@@ -267,12 +267,9 @@ DELEGATES = (
 )
 
 
-# Delegates reported with status RETIRED, name -> reason. Not listed in DELEGATES.
-RETIRED_DELEGATES = {}
-
 # The short reason the verdict line prints for each delegate that did not assert.
-# Declared rather than truncated from the long reason; a blocked or retired
-# delegate with no entry here is a failure.
+# Declared rather than truncated from the long reason; a blocked delegate with no
+# entry here is a failure.
 SKIP_SHORT = {
     "gate_compare": "needs an artefact pair this runner does not have",
 }
@@ -364,13 +361,12 @@ class Result:
         self.notes.append(text)
 
     def delegate(self, label, status, detail="", short=None):
-        """Record one delegate's outcome: PASS, FAIL, SKIP or RETIRED.
+        """Record one delegate's outcome: PASS, FAIL or SKIP.
 
-        `short` is the reason the verdict block carries. Give it for any status
-        other than PASS and FAIL.
+        `short` is the reason the verdict block carries. Give it for SKIP.
         """
         self.delegates.append((label, status, detail))
-        if status in ("SKIP", "RETIRED"):
+        if status == "SKIP":
             self.not_asserted.append((label, status, short or "NO REASON GIVEN"))
 
     def asserted(self):
@@ -696,26 +692,14 @@ def gate_delegates(res, slow):
             if name in LIVE_LIKE:
                 live[name] = "PASS"
 
-    for name, why in sorted(RETIRED_DELEGATES.items()):
-        short = SKIP_SHORT.get(name)
-        if short is None:
-            res.fail("GATE 5 delegates", name,
-                     "is retired and has no SKIP_SHORT entry, so the verdict "
-                     "line would name it without a reason")
-        res.delegate(name, "RETIRED", why, short)
-
     n5 = len(DELEGATES) - len(LIVE_LIKE)
     res.note(f"GATE 5  {ran - sum(1 for v in live.values() if v != 'SKIP')} of "
-             f"{n5} delegates ran, {skipped} skipped, "
-             f"{len(RETIRED_DELEGATES)} retired")
-    if skipped or RETIRED_DELEGATES:
-        # The verdict block names skipped and retired delegates, so the one-line
-        # reason gives both counts.
-        res.skip(5, f"GATE 5  {skipped} skipped + {len(RETIRED_DELEGATES)} "
-                    f"retired of {n5 + len(RETIRED_DELEGATES)} delegates did not "
-                    f"assert. Not counted as passed.",
-                 f"{skipped} skipped + {len(RETIRED_DELEGATES)} retired, "
-                 f"named below")
+             f"{n5} delegates ran, {skipped} skipped")
+    if skipped:
+        # The verdict block names the skipped delegates.
+        res.skip(5, f"GATE 5  {skipped} of {n5} delegates skipped and did not assert. "
+                    f"Not counted as passed.",
+                 f"{skipped} skipped, named below")
 
     # GATE 9 -- asserted only when every live-like delegate ran and passed.
     missing9 = [n for n in LIVE_LIKE if n not in live]
@@ -1562,7 +1546,7 @@ def _cli_check_data():
 # ======================================================================================
 #     python checks.py code_checks <case> [ARGS]
 #
-#     stop_callsite  transitional_asserts  platform_identity
+#     stop_callsite  no_literal_universe  platform_identity
 #     cost_reconcile [--universe=<tag>[,<tag>...]]
 #
 # Each case is the function _<case> below. The case name is removed from sys.argv
@@ -1716,23 +1700,21 @@ def _stop_callsite():
     sys.exit(main())
 
 
-def _transitional_asserts():
-    """Fail while any step that takes a universe still names one literally.
+def _no_literal_universe():
+    """Fail if any pipeline step that takes a universe names one literally.
 
-    Three states fail: a transitional marker present; a literal universe with
-    no marker; a marker with no literal (stale). It passes only with neither in
-    any step that takes a universe.
+    A step that takes a universe must use its argument; a registry tag written
+    into the step function, or an import of a config_<tag> module, fails.
     """
 
     ROOT = Path(__file__).resolve().parent
-    MARKER = "TRANSITIONAL-ASSERT"
 
-    # "Still hardcoded" means the step still knows its universe by name: any string
+    # "Hardcoded" means the step knows its universe by name: any string
     # constant in main() that is a registry tag, or a module-level import of that
     # universe's config. Tested with ast, so comments are invisible.
     # REGISTRY[u.tag] and u.metrics_dir name no universe and pass.
     def _hardcoded(fn, tree, tags):
-        """The registry tags this step still names for itself, in code."""
+        """The registry tags this step names in code."""
         out = {n.value for n in ast.walk(fn)
                if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value in tags}
         for node in ast.walk(tree):                     # module level: import config_<tag>
@@ -1761,7 +1743,7 @@ def _transitional_asserts():
 
 
     def scan():
-        """Every step that takes a universe, with its marker and hardcoding state."""
+        """Every step that takes a universe, with the registry tags it names."""
         sys.path.insert(0, str(ROOT))
         tags = set(REGISTRY)
         rows = []
@@ -1777,52 +1759,29 @@ def _transitional_asserts():
             fn = next(n for n in tree.body
                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
                       and n.name == fname)
-            # The marker is a comment, so ast cannot see it; it is read from the
-            # source lines the function spans.
-            lines = src.splitlines()[fn.lineno - 1:fn.end_lineno]
-            rows.append((Path(f"{p}::{fname}"), any(MARKER in l for l in lines),
-                         _hardcoded(fn, tree, tags)))
+            rows.append((Path(f"{p}::{fname}"), _hardcoded(fn, tree, tags)))
         return rows
 
 
     def main():
         rows = scan()
-        marked = [r for r in rows if r[1]]
-        untagged = [r for r in rows if not r[1] and r[2]]
-        stale = [r for r in rows if r[1] and not r[2]]
+        named = [r for r in rows if r[1]]
 
         print("=" * 78)
-        print(" TRANSITIONAL ASSERT CHECK -- does any step still name its own universe?")
+        print(" NO LITERAL UNIVERSE -- does any step name a universe instead of taking it?")
         print("=" * 78)
         print(f"  steps taking a universe : {len(rows)}")
-        print(f"  carrying the marker     : {len(marked)}")
+        print(f"  naming a universe       : {len(named)}")
         print()
 
-        if marked:
-            print(f"  UNFINISHED ({len(marked)}) -- these still name their own universe:")
-            for p, _, lits in sorted(marked):
-                print(f"    {p.relative_to(ROOT)!s:<34} names {', '.join(lits) or '?'}")
-            print()
-        if untagged:
-            print(f"  MARKER REMOVED, HARDCODING KEPT ({len(untagged)}) -- this is not progress:")
-            for p, _, lits in sorted(untagged):
+        if named:
+            for p, lits in sorted(named):
                 print(f"    {p.relative_to(ROOT)!s:<34} names {', '.join(lits)}")
             print()
-        if stale:
-            print(f"  STALE MARKER ({len(stale)}) -- nothing is hardcoded; remove the marker:")
-            for p, _, _ in sorted(stale):
-                print(f"    {p.relative_to(ROOT)!s}")
-            print()
-
-        if marked or untagged or stale:
-            print("RESULT: FAIL -- a step that takes a universe still names one literally.")
-    
+            print("RESULT: FAIL -- a step that takes a universe names one literally.")
             return 1
 
-        print("RESULT: PASS -- no transitional asserts remain; no step names its own universe.")
-        print("  The check keeps running after it passes: reintroduce one literal")
-        print("  in a step that takes a universe and it reports MARKER REMOVED,")
-        print("  HARDCODING KEPT and exits non-zero again.")
+        print("RESULT: PASS -- no step that takes a universe names one literally.")
         return 0
 
     sys.exit(main())
@@ -1971,7 +1930,7 @@ def _cost_reconcile():
     sys.exit(main(sys.argv[1:]))
 
 
-CODE_CHECKS_CASES = {"stop_callsite": _stop_callsite, "transitional_asserts": _transitional_asserts,
+CODE_CHECKS_CASES = {"stop_callsite": _stop_callsite, "no_literal_universe": _no_literal_universe,
          "platform_identity": _platform_identity, "cost_reconcile": _cost_reconcile}
 
 

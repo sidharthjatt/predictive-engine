@@ -2033,7 +2033,7 @@ HALVES=[("2019-2022",2019,2022),("2023-2026",2023,2026)]
 # the looser value is used. Passing is a floor on usability, not proof of
 # diversification. Recompute it for a materially different window.
 CONC_LIMIT = 0.1162
-CONC_LIMIT_BASIS = ("2.05-point effect size (nifty100 after-tax edge swing, 3f0ef05) "
+CONC_LIMIT_BASIS = ("2.05-point effect size (nifty100 after-tax edge swing) "
                     "over a 2,705-day window at 23.97% CAGR")
 
 def cagr(s):
@@ -2041,15 +2041,14 @@ def cagr(s):
     return ((s.iloc[-1]/s.iloc[0])**(1/y)-1)*100
 
 def bh_lots(px,op,bd):
-    """-> (headline equity, last-day tax row, detail), from held_lots().
+    """-> (headline equity, last-day tax row, detail, shares), from held_lots().
 
-    Also stores the basket's shares in the module global _SH, which the
-    concentration check in bh_lots_after_tax reads.
+    shares is {symbol: (quantity, buy price)}, which the concentration check in
+    bh_lots_after_tax reads.
     """
     r=held_lots(px,op,bd)
-    globals()["_SH"]=r["shares"]
     det=dict(r["detail"]); det["eq_last_day"]=r["eq_last_day"]
-    return r["eq_headline"],det.pop("tax_row"),det
+    return r["eq_headline"],det.pop("tax_row"),det,r["shares"]
 
 
 # The cache reads stay inside the function, so importing this module never
@@ -2097,7 +2096,7 @@ def bh_lots_after_tax(u):
                                         end_sale=True,**kw)
         stmt,_=costs.liability_schedule(a["tax"]["lots"],bd)
 
-        bh_eq,bh_tx,det=bh_lots(px,op,bd)
+        bh_eq,bh_tx,det,bh_shares=bh_lots(px,op,bd)
         bh_last=det["eq_last_day"]
         # The basket: every name in static mode, the members on bd[0] in pit mode.
         bh_pub=capital_axis.selected()*(1+market_data.buyhold_prices(px,bd[0],market_data.MEMBERSHIP)
@@ -2162,7 +2161,7 @@ def bh_lots_after_tax(u):
         # A concentrated basket prints no edge: the number is withheld and the
         # reason takes its place, because a figure gets copied out of a terminal
         # without the caveat beside it.
-        _v={s_:q*float(px.loc[bd[-1],s_]) for s_,(q,_b) in _SH.items()}
+        _v={s_:q*float(px.loc[bd[-1],s_]) for s_,(q,_b) in bh_shares.items()}
         _t=sum(_v.values()); _top=sorted(_v.items(),key=lambda x:-x[1])
         _w=_top[0][1]/_t
         _yrs=(bd[-1]-bd[0]).days/365.25

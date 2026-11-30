@@ -44,11 +44,6 @@ and the mode is refused with `--dd` and with v5 and v6.
 
 ## Tax and costs
 
-### Costs are reported and reconciled in every run
-
-Every run writes `COSTS_`, `COST_LOTS_`, `COST_TAX_YEARS_` and `COST_SUMMARY_` files
-and fails unless cash, charges, tax and buy & hold reconcile to the paisa.
-
 ### Tax rules, and what is left out
 
 Long-term after more than twelve calendar months, set-off, 8-year carry-forward and
@@ -137,11 +132,12 @@ verified.
 
 ## Data and calendar
 
-### No forward-looking repair, label or cross-section
+### The membership files carry look-ahead
 
-Prices are used as delivered, labels respect the purge limit, and pit cross-sections
-use only members on the date (`leakage_check2_trading_purge`, `lookahead_proof`). The
-membership files themselves carry look-ahead (`market_data.LOOKAHEAD_NOTE`).
+The point-in-time membership files themselves carry look-ahead
+(`market_data.LOOKAHEAD_NOTE`). The code adds none: prices are used as delivered,
+labels respect the purge limit, and pit cross-sections use only members on the date
+(`leakage_check2_trading_purge`, `lookahead_proof`).
 
 ### Four price drops are not adjusted for a corporate action
 
@@ -182,10 +178,6 @@ return.
 
 ## Code and maintenance
 
-### `Universe.year_range` is set by no universe
-
-The year branch is unreachable; remove the field and the branch.
-
 ### --arm does not narrow v2FINAL_*
 
 v1 and v2 are always run and the `v2FINAL_*` files rewritten, with the same numbers.
@@ -193,23 +185,6 @@ v1 and v2 are always run and the `v2FINAL_*` files rewritten, with the same numb
 ### Combined charts are not byte-reproducible
 
 `bbox_inches="tight"` can change the image size. Do not byte-compare them.
-
-### make_chart prints no independent check of the index return
-
-The only real check would be the index provider's published return, which the
-repository does not have.
-
-### Line-number citations go stale
-
-Cite code by function or symbol name, not `file.py:NNN`.
-
-### A file that nothing imports or runs is not necessarily dead
-
-It may be cited by stem or glob in another file, or its output may be.
-
-### Searching for a file's basename does not show whether it is referenced
-
-Search for the stem and matching globs too.
 
 ### Two pull request refs on GitHub hold commits that are on no branch
 

@@ -219,7 +219,7 @@ function validate(d) {
       const cp = run.capacity;
       if (cp !== undefined && cp !== null && !(isObj(cp) && ["median_pct_adv","p95_pct_adv","max_pct_adv","unfilled_cap_pct","not_measurable_pct"].every(k => numOrNull(cp[k])) && (cp.warning === null || cp.warning === undefined || typeof cp.warning === "string")))
         p.push(`${w}: capacity must be null or hold the capacity figures and a warning.`);
-      if (!["pass","fail","not covered"].includes(run.nt_verify)) p.push(`${w}: nt_verify must be pass, fail or not covered.`);
+      if (!["pass","fail","not gated","not covered"].includes(run.nt_verify)) p.push(`${w}: nt_verify must be pass, fail, not gated or not covered.`);
       if (p.length > 200) { p.push("More than 200 problems; stopped listing."); return p; }
     }
   }
@@ -953,6 +953,12 @@ function viewNotes() {
     <tr><td class="l">Runs</td><td class="l">${RUNS.length} published, ${ADHOC.length} ad hoc</td></tr>
     <tr><td class="l">Command template</td><td class="l wrap"><code>${esc(d.command_template)}</code></td></tr></tbody></table></div></section>
     ${d.bias_notes && Object.keys(d.bias_notes).length ? `<section class="panel"><h2>Universes with a bias label (${Object.keys(d.bias_notes).length})</h2><div class="scroll"><table><tbody>${Object.entries(d.bias_notes).map(([t, n]) => `<tr><td class="l">${esc(t)}</td><td class="l wrap">${esc(n)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
+    <section class="panel"><h2>How to read the figures</h2><div class="scroll"><table><tbody>
+    <tr><td class="l">Rounding</td><td class="l wrap">A figure marked "rounded to N decimals in the source" is read from the run's comparison.csv at the most decimals any comparison.csv carries in that column. The basket's end equity and the curves are full precision.</td></tr>
+    <tr><td class="l">Tax paid by year</td><td class="l wrap">FY_TAX_STATEMENT total_tax summed by the calendar year of its assessed_on date, the day the tax left cash. 0 for tax-off runs.</td></tr>
+    <tr><td class="l">Index</td><td class="l wrap">The universe's own NSE price index, forward-filled onto the run's dates and scaled to the run's start equity. Its CAGR uses the same formula as the strategy's; its max drawdown is from the running peak.</td></tr>
+    <tr><td class="l">nt_verify</td><td class="l wrap"><b>pass</b>: checks.py gates this cell with nt_verify, at the default settings only (static, research, tax off, cadence 20, Rs 10 lakh, no drawdown limit, no impact); the status is from the last clearing checks.py run, not a fresh nt_verify run. <b>not gated</b>: a default-settings cell listed in checks.py NT_VERIFY_UNGATED, which nt_verify cannot judge or which verifies only by chance. <b>fail</b>: a recorded nt_verify failure. The export reads checks.py's gate lists, not nt_verify results, so a gated cell that stops verifying shows up as a checks.py failure. <b>not covered</b>: every other run.</td></tr>
+    <tr><td class="l">Commands</td><td class="l wrap">An axis value in that axis's no-flag list takes no flag: pcap "none" (research profile, no cap) and "1" (the tradeable profile's own cap) take no --cap.</td></tr></tbody></table></div></section>
     <section class="panel"><h2>Export checks (${d.export_checks.length})</h2><ul>${d.export_checks.map(c => `<li class="${/\bFAIL\b/.test(c) ? "fail" : ""}">${esc(c)}</li>`).join("")}</ul></section>
     <section class="panel"><h2>Known issues (${d.known_issues.length}), as written in KNOWN_ISSUES.md</h2>
     ${d.known_issues.map(k => `<details><summary>${esc(k.title)}</summary><pre class="ki">${esc(k.text)}</pre></details>`).join("")}</section>`;

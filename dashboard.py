@@ -676,9 +676,9 @@ def export_dashboard_data():
 
     AXIS_ORDER = ("universe",) + tuple(settings.AXES)
     REGISTRY_ROWS.update(REGISTRY)
-    checks = [f"Axes: universe is not in settings.AXES (it is chosen by --universe and "
-              f"names the run folder); it is listed first, then settings.AXES in order: "
-              f"{', '.join(settings.AXES)}."]
+    # Lines that report a count, a problem or a skipped item. What the figures
+    # mean is the page's help text (dashboard_template.html, Notes view).
+    checks = []
 
     porcelain = git(repo, "status", "--porcelain")
     repo_info = {"head": git(repo, "rev-parse", "--short", "HEAD"),
@@ -767,7 +767,8 @@ def export_dashboard_data():
                                 and ax["start"] == "2019-01-01")
                 cell = (ax["universe"], ax["arm"])
                 r["nt_verify"] = ("pass" if default_cell and cell in gated else
-                                  "fail" if default_cell and cell in ungated else "not covered")
+                                  "not gated" if default_cell and cell in ungated else
+                                  "not covered")
                 (runs if folder.name in published else ad_hoc).append(r)
     if skipped_unfinished:
         checks.append(f"Skipped {len(skipped_unfinished)} run folders with no finished line: "
@@ -905,9 +906,6 @@ def export_dashboard_data():
                          # The flag is given even at a no_flag value when this axis is
                          # off its default: run.py needs --impact with --capital.
                          **({"required_with": "capital"} if name == "impact" else {})})
-    checks.append("Open number axes carry a no_flag list: values that take no flag. "
-                  "pcap is \"none\" under the research profile (no cap) and \"1\" is "
-                  "tradeable's own cap; neither takes --cap.")
 
     for r in runs + ad_hoc:
         r.pop("_folder_ts", None)
@@ -1001,10 +999,6 @@ def export_dashboard_data():
     # Replace each run's rounded_to column names with the decimals seen.
     for r in runs + ad_hoc:
         r["rounded_to"] = {k: ROUNDED[col] for k, col in r["rounded_to"].items()}
-    checks.append("rounded_to gives, per run, the decimals of the figures read from "
-                  "comparison.csv: " + ", ".join(f"{c} {d}" for c, d in sorted(ROUNDED.items()))
-                  + " (the most decimals any comparison.csv carries in that column). "
-                  "basket.end_equity and the curves are full precision.")
 
     pub = published_check_f(repo)
     not_present = []
@@ -1037,19 +1031,6 @@ def export_dashboard_data():
     if not_present:
         checks.append(f"Check f: {len(not_present)} cells not checked ({', '.join(not_present)}); "
                       f"their published runs are not present in this copy.")
-
-    checks.append("nt_verify: \"pass\" for the cells checks.py gates with nt_verify "
-                  f"({len(gated)} cells) and \"fail\" for its NT_VERIFY_UNGATED cells "
-                  f"({', '.join(f'{u} {a}' for u, a in sorted(ungated))}); the gate runs only the "
-                  "static, research, tax off, cadence 20, Rs 10 lakh cell with no drawdown limit "
-                  "or impact. Every other run is \"not covered\". The pass status is the gate's "
-                  "last clearing checks.py run, not a fresh nt_verify run.")
-    checks.append("Yearly tax_paid is FY_TAX_STATEMENT total_tax summed by the calendar year of "
-                  "its assessed_on date (the day the tax left cash). It is 0 for tax-off runs.")
-    checks.append("index is the universe's own NSE price index file, forward-filled onto the "
-                  "run's dates and scaled to the run's start equity (reports.make_chart); "
-                  "its CAGR uses the repository's CAGR formula, its max_dd the running-peak "
-                  "drawdown.")
 
     lad = ladder(repo, by_key, checks)
     ki = known_issues(repo)
@@ -1253,8 +1234,8 @@ def validate(d):
                                                 "unfilled_cap_pct", "not_measurable_pct"))
                                        and (cp.get("warning") is None or isinstance(cp["warning"], str))):
                 p.append(f"{w}: capacity must be null or hold the capacity figures and a warning.")
-            if run["nt_verify"] not in ("pass", "fail", "not covered"):
-                p.append(f"{w}: nt_verify must be pass, fail or not covered.")
+            if run["nt_verify"] not in ("pass", "fail", "not gated", "not covered"):
+                p.append(f"{w}: nt_verify must be pass, fail, not gated or not covered.")
             if len(p) > 200:
                 p.append("More than 200 problems; stopped listing.")
                 return p
