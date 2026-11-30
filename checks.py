@@ -6667,7 +6667,7 @@ def validate_sizing():
     print("\n  T3. SUB-PERIOD SPLIT -- works in BOTH halves independently?")
     t3_rows = []
     for hname, y0, y1 in VALIDATE_SIZING_HALVES:
-        # INTERSECTED WITH THE BACKTEST WINDOW, not sliced from the full panel.
+        # Intersected with the backtest window, not sliced from the full panel.
         hd = px.index[(px.index.year >= y0) & (px.index.year <= y1)
                       & (px.index >= settings.BT_START_DATE) & (px.index <= settings.BT_END_DATE)]
         e_e, _, _, _, _ = backtest(px, op, sc, hd, pc, sizing="equal")

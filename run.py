@@ -386,7 +386,7 @@ def build_plan(args):
             "skipped": [], "dropped": []}
     if args.steps in ("pipeline", "all"):
         _pipe_unis = list(unis)
-        plan["pipeline"], plan["_run_all"], plan["dropped"] = pipeline_steps(_pipe_unis)
+        plan["pipeline"], plan["backtest_runs_namespace"], plan["dropped"] = pipeline_steps(_pipe_unis)
         # Pit runs skip the Nautilus port: it has no membership rule and no index
         # exit, and pit cells are outside nt_verify. The plan names the skipped steps.
         if not survivorship_axis.is_default():
@@ -1318,7 +1318,7 @@ def _pit_setup(plan):
 def _execute(plan, args, state):
     """Run the plan in one process; `state` records the current step for execute()."""
 
-    mod = plan.get("_run_all")
+    mod = plan.get("backtest_runs_namespace")
     if mod is None:
         _, mod, _ = pipeline_steps(plan["universes"])
 

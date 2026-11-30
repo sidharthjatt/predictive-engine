@@ -34,9 +34,11 @@ the engine's bookkeeping. These are backtests, not live or paper trading.
 
 ## Install
 
-You need Python 3.12 and the price data, which is not in git (available on request; put
-it under `data/raw/`). Create the venv on an internal disk; macOS `._` files on
-exFAT or FAT drives break installed packages.
+You need Python 3.12 and the price data, which is not in git (available on request).
+Copy its three folders, `Final_Without_Survivorship_Data`,
+`Final_With_Survivorship_Data` and `Survivorship_Bias`, into `data/raw/`; the two
+`check_data` commands below confirm every file. Create the venv on an internal
+disk; macOS `._` files on exFAT or FAT drives break installed packages.
 
 ```bash
 python3.12 -m venv venv
@@ -53,7 +55,7 @@ python3.12 -m venv venv
 ./venv/bin/python run.py --universe all --arm all                  # everything
 ./venv/bin/python run.py --list                                    # print the plan only
 ./venv/bin/python run.py --report readme_tax_tables                # rewrite the tables below
-./venv/bin/python checks.py                                        # every check (about 47 min)
+./venv/bin/python checks.py                                        # every check (about 75 min)
 ./venv/bin/python checks.py --slow                                 # also the checks that refit the model
 ./venv/bin/python checks.py nt_verify --universe=nifty100 --arm=v2 # one check
 ./venv/bin/python dashboard.py export && ./venv/bin/python dashboard.py build
@@ -64,6 +66,12 @@ caches it in `cache/`. Outputs go to `results_<universe>/metrics/` and to
 `runs/<timestamp>_<selection>/` with `run.log`, `RUN.txt` and a cost summary. Run
 one `run.py` at a time per folder. Each run rebuilds `dashboard/dashboard.html`;
 `dashboard/PUBLISHED_RUNS.txt` lists the runs behind the tables below.
+
+Those run folders are not in git, so a fresh clone does not have them. In a clone,
+`dashboard.py export` prints one "Published list FAIL" line per listed folder and
+"Check f FAIL" lines, the page shows only your own runs (as ad hoc), and every run
+ends with a warning that the README tax-on tables differ, because the report has
+no published runs to rebuild them from. None of these means your run failed.
 
 `run.py --report NAME` runs one report from existing runs: `readme_tax_tables`,
 `year_by_year`, `capital_ladder`, `cell_reports`, `impact_sweep`. `checks.py TOOL`
