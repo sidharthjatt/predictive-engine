@@ -29,78 +29,73 @@ Importing this file imports no Nautilus module: the tools that need the port
 import it in their setup function.
 """
 from __future__ import annotations
-import sys
-from pathlib import Path
 
-import python_floor  # before any third-party import
-python_floor.require("checks.py")
-
-ROOT = Path(__file__).resolve().parent
 import argparse
 import ast
-import contextlib
-import importlib
-import re
-import subprocess
-import time
-import warnings
-from market_data import read_table
-from settings import list_dir
-from settings import CERTIFIED as _CERTIFIED
-import hashlib
-import json
-import tempfile
-import numpy as np
-import pandas as pd
-import market_data
-import os
-import matplotlib
-import matplotlib.pyplot as plt
-from matplotlib.ticker import PercentFormatter
-import settings
-from costs import calc_tc
-from costs import SLIPPAGE
-from costs import fill_price
-from settings import capital_axis
-import model
-from settings import REGISTRY
-from model import seed_cache_key
-from backtest_runs import metrics
-from market_data import precompute
-from model import score_monthly
-from model import HORIZON
-from portfolio import backtest_exposure
-from portfolio import TOP_N
-from portfolio import BUFFER
-from portfolio import START_CAPITAL
-import costs
-from model import score_floor
-from settings import certified
-import portfolio
-from backtest_runs import arm_row
-from backtest_runs import held_and_skips
-from backtest_runs import _git_state
-from market_data import EXTREME_RET_HI
-from market_data import EXTREME_RET_LO
-from datetime import datetime
-from settings import gated
-import portfolio as _arm_reg
-from market_data import FEATS_V2
-from market_data import add_stock_features
-from market_data import add_market_relative_features
-from model import PURGE_EMBARGO
-from market_data import rolling_std
-import io
-from settings import argv_universes
-from settings import check_tags
-from portfolio import ALL_ARMS as _ARMS
-from portfolio import ARMS as ARM_REGISTRY
-import pickle
 import base64
+import contextlib
+import csv
+import datetime
+import hashlib
+import importlib.util
+import io
+import json
+import math
+import os
+from pathlib import Path
+import pickle
+import re
 import shutil
 import socket
 import struct
+import subprocess
+import sys
+import tempfile
+import time
+import tokenize
 import urllib.request
+import warnings
+
+# The Python version check runs before any third-party import, so a wrong
+# interpreter fails here with a clear message rather than inside pandas.
+import python_floor
+
+python_floor.require("checks.py")
+
+ROOT = Path(__file__).resolve().parent
+
+import matplotlib
+import matplotlib.pyplot as plt
+from matplotlib.ticker import PercentFormatter
+import numpy as np
+import pandas as pd
+
+import backtest_runs
+from backtest_runs import _git_state, arm_row, held_and_skips, metrics
+import costs
+from costs import SLIPPAGE, calc_tc, fill_price
+import market_data
+from market_data import (
+    EXTREME_RET_HI, EXTREME_RET_LO, FEATS_V2, add_market_relative_features,
+    add_stock_features, precompute, read_table, rolling_std,
+)
+import model
+from model import (
+    HORIZON, PURGE_EMBARGO, SEEDS, score_floor, score_monthly, seed_cache_key,
+)
+import portfolio
+from portfolio import (
+    ALL_ARMS, ARMS, BUFFER, START_CAPITAL, TOP_N, backtest_exposure, DrawdownStop,
+    OverlayState, StopState,
+)
+import reports
+import run
+import settings
+from settings import (
+    CERTIFIED, REGISTRY, argv_universes, cadence, capital_axis, certified, check_tags,
+    dd_axis, fixed_axis, gated, impact_axis, list_dir, normalise_stem, pcap_axis,
+    pit_variant, start_axis, survivorship_axis, tax, use_pit,
+)
 
 
 # ======================================================================================
@@ -138,14 +133,14 @@ LIVE_LIKE = (
 NT_VERIFY_UNGATED = (
     ("midcap100", "v3", "holds different names from the open-valued baseline on 7 of 92 rebalances from 2024-10-23"),
     # Market-cap buckets: mcapover10000 verifies on all four arms (92 of 92).
-    ("mcap1500to5000", "v1", "INCONCLUSIVE, measured 2026-10-17: ARM A holds the engine's own symbol set on 73 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
-    ("mcap1500to5000", "v2", "INCONCLUSIVE, measured 2026-10-17: ARM A holds the engine's own symbol set on 80 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
-    ("mcap1500to5000", "v3", "INCONCLUSIVE, measured 2026-10-17: ARM A holds the engine's own symbol set on 70 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
-    ("mcap1500to5000", "v4", "INCONCLUSIVE, measured 2026-10-17: ARM A holds the engine's own symbol set on 79 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
-    ("mcap5001to10000", "v1", "INCONCLUSIVE, measured 2026-10-17: ARM A holds the engine's own symbol set on 89 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
-    ("mcap5001to10000", "v2", "VERIFIED 92 of 92, measured 2026-10-17, not gated: it verifies only because no owed sale or refused buy reaches this arm's selection; nt_attribution and the port do not apply the engine's row rule (market_data.py), and all eight bucket cells are gated together once they do"),
-    ("mcap5001to10000", "v3", "INCONCLUSIVE, measured 2026-10-17: ARM A holds the engine's own symbol set on 84 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
-    ("mcap5001to10000", "v4", "VERIFIED 92 of 92, measured 2026-10-17, not gated: it verifies only because no owed sale or refused buy reaches this arm's selection; nt_attribution and the port do not apply the engine's row rule (market_data.py), and all eight bucket cells are gated together once they do"),
+    ("mcap1500to5000", "v1", "INCONCLUSIVE: ARM A holds the engine's own symbol set on 73 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
+    ("mcap1500to5000", "v2", "INCONCLUSIVE: ARM A holds the engine's own symbol set on 80 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
+    ("mcap1500to5000", "v3", "INCONCLUSIVE: ARM A holds the engine's own symbol set on 70 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
+    ("mcap1500to5000", "v4", "INCONCLUSIVE: ARM A holds the engine's own symbol set on 79 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
+    ("mcap5001to10000", "v1", "INCONCLUSIVE: ARM A holds the engine's own symbol set on 89 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
+    ("mcap5001to10000", "v2", "VERIFIED 92 of 92, not gated: it verifies only because no owed sale or refused buy reaches this arm's selection; nt_attribution and the port do not apply the engine's row rule (market_data.py), and all eight bucket cells are gated together once they do"),
+    ("mcap5001to10000", "v3", "INCONCLUSIVE: ARM A holds the engine's own symbol set on 84 of 92 rebalances; the engine trades a name only on sessions with a row and defers a due sale to the next row (market_data.py, the row rule); nt_attribution and the port do not, so nt_verify cannot judge the port here"),
+    ("mcap5001to10000", "v4", "VERIFIED 92 of 92, not gated: it verifies only because no owed sale or refused buy reaches this arm's selection; nt_attribution and the port do not apply the engine's row rule (market_data.py), and all eight bucket cells are gated together once they do"),
 )
 
 DELEGATES = (
@@ -165,7 +160,7 @@ DELEGATES = (
     # The drawdown-limit axis on a synthetic panel: the partial sells and top-ups
     # it adds, the band, the floor, the cap, a missing open, a gap through the
     # limit, tax on, and the refusal on a stop arm. Every case is reconciled to
-    # the paisa by cost_report. A few seconds.
+    # the paisa by reports.reconcile_costs. A few seconds.
     ("engine_tests", ["dd_overlay", "--quiet"], False, None),
     # A second.
     ("engine_tests", ["tax_rules", "--quiet"], False, None),
@@ -256,9 +251,9 @@ DELEGATES = (
     # is listed once with no tag. The other two take one tag each.
     ("validate_engine",            [], True, None),
     *[("validate_sizing", [f"--universe={t}", "--run"], True, None)
-      for t in _CERTIFIED],
+      for t in CERTIFIED],
     *[("validate_breadth_live", [f"--universe={t}", "--run"], True, None)
-      for t in _CERTIFIED],
+      for t in CERTIFIED],
 
     ("lookahead_proof", ["--universe", "nifty50", "--mode", "static",
                          "--arms", "v1,v2,v3,v4", "--cut", "2022-12-30"], False, None),
@@ -288,11 +283,8 @@ SLOW_SHORT = "refits the model; needs --slow"
 # and which command produces it; one whose inputs exist and fails is a failure.
 # Declared from the registry, not inferred from error text.
 def _needs(label):
-    import settings
-    from settings import REGISTRY as _R
-    from settings import certified as _certified, gated as _gated
-    two = _certified()
-    every = _gated()
+    two = certified()
+    every = gated()
     if label == "leakage_check2_trading_purge":
         return [u.raw_cache for u in every]
     if label == "leakage_check1_causality":
@@ -300,21 +292,19 @@ def _needs(label):
     if label == "validate_topn":
         return [u.score_cache for u in two] + [u.metrics_dir / "v34_comparison.csv" for u in two]
     if label == "check_b_exec_timing":
-        from portfolio import ARMS as _A
         return [u.score_cache for u in every] + [
             ROOT / "nautilus" / "reports" / u.tag / a / "fills.csv"
-            for u in every for a in _A]
+            for u in every for a in ARMS]
     if label == "code_checks cost_reconcile":
-        return [u.score_cache for u in _R.values()]
+        return [u.score_cache for u in REGISTRY.values()]
     if label == "verify_v34_arms":
         return [u.score_cache for u in two]
     if label.startswith("nt_verify --universe="):
         opts = dict(a.split("=", 1) for a in label.split()[1:])
-        u = _R[opts["--universe"]]
+        u = REGISTRY[opts["--universe"]]
         if str(ROOT / "results") not in sys.path:
             sys.path.insert(0, str(ROOT / "results"))
-        import backtest_runs as _as
-        tag = _as.artefact_tag(u, opts.get("--arm", "v2"))
+        tag = backtest_runs.artefact_tag(u, opts.get("--arm", "v2"))
         return [u.score_cache] + [u.metrics_dir / f"{s}_{tag}.csv" for s in
                                   ("daily_summary", "daily_holdings",
                                    "daily_trades", "daily_decisions")]
@@ -415,9 +405,8 @@ def gate_imports(res):
                 if len(rel.parts) > 1 and (ROOT / f"{rel.parts[0]}.py").exists():
                     # dashboard/ beside dashboard.py: the top-level module owns the
                     # name, so the folder is not a package; load the file itself.
-                    from importlib import util as _ilu
-                    spec = _ilu.spec_from_file_location(name.replace(".", "_"), ROOT / rel)
-                    spec.loader.exec_module(_ilu.module_from_spec(spec))
+                    spec = importlib.util.spec_from_file_location(name.replace(".", "_"), ROOT / rel)
+                    spec.loader.exec_module(importlib.util.module_from_spec(spec))
                 else:
                     importlib.import_module(name)
             except BaseException as e:               # SystemExit included
@@ -453,15 +442,15 @@ def gate_table(res):
     # (_step_label cannot name a producer). Catch it and report a gate-2 failure
     # so the other gates still run.
     try:
-        import backtest_runs as run_all
+        pass
     except BaseException as e:
         res.fail("GATE 2 table", "backtest_runs is unimportable",
                  f"{type(e).__name__}: {str(e).splitlines()[0][:160]}")
         res.skip(2, "GATE 2  NOT CHECKED -- backtest_runs does not import",
                  "backtest_runs does not import")
         return []
-    rows = run_all.PIPELINE_ORDER
-    declared = getattr(run_all, "PIPELINE_ROW_COUNT", None)
+    rows = backtest_runs.PIPELINE_ORDER
+    declared = getattr(backtest_runs, "PIPELINE_ROW_COUNT", None)
     if declared is None:
         res.fail("GATE 2 table", "backtest_runs.PIPELINE_ROW_COUNT",
                  "not declared; a bulk edit over PIPELINE_ORDER cannot be checked")
@@ -472,12 +461,11 @@ def gate_table(res):
                  f"the constant by hand.")
     # Every row's universe must be registered. A bulk edit that rewrites some tag
     # values keeps the row count, so this names the rows it missed.
-    from settings import REGISTRY
     missing = stale = 0
     for row in rows:
         label, script = row[0], row[1]
         tag = row[2] if len(row) > 2 else None
-        p, _fn = run_all.step_source(script)
+        p, _fn = backtest_runs.step_source(script)
         if not Path(p).exists():
             res.fail("GATE 2 table", f"{label} {script}",
                      f"resolves to {p}, which does not exist")
@@ -517,13 +505,12 @@ def gate_entry_points(res, rows):
         res.skip(3, "GATE 3  NOT CHECKED -- no pipeline table",
                  "no pipeline table")
         return
-    import backtest_runs as run_all
     seen, bad = [], 0
     for row in rows:
         script = row[1]
         if script in seen: continue
         seen.append(script)
-        p, fn = run_all.step_source(script)
+        p, fn = backtest_runs.step_source(script)
         if not Path(p).exists(): continue          # already reported by gate 2
         ok, why = _has_step_function(p, fn)
         if not ok:
@@ -545,13 +532,10 @@ def gate_outputs(res, rows, since, sel):
     A step of a universe no such run selected counts as skipped, not passed. With
     no such run folder the gate skips. --universe does not narrow this gate.
     """
-    import datetime
     if not rows:
         res.skip(4, "GATE 4  NOT CHECKED -- no pipeline table",
                  "no pipeline table")
         return
-    import backtest_runs as run_all
-    from settings import REGISTRY
     if since is None:
         res.skip(4, "GATE 4  SKIPPED -- needs --since <epoch>, i.e. a run to "
                  "check against. Not counted as passed.", "need --since")
@@ -584,7 +568,7 @@ def gate_outputs(res, rows, since, sel):
     for row in rows:
         label, script = row[0], row[1]
         tag = row[2] if len(row) > 2 else None
-        span = run_all.row_span(row) if len(row) > 3 else ()
+        span = backtest_runs.row_span(row) if len(row) > 3 else ()
         declared = (tag,) if tag else tuple(span)
         tags = tuple(t for t in declared if t in want)
         if declared and not tags:
@@ -661,7 +645,7 @@ def gate_delegates(res, slow):
                 pass
             why = (f"needs {len(missing)} run artefact(s) not on disk, first "
                    f"{first}; produce with ./venv/bin/python run.py --universe "
-                   f"{','.join(_CERTIFIED)}")
+                   f"{','.join(CERTIFIED)}")
             if name in LIVE_LIKE:
                 live[name] = "SKIP"
                 res.delegate(label, "SKIP", why, None)
@@ -675,7 +659,6 @@ def gate_delegates(res, slow):
         ran += 1
         if name == "naming_declare_check" and "--gate-declared-only" not in args:
             # It fails by a known count; the check is that the count does not grow.
-            import re
             m = re.search(r"GATE 1 \(blocking\): (\d+) write call", r.stdout)
             n = int(m.group(1)) if m else None
             if n is None:
@@ -746,9 +729,8 @@ def gate_delegates(res, slow):
                     f"as passed.",
                  f"live-like delegates lack run artefacts ({', '.join(skip9)})")
     elif not missing9 and all(v == "PASS" for v in live.values()):
-        from settings import gated as _gated
         res.note(f"GATE 9  {len(LIVE_LIKE)} of {len(LIVE_LIKE)} live-like delegates "
-                 f"passed on all {len(_gated())} universes: next-open fills to the "
+                 f"passed on all {len(gated())} universes: next-open fills to the "
                  f"paisa, no feature look-ahead on sampled dates, purge gap > 0")
 
 
@@ -758,8 +740,7 @@ def gate_delegates(res, slow):
 
 def _runs_since(since, _cache={}):
     if since not in _cache:
-        import run as _run
-        _cache[since] = _run.runs_finished_since(since)
+        _cache[since] = run.runs_finished_since(since)
     return _cache[since]
 
 
@@ -768,44 +749,33 @@ def _run_axes(rec=None, tax_on=True):
     """Select a run's cadence, profile and arms, and tax on or off, for the
     duration of the block, so the writers' own composers name what that run
     wrote. rec=None selects the defaults (cadence 20, research, all four arms)."""
-    from settings import cadence as _cd
-    import settings
-    from settings import tax as _tx
-    import portfolio as _ar
-    from settings import survivorship_axis as _sva
-    from settings import dd_axis as _dda
-    from settings import capital_axis as _capa
-    from settings import impact_axis as _impa
-    from settings import pcap_axis as _pca
-    from settings import fixed_axis as _fxa
-    from settings import start_axis as _sta
-    saved = (_cd._SELECTED, settings.profile_axis.selected(), _tx.selected(), _ar._SELECTED,
-             _sva.selected(), _dda.selected(), _capa._SELECTED, _impa._SELECTED,
-             _pca._SELECTED, _fxa._SELECTED, _sta._SELECTED, settings.shortfall_axis.selected())
+    saved = (cadence._SELECTED, settings.profile_axis.selected(), tax.selected(), portfolio._SELECTED,
+             survivorship_axis.selected(), dd_axis.selected(), capital_axis._SELECTED, impact_axis._SELECTED,
+             pcap_axis._SELECTED, fixed_axis._SELECTED, start_axis._SELECTED, settings.shortfall_axis.selected())
     try:
-        _cd.set_selection(rec["cadence"] if rec else None)
+        cadence.set_selection(rec["cadence"] if rec else None)
         settings.profile_axis.set_selection(rec["profile"] if rec else None)
-        _ar.set_selection(rec["arms"] if rec else None)
-        _tx.set_selection(tax_on)
-        _sva.set_selection((rec or {}).get("survivorship"))
-        _dda.set_selection((rec or {}).get("dd"))
-        _capa.set_selection((rec or {}).get("capital"))
-        _impa.set_selection((rec or {}).get("impact"))
-        _pca.set_selection((rec or {}).get("pcap"))
-        _fxa.set_selection(bool((rec or {}).get("fixed")))
-        _sta.set_selection((rec or {}).get("start"))
+        portfolio.set_selection(rec["arms"] if rec else None)
+        tax.set_selection(tax_on)
+        survivorship_axis.set_selection((rec or {}).get("survivorship"))
+        dd_axis.set_selection((rec or {}).get("dd"))
+        capital_axis.set_selection((rec or {}).get("capital"))
+        impact_axis.set_selection((rec or {}).get("impact"))
+        pcap_axis.set_selection((rec or {}).get("pcap"))
+        fixed_axis.set_selection(bool((rec or {}).get("fixed")))
+        start_axis.set_selection((rec or {}).get("start"))
         settings.shortfall_axis.set_selection((rec or {}).get("buy_shortfall"))
         yield
     finally:
-        _cd.set_selection(saved[0]); settings.profile_axis.set_selection(saved[1])
-        _tx.set_selection(saved[2]); _ar._SELECTED = saved[3]
-        _sva.set_selection(saved[4])
-        _dda.set_selection(saved[5])
-        _capa.set_selection(saved[6])
-        _impa.set_selection(saved[7])
-        _pca.set_selection(saved[8])
-        _fxa.set_selection(saved[9])
-        _sta.set_selection(saved[10])
+        cadence.set_selection(saved[0]); settings.profile_axis.set_selection(saved[1])
+        tax.set_selection(saved[2]); portfolio._SELECTED = saved[3]
+        survivorship_axis.set_selection(saved[4])
+        dd_axis.set_selection(saved[5])
+        capital_axis.set_selection(saved[6])
+        impact_axis.set_selection(saved[7])
+        pcap_axis.set_selection(saved[8])
+        fixed_axis.set_selection(saved[9])
+        start_axis.set_selection(saved[10])
         settings.shortfall_axis.set_selection(saved[11])
 
 
@@ -815,12 +785,9 @@ def _tax_ledger(u, M, arm="v2", stems=("FY_EQUITY", "FY_TAX_STATEMENT"), rec=Non
     and profile when rec is None.
     """
     sys.path.insert(0, str(ROOT / "results"))
-    import backtest_runs as audit_step
-    import reports as tax_report
-    from portfolio import ALL_ARMS
     with _run_axes(rec):
-        tag = audit_step.artefact_tag(u, ALL_ARMS[getattr(arm, "name", arm)])
-        return tuple(M / tax_report.artefact_name(s, tag) for s in stems)
+        tag = backtest_runs.artefact_tag(u, ALL_ARMS[getattr(arm, "name", arm)])
+        return tuple(M / reports.artefact_name(s, tag) for s in stems)
 
 
 def _v34_equity_pair(M, rec, arm=None):
@@ -828,26 +795,14 @@ def _v34_equity_pair(M, rec, arm=None):
     names them: arm subset, cadence, profile, tax. A stop arm's curve is in the
     companion v34_stop_equity file, named the same way from the stop part of the
     selection."""
-    from settings import cadence as _cd
-    import settings
-    from settings import tax as _tx
-    import portfolio as _ar
-    stop = getattr(arm, "name", arm) in _ar.STOP_ARMS
+    stop = getattr(arm, "name", arm) in portfolio.STOP_ARMS
     out = []
     for on in (True, False):
         with _run_axes(rec, tax_on=on):
-            head = (f"v34_stop_equity{_ar.stop_selection_suffix()}" if stop
-                    else f"v34_equity{_ar.selection_suffix()}")
-            from settings import survivorship_axis as _sva
-            from settings import dd_axis as _dda
-            from settings import capital_axis as _capa
-            from settings import impact_axis as _impa
-            from settings import pcap_axis as _pca
-            from settings import fixed_axis as _fxa
-            from settings import start_axis as _sta
-            import settings
-            out.append(M / f"{head}{_cd.suffix()}{settings.profile_axis.suffix()}{_tx.suffix()}"
-                           f"{_sva.suffix()}{_dda.suffix()}{_capa.suffix() + _impa.suffix() + _pca.suffix() + _fxa.suffix() + _sta.suffix() + settings.shortfall_axis.suffix()}.csv")
+            head = (f"v34_stop_equity{portfolio.stop_selection_suffix()}" if stop
+                    else f"v34_equity{portfolio.selection_suffix()}")
+            out.append(M / f"{head}{cadence.suffix()}{settings.profile_axis.suffix()}{tax.suffix()}"
+                           f"{survivorship_axis.suffix()}{dd_axis.suffix()}{capital_axis.suffix() + impact_axis.suffix() + pcap_axis.suffix() + fixed_axis.suffix() + start_axis.suffix() + settings.shortfall_axis.suffix()}.csv")
     return tuple(out)
 
 
@@ -859,9 +814,6 @@ def _tax_targets(res, gate, since):
     universe and counted in res.not_selected[gate], never passed. The same
     reading of RUN.txt as gate 4; see gate_outputs.
     """
-    import datetime
-    from settings import REGISTRY
-    from portfolio import ALL_ARMS as ARMS
     runs = _runs_since(since)
     if not runs:
         when = datetime.datetime.fromtimestamp(since).strftime("%Y-%m-%d %H:%M:%S")
@@ -882,13 +834,13 @@ def _tax_targets(res, gate, since):
         for t in r["universes"]:
             for a in r["arms"]:
                 key = (t, a, r["cadence"], r["profile"])
-                if t in REGISTRY and a in ARMS and key not in seen:
+                if t in REGISTRY and a in ALL_ARMS and key not in seen:
                     seen.add(key)
-                    targets.append((r, t, ARMS[a]))
+                    targets.append((r, t, ALL_ARMS[a]))
     chosen = {(t, a.name) for _r, t, a in targets}
     skipped = {}
     for t in sorted(REGISTRY):
-        rest = [a for a in ARMS if (t, a) not in chosen]
+        rest = [a for a in ALL_ARMS if (t, a) not in chosen]
         if rest:
             skipped[t] = rest
     for t, rest in skipped.items():
@@ -935,14 +887,12 @@ def gate_tax(res, since, sel):
     separately; foregone compounding is derived from the assessed figure.
     Skipped, not passed, when no tax artefacts are on disk.
     """
-    import csv
     if since is None:
         res.skip(6, "GATE 6  SKIPPED -- needs --since, i.e. a run to check "
                  "against. Not counted as passed.", "need --since")
         return
     try:
         sys.path.insert(0, str(ROOT))
-        from settings import REGISTRY
     except Exception as e:
         res.fail("GATE 6 tax", "registry", f"{type(e).__name__}: {e}")
         return
@@ -1042,10 +992,6 @@ def gate_ltcg(res, sel, since=None):
     try:
         sys.path.insert(0, str(ROOT))
         sys.path.insert(0, str(ROOT / "results"))
-        from settings import REGISTRY
-        import pandas as pd
-        import costs
-        import reports as TR
     except Exception as e:
         res.fail("GATE 7 ltcg", "import", f"{type(e).__name__}: {e}")
         return
@@ -1054,10 +1000,9 @@ def gate_ltcg(res, sel, since=None):
     # check of the tree). With --since, the (universe, arm) pairs come from the
     # runs that finished after it, as in gate 6. Each arm's lots file is named by
     # the writer's rule (_tax_ledger).
-    from portfolio import ALL_ARMS as _ARMS
     if since is None:
         tags = sorted(REGISTRY) if sel in (None, "all") else [t.strip() for t in sel.split(",")]
-        items = [(None, t, a) for t in tags for a in _ARMS.values()]
+        items = [(None, t, a) for t in tags for a in ALL_ARMS.values()]
     else:
         items = _tax_targets(res, 7, since)
         if items is None:
@@ -1087,7 +1032,7 @@ def gate_ltcg(res, sel, since=None):
         mx = costs.max_holding_days(lots)          # costs.py asks that this stay called
         routed = int(costs.long_term_mask(lots).sum())
         fires = routed > 0
-        row = TR.holding_period(lots).iloc[0]
+        row = reports.holding_period(lots).iloc[0]
         note = str(row["note"]).lower()
         says_fires = "fires" in note
         says_not = "does not fire" in note
@@ -1164,11 +1109,8 @@ def gate_data_source(res, sel):
     that has gained the field fails until its line is removed; a listed file
     that is absent is skipped. The gate skips only when no params file exists.
     """
-    import json
     try:
-        import model
-        import settings
-        from settings import REGISTRY
+        pass
     except Exception as e:
         res.fail("GATE 8 data source", "registry",
                  f"{type(e).__name__}: {e}")
@@ -1233,7 +1175,6 @@ def gate_data_source(res, sel):
                             r"(_impact[0-9p]+)?(_pcap[0-9p]+)?(_fixed)?(_s[0-9]{8})?$",
                             f.stem) is not None
             if (t, pit) not in live:
-                from settings import pit_variant
                 uu = pit_variant(u) if pit else u
                 live[(t, pit)] = model.data_fingerprint(uu.prepare_data_dir(),
                                                          uu.raw_data_dir)
@@ -1521,7 +1462,6 @@ def check_pit(tags=None):
     want, have = read_manifest(PIT_MANIFEST), pit_on_disk()
     if tags is not None:
         sys.path.insert(0, str(ROOT))
-        from settings import REGISTRY
         keep = []
         for t in tags:
             u = REGISTRY[t]
@@ -1552,7 +1492,6 @@ def _universe_folder(argv):
     if not vals:
         return None
     sys.path.insert(0, str(ROOT))
-    from settings import REGISTRY, check_tags
     tag = check_tags(vals[-1:])[0]
     return Path(REGISTRY[tag].raw_data_dir).resolve().relative_to(ROOT).as_posix() + "/"
 
@@ -1649,7 +1588,6 @@ def tracked_py():
     if not CODE_CHECKS_MANIFEST.exists():
         return None, (f"not a git checkout and no {CODE_CHECKS_MANIFEST.name}, so the tracked .py files "
                       f"cannot be listed")
-    import hashlib
     files, changed = [], []
     for line in CODE_CHECKS_MANIFEST.read_text().splitlines():
         if not line.strip() or line.startswith("#"):
@@ -1678,9 +1616,6 @@ def _stop_callsite():
       - it unpacks `**name`, and `name` is assigned somewhere in the file a dict
         display or dict(...) call with mode or sizing and no drawdown_stop.
     """
-    import ast
-    import sys
-    from pathlib import Path
 
     ROOT = Path(__file__).resolve().parent
 
@@ -1788,10 +1723,6 @@ def _transitional_asserts():
     no marker; a marker with no literal (stale). It passes only with neither in
     any step that takes a universe.
     """
-    import ast
-    import sys
-    from pathlib import Path
-    from settings import list_dir
 
     ROOT = Path(__file__).resolve().parent
     MARKER = "TRANSITIONAL-ASSERT"
@@ -1832,10 +1763,8 @@ def _transitional_asserts():
     def scan():
         """Every step that takes a universe, with its marker and hardcoding state."""
         sys.path.insert(0, str(ROOT))
-        from settings import REGISTRY
         tags = set(REGISTRY)
         rows = []
-        import backtest_runs
         steps = dict.fromkeys(row[1] for row in backtest_runs.PIPELINE_ORDER)
         for p, fname in (backtest_runs.step_source(s) for s in steps):
             src = p.read_text()
@@ -1907,8 +1836,6 @@ def _platform_identity():
     Rule 2: no pandas rolling or grouped variance. Use market_data.rolling_std,
     market_data.rolling_var or market_data.group_mean_std.
     """
-    import ast
-    import sys
 
     ALLOWED = {("market_data.py", "read_table")}
 
@@ -1974,29 +1901,14 @@ def _cost_reconcile():
     universe. Writes nothing. Exits 1 naming each failed combination with the
     check, the first day and the gap; 0 if all reconcile.
     """
-    import os
     for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         os.environ[_v] = "1"
-    import sys
-    import time
-    from pathlib import Path
 
     ROOT = Path(__file__).resolve().parent
     for _p in (ROOT, ROOT / "results"):
         if str(_p) not in sys.path:
             sys.path.insert(0, str(_p))
 
-    import model
-    import settings                                                    # noqa: E402
-    import reports as cost_report                                               # noqa: E402
-    import market_data                                               # noqa: E402
-    import costs
-    import settings                                                  # noqa: E402
-    import portfolio as arm_reg                                  # noqa: E402
-    from market_data import read_table                                    # noqa: E402
-    from market_data import precompute                               # noqa: E402
-    from portfolio import backtest_exposure, START_CAPITAL       # noqa: E402
-    from settings import REGISTRY, argv_universes, check_tags  # noqa: E402
 
     KEYS = ("holdings", "summary", "trades", "ranking", "decisions", "skipped")
 
@@ -2013,7 +1925,7 @@ def _cost_reconcile():
         finally:
             settings.profile_axis.set_selection(None)
         tx = audit.get("tax")
-        cost_report.reconcile_costs(audit["costs"], audit["trades"], list(bd), float(START_CAPITAL), tc,
+        reports.reconcile_costs(audit["costs"], audit["trades"], list(bd), float(portfolio.START_CAPITAL), tc,
                               float(tx["cum_tax"]) if tx else 0.0, tax_on,
                               tx["lots"] if tx else None)
         return len(audit["trades"])
@@ -2033,20 +1945,20 @@ def _cost_reconcile():
             for tax_on in (False, True):
                 what = f"{tag} buy & hold tax {'on' if tax_on else 'off'}"
                 try:
-                    cost_report.bh_costs(px, op, panel[3], float(START_CAPITAL), tax_on)
+                    reports.bh_costs(px, op, panel[3], float(portfolio.START_CAPITAL), tax_on)
                     print(f"  PASS  {what}", flush=True)
-                except cost_report.CostReconciliationError as e:
+                except reports.CostReconciliationError as e:
                     failed.append(f"{what}: {e}")
                     print(f"  FAIL  {what:<36} {e}", flush=True)
                 n += 1
-            for arm in arm_reg.ARMS.values():
+            for arm in portfolio.ARMS.values():
                 for profile in settings.profile_axis.PROFILES:
                     for tax_on in (False, True):
                         what = f"{tag} {arm.name} {profile} tax {'on' if tax_on else 'off'}"
                         try:
                             fills = cell(u, arm, panel, profile, tax_on)
                             print(f"  PASS  {what:<36} {fills:>5} fills", flush=True)
-                        except cost_report.CostReconciliationError as e:
+                        except reports.CostReconciliationError as e:
                             failed.append(f"{what}: {e}")
                             print(f"  FAIL  {what:<36} {e}", flush=True)
                         n += 1
@@ -2095,27 +2007,17 @@ def _capital_axis():
         3. the default path: unset, and start_capital=1,000,000 passed, give the same curve
         4. the engine starts at the selected capital and reconciles to the paisa
            (reports.reconcile_costs replays cash, charges and slippage fill by fill)
-        5. the investable buy & hold (bh_held) is bought with the selected capital
+        5. the investable buy & hold (backtest_runs.held_lots) is bought with the selected capital
         6. the one definition: every START_CAPITAL name is capital_axis.DEFAULT
 
     No data, nothing written. Exit 0 when every case passes, 1 otherwise.
     """
-    import sys
-    import warnings
-    from pathlib import Path
 
     warnings.filterwarnings("ignore")
     ROOT = Path(__file__).resolve().parent
     for _p in (ROOT, ROOT / "results", ROOT / "nautilus"):
         sys.path.insert(0, str(_p))
 
-    import numpy as np
-    import pandas as pd
-
-    from settings import capital_axis
-    import reports as cost_report
-    from market_data import precompute
-    from portfolio import backtest_exposure
 
     QUIET = "--quiet" in sys.argv
     RESULTS = []
@@ -2180,7 +2082,7 @@ def _capital_axis():
         capital_axis.set_selection(5_000_000)
         try:
             e5, tc5, a5 = run(px, op, sc)
-            cost_report.reconcile_costs(a5["costs"], a5["trades"], list(DATES), 5_000_000.0, tc5, 0.0, False)
+            reports.reconcile_costs(a5["costs"], a5["trades"], list(DATES), 5_000_000.0, tc5, 0.0, False)
             ok = abs(a5["costs"]["days"][0]["cash_open"] - 5_000_000) < 0.005
             case("4 engine starts at the selected capital and reconciles", ok,
                  f"first cash {a5['costs']['days'][0]['cash_open']:,.2f}, final {e5.iloc[-1]:,.2f} "
@@ -2189,12 +2091,11 @@ def _capital_axis():
             capital_axis.set_selection(None)
 
         # 5 ----------------------------------------------------------------------
-        import backtest_runs as bh_held
         bd = DATES
-        r1 = bh_held.held_lots(px, op, bd)
+        r1 = backtest_runs.held_lots(px, op, bd)
         capital_axis.set_selection(3_000_000)
         try:
-            r3 = bh_held.held_lots(px, op, bd)
+            r3 = backtest_runs.held_lots(px, op, bd)
         finally:
             capital_axis.set_selection(None)
         q1 = sum(q for q, _ in r1["shares"].values())
@@ -2205,10 +2106,6 @@ def _capital_axis():
         # 6 ----------------------------------------------------------------------
         # engine_core's and nt_attribution's constants are defined in this file under
         # their tool's prefix.
-        import portfolio
-        import market_data
-        import backtest_runs
-        import reports
         import nautilus_port
         vals = {"portfolio": portfolio.START_CAPITAL,
                 "engine_core": ENGINE_CORE_START_CAPITAL,
@@ -2243,23 +2140,12 @@ def _dd_overlay():
        10. refusal with a stop arm
     No real data, nothing written. Exit 0 when every case passes, 1 otherwise.
     """
-    import sys
-    import warnings
-    from pathlib import Path
 
     warnings.filterwarnings("ignore")
     ROOT = Path(__file__).resolve().parent
     for _p in (ROOT, ROOT / "results"):
         sys.path.insert(0, str(_p))
 
-    import numpy as np
-    import pandas as pd
-
-    from settings import dd_axis
-    from portfolio import DrawdownStop
-    from market_data import precompute
-    from portfolio import backtest_exposure, START_CAPITAL
-    import reports as cost_report
 
     QUIET = "--quiet" in sys.argv
     SYMS = [f"S{k:02d}" for k in range(12)]
@@ -2291,7 +2177,7 @@ def _dd_overlay():
                                          dd_overlay=dd, drawdown_stop=stop)
         engine_tax = float(audit["tax"]["cum_tax"]) if tax else 0.0
         lots = audit["tax"]["lots"] if tax else None
-        cost_report.reconcile_costs(audit["costs"], audit["trades"], list(DATES), float(START_CAPITAL),
+        reports.reconcile_costs(audit["costs"], audit["trades"], list(DATES), float(portfolio.START_CAPITAL),
                               tc, engine_tax, tax, lots)
         fills = pd.DataFrame(audit["costs"]["fills"])
         return eq, audit, fills
@@ -2495,22 +2381,12 @@ def _drawdown_stop():
     No real data, no cache, nothing written. A second or two. Exit 0 when every case
     passes, 1 otherwise.
     """
-    import os
-    import sys
-    import warnings
-    from pathlib import Path
 
     warnings.filterwarnings("ignore")
     ROOT = Path(__file__).resolve().parent
     for _p in (ROOT, ROOT / "results", ROOT / "nautilus"):
         sys.path.insert(0, str(_p))
 
-    import numpy as np
-    import pandas as pd
-
-    from portfolio import DrawdownStop
-    from market_data import precompute
-    from portfolio import backtest_exposure
 
     QUIET = "--quiet" in sys.argv
     # 0.15, not the registered 0.20, which is sealed. The synthetic crashes are 25%,
@@ -2766,24 +2642,12 @@ def _fixed_capital():
     Reads the cached pit score panels; writes nothing. Exit 0 when every case
     passes, 1 otherwise.
     """
-    import contextlib
-    import io
-    import sys
-    import warnings
-    from pathlib import Path
 
     warnings.filterwarnings("ignore")
     ROOT = Path(__file__).resolve().parent
     for _p in (ROOT, ROOT / "results", ROOT / "nautilus", ROOT / "tools"):
         sys.path.insert(0, str(_p))
 
-    import numpy as np
-    import pandas as pd
-
-    from settings import fixed_axis
-    import backtest_runs as fc
-    from market_data import precompute
-    from portfolio import backtest_exposure
 
     QUIET = "--quiet" in sys.argv
     RESULTS = []
@@ -2837,7 +2701,7 @@ def _fixed_capital():
 
     def check_c(label, audit, eq, px, base=BASE):
         gap, r, u, c, t = reconcile(audit, eq, px, base)
-        fmt_ok = fc.yearly_sum_check(eq, base)
+        fmt_ok = backtest_runs.yearly_sum_check(eq, base)
         RECONCILED.append((label, abs(gap) <= TOL_RS and fmt_ok, gap, r, u, c, t, fmt_ok))
 
 
@@ -2847,12 +2711,6 @@ def _fixed_capital():
     def select_pit(tag):
         """The selections a `run.py --survivorship pit --profile tradeable --tax on`
         run makes, and the universe's membership loaded as run._pit_setup loads it."""
-        import costs
-        from settings import survivorship_axis, tax
-        import settings
-        import market_data
-        import market_data
-        from settings import REGISTRY, use_pit
         survivorship_axis.set_selection("pit")
         settings.profile_axis.set_selection("tradeable")
         tax.set_selection(True)
@@ -2870,10 +2728,6 @@ def _fixed_capital():
     --profile tradeable loads it (select_pit below)."""
 
         def __init__(self, tag):
-            import model
-            import settings
-            import costs
-            from market_data import read_table
             with contextlib.redirect_stdout(io.StringIO()):
                 self.u = u = select_pit(tag)
                 p = read_table(model.require_cache(u.score_cache, what=f"{tag} pit"),
@@ -2888,8 +2742,7 @@ def _fixed_capital():
                 self.capkw = costs.cap_kwargs(u)
 
         def run(self, arm, tax, fixed):
-            import portfolio as ar
-            a = ar.ARMS[arm]
+            a = portfolio.ARMS[arm]
             audit = blank()
             with contextlib.redirect_stdout(io.StringIO()):
                 eq, tc, n, _ = backtest_exposure(
@@ -3043,10 +2896,8 @@ def _fixed_capital():
         case("1 names", d == ("", "", "") and on == ("_fixed", "@fixed"), f"off {d}, on {on}")
 
         px, op, sc = falling_panel()
-        import portfolio as ar
-        from settings import dd_axis
         refused = []
-        for name, stop, dd in (("drawdown_stop", ar.DrawdownStop(threshold=0.5), None),
+        for name, stop, dd in (("drawdown_stop", portfolio.DrawdownStop(threshold=0.5), None),
                                ("dd_overlay", None, dd_axis.make(20))):
             try:
                 backtest_exposure(px, op, sc, DATES, precompute(px), px / px.shift(20) - 1,
@@ -3054,7 +2905,6 @@ def _fixed_capital():
                                   fixed_capital=True, drawdown_stop=stop, dd_overlay=dd)
             except ValueError:
                 refused.append(name)
-        import run
         cli = []
         for argv in (["--fixed-capital", "--dd", "20", "--list"],
                      ["--fixed-capital", "--arm", "v5", "--list"]):
@@ -3119,25 +2969,12 @@ def _impact_pcap_axis():
 
     No data, nothing written. Exit 0 when every case passes, 1 otherwise.
     """
-    import sys
-    import warnings
-    from pathlib import Path
 
     warnings.filterwarnings("ignore")
     ROOT = Path(__file__).resolve().parent
     for _p in (ROOT, ROOT / "results"):
         sys.path.insert(0, str(_p))
 
-    import numpy as np
-    import pandas as pd
-
-    import reports as cost_report
-    from settings import impact_axis
-    from settings import pcap_axis
-    import costs
-    import settings
-    from market_data import precompute
-    from portfolio import backtest_exposure
 
     QUIET = "--quiet" in sys.argv
     RESULTS = []
@@ -3248,11 +3085,11 @@ def _impact_pcap_axis():
         keys = set().union(*(r.keys() for r in a0["costs"]["fills"]))
         case("5 default path unchanged, no impact keys in the cost trail",
              bool((e0 == e1).all()) and "impact_median" not in keys
-             and "impact_rs" not in cost_report.fills_frame(a0["costs"]).columns)
+             and "impact_rs" not in reports.fills_frame(a0["costs"]).columns)
 
         # 6 ----------------------------------------------------------------------
         eK, tcK, aK = run(px, op, sc, participation_cap=1.0, vol20=vol20, impact_k=K)
-        fills, lots, years, days = cost_report.reconcile_costs(aK["costs"], aK["trades"], list(DATES),
+        fills, lots, years, days = reports.reconcile_costs(aK["costs"], aK["trades"], list(DATES),
                                                          1_000_000.0, tcK, 0.0, False)
         want = [costs.impact(int(r.qty), vol20[r.symbol][r.date], K) for r in fills.itertuples()]
         rate_ok = np.allclose(fills["impact_rate"], want, rtol=0, atol=1e-15)
@@ -3260,7 +3097,7 @@ def _impact_pcap_axis():
         # paisa a share of rounding.
         flat = fills["reference_price"] * costs.SLIPPAGE * fills["qty"]
         flat_ok = bool((np.abs(fills["slippage_rs"] - flat) <= 0.005 * fills["qty"] + 1e-6).all())
-        S = cost_report.strategy_totals(1_000_000.0, float(eK.iloc[-1]), fills, years)
+        S = reports.strategy_totals(1_000_000.0, float(eK.iloc[-1]), fills, years)
         gross_ok = abs(S["gross"] - (S["final"] - 1_000_000.0 + S["charges"] + S["slippage"]
                                      + S["impact"] + S["tax"])) < 0.005
         case("6 impact on: fills reconcile, impact split from flat slippage",
@@ -3269,9 +3106,9 @@ def _impact_pcap_axis():
              f"final Rs {eK.iloc[-1]:,.2f} against Rs {e0.iloc[-1]:,.2f} without")
 
         # 7 ----------------------------------------------------------------------
-        lines = cost_report.summary_block("synthetic v1", "tradeable", False, 20, 1_000_000.0, eK,
+        lines = reports.summary_block("synthetic v1", "tradeable", False, 20, 1_000_000.0, eK,
                                           fills, years, days, None)
-        got = cost_report.summary_figures("\n".join(lines))
+        got = reports.summary_figures("\n".join(lines))
         case("7 summary prints impact and reads it back",
              got.get("strategy/impact") == f"{S['impact']:,.2f}",
              f"printed {got.get('strategy/impact')}")
@@ -3300,15 +3137,10 @@ def _tax_rules():
     so the in-loop path is checked as well as the function. No data, nothing written.
     Exit 0 when every case passes, 1 otherwise.
     """
-    import sys
-    from pathlib import Path
 
     ROOT = Path(__file__).resolve().parent
     sys.path.insert(0, str(ROOT / "results"))
 
-    import pandas as pd
-
-    import costs
 
     QUIET = "--quiet" in sys.argv
     PAISA = 0.005
@@ -3431,22 +3263,12 @@ def _tax_total():
     reports.summary_figures, so the test reads what a person reads. No data, nothing written.
     Exit 0 when every case passes, 1 otherwise.
     """
-    import importlib.util
-    import re
-    import sys
-    import warnings
-    from pathlib import Path
 
     warnings.filterwarnings("ignore")
     ROOT = Path(__file__).resolve().parent
     for _p in (ROOT, ROOT / "results"):
         sys.path.insert(0, str(_p))
 
-    import numpy as np
-    import pandas as pd
-
-    from market_data import precompute
-    from portfolio import backtest_exposure
 
     QUIET = "--quiet" in sys.argv
     RESULTS = []
@@ -3463,8 +3285,7 @@ def _tax_total():
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
             return mod, str(path)
-        import reports as cost_report
-        return cost_report, "reports.py"
+        return reports, "reports.py"
 
 
     def case(name, ok, detail=""):
@@ -3552,13 +3373,12 @@ def _tax_total():
              None not in (b_tax, b_ce) and abs((b_st or 0) + (b_lt or 0) + b_ce - b_tax) <= 0.02,
              f"{b_st} + {b_lt} + {b_ce} against {b_tax}")
 
-        import reports as current
         short = [x.replace(f"{tax:>16,.2f}", f"{tax - cess_due:>16,.2f}") if x.startswith("  tax, total")
                  else x for x in lines] if tax is not None else lines
         try:
-            current.check_tax_total(short, years, cum_tax)
+            reports.check_tax_total(short, years, cum_tax)
             refused = False
-        except current.CostReconciliationError:
+        except reports.CostReconciliationError:
             refused = True
         case("6 check_tax_total refuses a tax total without the cess", refused)
 
@@ -3585,25 +3405,12 @@ def _tradability_causality():
     every trade up to that day unchanged (needs data/raw and the panel, ~2 min).
     Nothing is written. Exit 0 when every case passes, 1 otherwise.
     """
-    import shutil
-    import sys
-    import tempfile
-    import warnings
-    from pathlib import Path
 
     warnings.filterwarnings("ignore")
     ROOT = Path(__file__).resolve().parent
     for _p in (ROOT, ROOT / "results", ROOT / "nautilus"):
         sys.path.insert(0, str(_p))
 
-    import numpy as np
-    import pandas as pd
-
-    import market_data
-    from market_data import read_table
-    import costs
-    from market_data import precompute
-    from portfolio import backtest_exposure
 
     QUIET = "--quiet" in sys.argv
     RESULTS = []
@@ -3797,11 +3604,8 @@ def _tradability_causality():
 
 
     def real():
-        import backtest_runs as audit_step
-        from portfolio import ARMS
-        from settings import REGISTRY
         u = REGISTRY["mcap5001to10000"]
-        px, op, sc, bd = audit_step.prices(u)
+        px, op, sc, bd = backtest_runs.prices(u)
         cut_day = pd.Timestamp("2019-03-15")
 
         def one(farm, px_, op_, sc_):
@@ -3855,23 +3659,12 @@ def _cache_key():
     validate_engine, validate_sizing and validate_breadth_live. Nothing under the
     repository is written. Exit 1 names every case that failed.
     """
-    import io
-    import json
-    import sys
-    import tempfile
-    from contextlib import redirect_stdout
-    from pathlib import Path
 
     ROOT = Path(__file__).resolve().parent
     for _p in (ROOT, ROOT / "results"):
         if str(_p) not in sys.path:
             sys.path.insert(0, str(_p))
 
-    import pandas as pd                                            # noqa: E402
-
-    import model
-    import settings                                                  # noqa: E402
-    from settings import REGISTRY                        # noqa: E402
 
     TAG = "nifty50"
     FAILS = []
@@ -3884,12 +3677,11 @@ def _cache_key():
 
 
     def quiet(fn, *a):
-        with redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()):
             return fn(*a)
 
 
     def fit_cache_cases(tmp):
-        from model import seed_cache_key
         a, b = tmp / "panel_a.csv", tmp / "panel_b.csv"
         a.write_text("date,symbol,close\n2020-01-01,X,1.00\n")
         b.write_text("date,symbol,close\n2020-01-01,X,1.01\n")
@@ -3938,23 +3730,12 @@ buy_shortfall -- a buy cash cannot fully pay for: trimmed or refused (portfolio.
 
 No data, nothing written. Exit 0 when every case passes, 1 otherwise.
 """
-    import sys
-    import warnings
-    from pathlib import Path
 
     warnings.filterwarnings("ignore")
     ROOT = Path(__file__).resolve().parent
     for _p in (ROOT, ROOT / "results"):
         sys.path.insert(0, str(_p))
 
-    import numpy as np
-    import pandas as pd
-
-    import portfolio as bsf
-    import settings
-    from market_data import precompute
-    from portfolio import backtest_exposure
-    from costs import calc_tc
 
     QUIET = "--quiet" in sys.argv
     RESULTS = []
@@ -3992,8 +3773,8 @@ No data, nothing written. Exit 0 when every case passes, 1 otherwise.
                 for eps in (-0.01, 0.0, 0.01):
                     cash = (cost(pr, full) if full else pr) + eps
                     want = max([0] + [k for k in range(1, q_w + 1) if cost(pr, k) <= cash])
-                    got = bsf.largest_fit(q_w, cash, lambda n: pr, charges)[0]
-                    t = bsf.trim(q_w, cash, lambda n: pr, charges)[0]
+                    got = portfolio.largest_fit(q_w, cash, lambda n: pr, charges)[0]
+                    t = portfolio.trim(q_w, cash, lambda n: pr, charges)[0]
                     n_checked += 1
                     if got != want or t != (want if want * 2 >= q_w else 0):
                         worst.append((pr, q_w, round(cash, 2), want, got, t))
@@ -4005,14 +3786,14 @@ No data, nothing written. Exit 0 when every case passes, 1 otherwise.
     c5 = cost(pr, 5)
     unrounded_5 = 500 + 500 * 0.001 + (c5 - 500 - 1.0)   # STT exact, the rest as charged
     cash = c5 - 0.01
-    got = bsf.trim(5, cash, lambda n: pr, charges)
+    got = portfolio.trim(5, cash, lambda n: pr, charges)
     case("3 the rounding of charges decides q", got[0] == 4 and unrounded_5 <= cash and c5 > cash,
          f"cost of 5 Rs {c5:,.2f} (STT Rs {calc_tc(pr, 5, 'BUY') - (c5 - 500 - 1.0):.2f} as "
          f"charged), cash Rs {cash:,.2f}, unrounded cost of 5 Rs {unrounded_5:,.3f}; trim gave {got[0]}")
 
     # 4. not one share
-    got = bsf.trim(10, 99.0, lambda n: 100.0, charges)
-    neg = bsf.trim(10, -5_000.0, lambda n: 100.0, charges)
+    got = portfolio.trim(10, 99.0, lambda n: 100.0, charges)
+    neg = portfolio.trim(10, -5_000.0, lambda n: 100.0, charges)
     case("4 not one share fits: q is 0", got[0] == 0 and neg[0] == 0
          and got[3] == "cash short" and neg[3] == "cash short",
          f"cash Rs 99 at Rs 100 -> {got[0]} ({got[3]}); cash -Rs 5,000 -> {neg[0]} ({neg[3]})")
@@ -4104,11 +3885,11 @@ No data, nothing written. Exit 0 when every case passes, 1 otherwise.
             case(f"5c {lab}: each trimmed buy is the largest q the cash in hand pays for",
                  n > 0 and not bad, f"{n} trimmed buys replayed" + (f"; wrong {bad[:3]}" if bad else ""))
             tr = [r for r in a1["trades"] if "wanted_qty" in r]
-            low = [r for r in tr if r["qty"] * 100 < bsf.MIN_FILL_PCT * r["wanted_qty"]]
-            bm = [r for r in a1["skipped"] if r["reason"] == bsf.BELOW_MINIMUM]
+            low = [r for r in tr if r["qty"] * 100 < portfolio.MIN_FILL_PCT * r["wanted_qty"]]
+            bm = [r for r in a1["skipped"] if r["reason"] == portfolio.BELOW_MINIMUM]
             bm_bad = [r for r in bm
-                      if not float(r["detail"].split("(")[1].split("%")[0]) < bsf.MIN_FILL_PCT]
-            case(f"5d {lab}: trimmed buys fill at least {bsf.MIN_FILL_PCT}%, the rest are refused",
+                      if not float(r["detail"].split("(")[1].split("%")[0]) < portfolio.MIN_FILL_PCT]
+            case(f"5d {lab}: trimmed buys fill at least {portfolio.MIN_FILL_PCT}%, the rest are refused",
                  not low and not bm_bad,
                  f"{len(tr)} trimmed, smallest fill "
                  f"{min((r['qty'] / r['wanted_qty'] * 100 for r in tr), default=float('nan')):.1f}%; "
@@ -4119,19 +3900,19 @@ No data, nothing written. Exit 0 when every case passes, 1 otherwise.
     got = {}
     for q_w, fit, eps in ((10, 5, 0.0), (10, 6, 0.0), (10, 5, -0.01),
                           (9, 5, 0.0), (9, 4, 0.0), (1000, 500, 0.0), (1000, 499, 0.0)):
-        r = bsf.trim(q_w, cost(pr, fit) + eps, lambda n: pr, charges)
+        r = portfolio.trim(q_w, cost(pr, fit) + eps, lambda n: pr, charges)
         got[(q_w, fit, eps)] = (r[0], r[3])
     want = {(10, 5, 0.0): (5, None), (10, 6, 0.0): (6, None),
-            (10, 5, -0.01): (0, bsf.BELOW_MINIMUM), (9, 5, 0.0): (5, None),
-            (9, 4, 0.0): (0, bsf.BELOW_MINIMUM), (1000, 500, 0.0): (500, None),
-            (1000, 499, 0.0): (0, bsf.BELOW_MINIMUM)}
-    case(f"6 minimum fill {bsf.MIN_FILL_PCT}%: at, just above and just below", got == want,
+            (10, 5, -0.01): (0, portfolio.BELOW_MINIMUM), (9, 5, 0.0): (5, None),
+            (9, 4, 0.0): (0, portfolio.BELOW_MINIMUM), (1000, 500, 0.0): (500, None),
+            (1000, 499, 0.0): (0, portfolio.BELOW_MINIMUM)}
+    case(f"6 minimum fill {portfolio.MIN_FILL_PCT}%: at, just above and just below", got == want,
          "; ".join(f"wanted {k[0]}, cash for {k[1]}{' less Rs 0.01' if k[2] else ''} -> "
                    f"{v[0]}{' (' + v[1] + ')' if v[1] else ''}" for k, v in got.items()))
 
     # 7. a floor that lands one share short
     floor_q = 0.25 // 0.05
-    got7 = bsf.largest_fit(10, 0.25, lambda n: 0.05, lambda p_, n: 0.0)[0]
+    got7 = portfolio.largest_fit(10, 0.25, lambda n: 0.05, lambda p_, n: 0.0)[0]
     case("7 0.25 // 0.05 floors to 4.0, five shares fit, largest_fit returns 5",
          floor_q == 4.0 and 5 * 0.05 <= 0.25 and got7 == 5,
          f"0.25 // 0.05 = {floor_q}, 5 x 0.05 = {5 * 0.05}, largest_fit -> {got7}")
@@ -4159,23 +3940,12 @@ for v1 to v4, tax off and on, the open of one fill session is moved by +7% and b
 
 No data, nothing written. Exit 0 when every case passes, 1 otherwise.
 """
-    import re
-    import sys
-    import warnings
-    from pathlib import Path
 
     warnings.filterwarnings("ignore")
     ROOT = Path(__file__).resolve().parent
     for _p in (ROOT, ROOT / "results"):
         sys.path.insert(0, str(_p))
 
-    import numpy as np
-    import pandas as pd
-
-    import portfolio as bsf
-    import settings
-    from market_data import precompute
-    from portfolio import backtest_exposure
 
     QUIET = "--quiet" in sys.argv
     RESULTS = []
@@ -4212,7 +3982,7 @@ No data, nothing written. Exit 0 when every case passes, 1 otherwise.
                 out[r["symbol"]] = int(r.get("wanted_qty", r["qty"]))
         for r in a["skipped"]:
             if (r["side"] == "BUY" and pd.Timestamp(r["date"]) == day
-                    and r["reason"] == bsf.BELOW_MINIMUM):
+                    and r["reason"] == portfolio.BELOW_MINIMUM):
                 out[r["symbol"]] = int(re.match(r"wanted ([\d,]+) sh", r["detail"])
                                        .group(1).replace(",", ""))
         return out
@@ -4273,21 +4043,12 @@ rounded by NumPy.
 
 No data, nothing written. Exit 0 when every case passes, 1 otherwise.
 """
-    import sys
-    import warnings
-    from pathlib import Path
 
     warnings.filterwarnings("ignore")
     ROOT = Path(__file__).resolve().parent
     for _p in (ROOT, ROOT / "results"):
         sys.path.insert(0, str(_p))
 
-    import numpy as np
-    import pandas as pd
-
-    import costs
-    from market_data import precompute
-    from portfolio import backtest_exposure
 
     QUIET = "--quiet" in sys.argv
     RESULTS = []
@@ -4318,9 +4079,8 @@ No data, nothing written. Exit 0 when every case passes, 1 otherwise.
     pc = precompute(px)
     mom20 = px / px.shift(20) - 1
     dates = list(idx[80:])
-    import portfolio as AR
     for name in ("v1", "v2", "v3", "v4"):
-        arm = AR.ARMS[name]
+        arm = portfolio.ARMS[name]
         for tax in (False, True):
             audit = {k: [] for k in ("holdings", "summary", "trades", "ranking", "decisions",
                                      "skipped")}
@@ -4561,7 +4321,6 @@ def gate_compare_compare(bp, lp):
         return "DIFFERS", f"keys {sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))}"
     if bp.suffix != ".csv":
         return "DIFFERS", "content"
-    import pandas as pd
     da, db = read_table(bp), read_table(lp)
     if list(da.columns) != list(db.columns) or len(da) != len(db):
         return "DIFFERS", f"shape {da.shape} -> {db.shape}"
@@ -4606,7 +4365,6 @@ def gate_compare(argv=None):
     # ------------------------------------------------------------------
     # A pass from a dirty tree cannot be reproduced, so the comparison refuses
     # rather than warns. There is no --allow-dirty option.
-    import subprocess
     try:
         dirty = subprocess.run(["git", "status", "--porcelain"],
                                cwd=str(Path(__file__).resolve().parent),
@@ -4631,7 +4389,6 @@ def gate_compare(argv=None):
     B, L = Path(a.baseline), Path(a.live)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
-        from settings import REGISTRY
         known = set(REGISTRY)
     except Exception:
         known = {a.universe}
@@ -4649,7 +4406,7 @@ def gate_compare(argv=None):
     print("=" * 88)
     print(f" GATE  {a.universe} {a.arm} profile={a.profile}   baseline {B}")
     print("=" * 88)
-    print(f"  WRITTEN BY THIS CELL (compared) : {len(written)}")
+    print(f"  written by this cell (compared) : {len(written)}")
     print(f"  NOT WRITTEN (listed, not counted): {len(notwritten)}")
     print(f"  UNCLASSIFIED                     : {len(unclassified)}")
     print()
@@ -4671,7 +4428,7 @@ def gate_compare(argv=None):
           + (f", {tally.get('PROVENANCE', 0)} provenance-only" if tally.get("PROVENANCE") else "")
           + (f", {tally.get('DIFFERS', 0)} differ" if tally.get("DIFFERS") else ""))
     print()
-    print("  --- NOT WRITTEN BY THIS CELL (never counted) " + "-" * 42)
+    print("  --- not written by this cell (never counted) " + "-" * 42)
     for bp, why in notwritten:
         print(f"    {bp.name:<42} {why}")
     if unclassified:
@@ -4685,7 +4442,7 @@ def gate_compare(argv=None):
 
     if stamped_dirty:
         print()
-        print("  --- PASS RECORDED A DIRTY TREE -- FATAL " + "-" * 47)
+        print("  --- a pass recorded a dirty tree: fatal " + "-" * 46)
         for side, name, (commit, n) in stamped_dirty:
             print(f"    {side:<8} {name:<38} commit {commit}, {n} modified or "
                   f"untracked file(s)")
@@ -4882,9 +4639,7 @@ def discover():
 
 def honour_probe():
     """Prove settings.tail() moves under HONOUR_SELECTION before trusting it."""
-    import portfolio as ar
-    import settings
-    ar.set_selection(HONOUR_SELECTION["arms"])
+    portfolio.set_selection(HONOUR_SELECTION["arms"])
     settings.cadence.set_selection(HONOUR_SELECTION["cadence"])
     settings.profile_axis.set_selection(HONOUR_SELECTION["profile"])
     settings.tax.set_selection(HONOUR_SELECTION["tax"])
@@ -4905,7 +4660,6 @@ def added_lines(base):
     older undeclared calls remain, so the undeclared count cannot grow.
     Returns None if git diff fails.
     """
-    import subprocess
     try:
         out = subprocess.run(
             ["git", "diff", "-U0", base, "--", "*.py"],
@@ -4986,7 +4740,7 @@ def naming_declare_check():
     n_sites = len(sites)
     n_calls = sum(len(v) for v in sites.values())
     print("=" * 78)
-    print(" NAMING AUTHORITY -- DECLARE OR FAIL, HONOUR OR FAIL")
+    print(" Naming authority: declare or fail, honour or fail")
     print("=" * 78)
     print(f"  honour selection : arms={HONOUR_SELECTION['arms']} "
           f"cadence={HONOUR_SELECTION['cadence']} "
@@ -5114,14 +4868,8 @@ PROBE = r'''
 import sys, pathlib, itertools, tempfile, json
 R = pathlib.Path(sys.argv[1])
 for p in (R, R/"results", R/"nautilus"): sys.path.insert(0, str(p))
-import portfolio as arm_reg
+import portfolio
 import settings
-cadence, profiles, naming = settings.cadence, settings.profile_axis, settings
-tax, survivorship_axis = settings.tax, settings.survivorship_axis
-AXIS_NS = {"settings": settings, "_dda": settings.dd_axis, "_capa": settings.capital_axis,
-           "_impa": settings.impact_axis, "_pca": settings.pcap_axis,
-           "_fxa": settings.fixed_axis, "_sta": settings.start_axis,
-           "_bsf": settings.shortfall_axis}
 
 D = pathlib.Path(tempfile.mkdtemp())
 for c in itertools.product(["","_r40"],["","_tradeable"],["","_tax"]):
@@ -5130,13 +4878,14 @@ for c in itertools.product(["","_v1"],["","_r40"],["","_tradeable"],["","_tax"])
     (D / f"chart_midcap150_FINAL{''.join(c)}.png").write_text("x")
 
 out = {}
-out["naming.tail"] = naming.tail()
-out["naming.name"] = naming.name("stem", ".csv")
-out["selection_suffix"] = arm_reg.selection_suffix()
+out["naming.tail"] = settings.tail()
+out["naming.name"] = settings.name("stem", ".csv")
+out["selection_suffix"] = portfolio.selection_suffix()
 
-# SFX is an expression inside run_v34, not a callable, so the first SFX assignment
-# in backtest_runs.py is read out of the source and evaluated. Each line is
-# stripped, because the function body's indent would make eval() fail.
+# SFX is an expression inside a function, not a callable, so the first SFX
+# assignment in backtest_runs.py (in _write_stop) is read out of the source and
+# evaluated. Each line is stripped, because the function body's indent would make
+# eval() fail.
 src = (R/"backtest_runs.py").read_text().splitlines()
 i = next(n for n, l in enumerate(src) if l.strip().startswith("SFX = "))
 buf, depth = [], 0
@@ -5146,8 +4895,11 @@ for l in src[i:]:
     if depth <= 0 and buf[-1]:
         break
 expr = " ".join(buf)[len("SFX = "):].strip()
-ns = {"arm_reg": arm_reg, "cadence": cadence, "profiles": profiles, "_tax": tax,
-      "_sva": survivorship_axis, **AXIS_NS}
+ns = {"portfolio": portfolio, "settings": settings, "cadence": settings.cadence,
+      "tax": settings.tax, "survivorship_axis": settings.survivorship_axis,
+      "dd_axis": settings.dd_axis, "capital_axis": settings.capital_axis,
+      "impact_axis": settings.impact_axis, "pcap_axis": settings.pcap_axis,
+      "fixed_axis": settings.fixed_axis, "start_axis": settings.start_axis}
 try: out["SFX"] = eval(expr, ns)
 except Exception as e: out["SFX"] = f"EVALFAIL {type(e).__name__}: {e}"
 
@@ -5179,7 +4931,6 @@ def _run_probe(tree):
                        capture_output=True, text=True, cwd=str(tree))
     if r.returncode != 0:
         raise RuntimeError(f"probe failed in {tree}:\n{r.stderr[-2000:]}")
-    import json
     return json.loads(r.stdout.strip().splitlines()[-1])
 
 
@@ -5222,11 +4973,8 @@ def condition_2():
     """Off the default the tax axis moves the name, and declarations honour it."""
     print("\n  CONDITION 2 -- off the default, the axis is real and declared")
     sys.path.insert(0, str(ROOT))
-    from settings import tax, cadence
-    import settings
-    import portfolio as arm_reg
 
-    for m in (cadence, settings.profile_axis, arm_reg, tax):
+    for m in (cadence, settings.profile_axis, portfolio, tax):
         m.set_selection(None)
     base = settings.tail()
     tax.set_selection(True)
@@ -5245,7 +4993,6 @@ def condition_2():
     # No CARRIES entry may credit axes by live reference to AXES, or a new axis
     # would be credited unmeasured. Comments and strings are stripped first,
     # since prose in settings.py may quote the construct.
-    import io, tokenize
     src = (ROOT / "settings.py").read_text()
     code = []
     for tok in tokenize.generate_tokens(io.StringIO(src).readline):
@@ -5294,9 +5041,7 @@ def condition_3():
     from the boundary and would pass under a wrong rule, so only lots placed on
     the boundary pin where the long branch begins.
     """
-    import pandas as pd
     sys.path.insert(0, str(ROOT / "results"))
-    import costs
 
     # Lots on and one day either side of buy date + 12 months, including a
     # leap-year case where a 365-day count would wrongly say long.
@@ -5343,15 +5088,9 @@ def condition_4():
     4c  the strategy: the headline keeps its holdings at the end; end_sale=True
         ends with none, and its tax equals tax_for_fy over what it realised
     """
-    import numpy as np
-    import pandas as pd
     for p in (ROOT, ROOT / "results"):
         if str(p) not in sys.path:
             sys.path.insert(0, str(p))
-    import costs
-    import backtest_runs as bh_held
-    import portfolio as TE
-    from market_data import precompute
 
     print("\n  CONDITION 4 -- end-of-window settlement and the last-day sale")
 
@@ -5398,8 +5137,8 @@ def condition_4():
     op = px.copy()
     px.iloc[-1] = [140.0, 170.0]
     op.iloc[-1] = [150.0, 180.0]
-    r = bh_held.held_lots(px, op, bd)
-    cash = TE.START_CAPITAL
+    r = backtest_runs.held_lots(px, op, bd)
+    cash = portfolio.START_CAPITAL
     qty, bpx = {}, {}
     # Fill prices to the paisa (costs.fill_price): 100 x 1.0015 = 100.15 and
     # 200 x 1.0015 = 200.30 to buy; 150 x 0.9985 = 149.775, a double just above the
@@ -5410,8 +5149,8 @@ def condition_4():
     # and its charge. X's buy charge leaves too little for Y, so only X is held.
     for sym in ("X", "Y"):
         pr = buy_px[sym]
-        q = int((TE.START_CAPITAL / 2) // pr)
-        cost = q * pr + TE.calc_tc(pr, q, "BUY")
+        q = int((portfolio.START_CAPITAL / 2) // pr)
+        cost = q * pr + portfolio.calc_tc(pr, q, "BUY")
         if cash < cost:
             continue
         cash -= cost
@@ -5422,7 +5161,7 @@ def condition_4():
     for sym in qty:
         pr = sell_px[sym]
         proceeds += qty[sym] * pr
-        sell_tc += TE.calc_tc(pr, qty[sym], "SELL")
+        sell_tc += portfolio.calc_tc(pr, qty[sym], "SELL")
         gain += qty[sym] * (round(pr, 2) - round(bpx[sym], 2))
     tax = max(gain - 125_000.0, 0.0) * 0.125 * 1.04   # held 393 days: long, new rate, 4% cess
     last = cash + proceeds - sell_tc - tax
@@ -5430,7 +5169,7 @@ def condition_4():
             and abs(r["eq_last_day"].iloc[-1] - last) < 1e-6
             and abs(r["detail"]["sell_tc"] - sell_tc) < 1e-9 and sell_tc > 0
             and abs(r["detail"]["tax"] - tax) < 1e-6 and tax > 0
-            and bh_held.calc_tc is TE.calc_tc)
+            and backtest_runs.calc_tc is portfolio.calc_tc)
     print(f"    4b buy & hold: headline {r['eq_headline'].iloc[-1]:,.2f} (expect {head:,.2f}, "
           f"no tax, no sell charge); last day {r['eq_last_day'].iloc[-1]:,.2f} (expect "
           f"{last:,.2f}: sell charges {sell_tc:,.2f}, tax {tax:,.2f})  "
@@ -5454,7 +5193,7 @@ def condition_4():
     out = {}
     for end_sale in (False, True):
         a = {k: [] for k in ("holdings", "summary", "trades", "ranking", "decisions", "skipped")}
-        eq, tc, n, _ = TE.backtest_exposure(px, op, sc, bd, pc, mom20, drawdown_stop=None, mode="none",
+        eq, tc, n, _ = portfolio.backtest_exposure(px, op, sc, bd, pc, mom20, drawdown_stop=None, mode="none",
                                             audit=a, tax_enabled=True, end_sale=end_sale,
                                             participation_cap=None)
         led = a["tax"]["ledger"]
@@ -5481,7 +5220,7 @@ def tax_acceptance_check():
     c3 = condition_3()
     c4 = condition_4()
 
-    print("\n  NOT COVERED BY THIS CHECK, AND NOT IMPLIED:")
+    print("\n  Not covered by this check, and not implied:")
     print("    - file CONTENTS. This checks names only.")
     print("    - artefact hashes: not "
           "checked.")
@@ -6179,7 +5918,7 @@ def test_residual_counts_unpriced_members():
 
 def test_survivorship():
     print("=" * 74)
-    print(" SURVIVORSHIP MODULE -- TEST SUITE")
+    print(" Survivorship module: test suite")
     print("=" * 74)
     last = None
     for name, fn in TESTS:
@@ -6484,7 +6223,7 @@ def validate_engine_sharpe_exact(eq):
 
 def validate_engine_run_universe(tag, cfg, W, fast=False):
     W("=" * 104)
-    W(f" VALIDATION SUITE vs THE SHIPPING ENGINE -- {cfg['label']}")
+    W(f" Validation suite against the shipping engine: {cfg['label']}")
     W("=" * 104)
     W(f"  engine      portfolio.backtest_exposure "
       f"(buys sized at the decision close)")
@@ -6536,7 +6275,7 @@ def validate_engine_run_universe(tag, cfg, W, fast=False):
 
     # ---------------------------------------------------------------- T2
     if fast:
-        W("\n  T2. SEED ROBUSTNESS -- SKIPPED (--fast). Not a PASS and not a FAIL.")
+        W("\n  T2. Seed robustness: skipped (--fast). Not a PASS and not a FAIL.")
         passed["T2 seed robustness"] = None
     else:
         W("\n  T2. SEED ROBUSTNESS -- does inverse-vol still win on OTHER score seeds?")
@@ -6664,7 +6403,6 @@ def validate_engine():
     fast = "--fast" in sys.argv
     # Default: settings.CERTIFIED, in registry order. An unknown tag exits 2 with
     # the list of valid universes.
-    from settings import CERTIFIED, argv_universes, check_tags
     unis = check_tags(argv_universes(sys.argv), VALIDATE_ENGINE_UNIVERSES) \
         or [t for t in VALIDATE_ENGINE_UNIVERSES if t in CERTIFIED]
     diag = ROOT / "diagnostics"
@@ -6802,7 +6540,6 @@ def validate_sizing_sharpe_exact(eq):
 
 
 def validate_sizing_universe_from_argv():
-    from settings import argv_universes, check_tags
     picked = check_tags(argv_universes(sys.argv), VALIDATE_SIZING_UNIVERSES)
     if picked:
         return picked[-1]
@@ -7061,9 +6798,7 @@ def validate_topn_load_panel(cfg, uni):
     """
     # The production tradeability guards, as in the run whose published row this
     # is compared against; without them it would measure a different engine.
-    import market_data
-    from settings import REGISTRY as _REG
-    market_data.set_tradeability(_REG[uni])
+    market_data.set_tradeability(REGISTRY[uni])
     src = model.require_cache(cfg["perm"], what=f"{uni} score panel")
     p = read_table(src, parse_dates=["date"])
     got, want = set(p["symbol"].unique()), cfg["symbols"]()
@@ -7084,7 +6819,6 @@ def validate_topn_load_panel(cfg, uni):
 
 def panel_fingerprint(px, op, sc):
     """A value that changes if either arm were handed a different panel."""
-    import hashlib
     h = hashlib.sha256()
     for frame in (px, op, sc):
         h.update(np.ascontiguousarray(
@@ -7165,7 +6899,7 @@ def validate_topn_run_universe(uni, cfg, out):
     # arm that mutated the panel in place would otherwise go undetected.
     fp_after = panel_fingerprint(px, op, sc)
     same_panel = (fp == fp_after)
-    W(f"  IDENTICAL PANEL FOR BOTH ARMS: "
+    W(f"  identical panel for both arms: "
       f"{'yes' if same_panel else 'NO -- the panel changed between arms'}")
     if not same_panel:
         raise SystemExit(f"{uni}: the panel changed during the run; no verdict reported.")
@@ -7236,7 +6970,7 @@ def validate_topn_run_universe(uni, cfg, out):
     W(f"  dMaxDD  (8 minus 12)          "
       f"{float(full[INCUMBENT]['MaxDD%'])-float(full[CHALLENGER]['MaxDD%']):+.2f} pt")
     W("")
-    W("  TURNOVER, AND THE SIZE OF THE PIN'S HANDICAP")
+    W("  Turnover, and the size of the pin's handicap")
     W("    BUFFER is 16 in both arms, so the hysteresis band is "
       f"{BUFFER_PINNED-INCUMBENT} ranks wide at TOP_N={INCUMBENT} and "
       f"{BUFFER_PINNED-CHALLENGER} at TOP_N={CHALLENGER}.")
@@ -7262,7 +6996,7 @@ def validate_topn_run_universe(uni, cfg, out):
 
     # --- the funding-defect prediction, on the record ------------------------
     W("")
-    W("  THE FUNDING-DEFECT PREDICTION, TESTED")
+    W("  The funding-defect prediction, tested")
     W("    The spec recorded, before the run, an expectation that TOP_N=12")
     W("    would show HIGHER cash-short skips than TOP_N=8, because twelve targets")
     W("    funded from cash alone is more pressure on the same defect.")
@@ -7354,20 +7088,20 @@ def validate_topn():
               float(r["full"][CHALLENGER]["MaxDD%"])) for u, r in results.items()}
     shallower = [u for u, (i, c) in dd.items() if c > i]
     if len(shallower) == len(dd):
-        W(f"  AND IN THE SAME MEASUREMENT, TOP_N={CHALLENGER} HAD THE SHALLOWER MaxDD")
-        W(f"  IN BOTH UNIVERSES, ON A DIMENSION THE RULE DOES NOT GATE.")
+        W(f"  In the same measurement, TOP_N={CHALLENGER} had the shallower MaxDD")
+        W(f"  in both universes, on a dimension the rule does not gate.")
     elif shallower:
-        W(f"  AND IN THE SAME MEASUREMENT, TOP_N={CHALLENGER} HAD THE SHALLOWER MaxDD")
-        W(f"  ON {', '.join(shallower)}, ON A DIMENSION THE RULE DOES NOT GATE.")
+        W(f"  In the same measurement, TOP_N={CHALLENGER} had the shallower MaxDD")
+        W(f"  on {', '.join(shallower)}, on a dimension the rule does not gate.")
     else:
-        W(f"  TOP_N={INCUMBENT} ALSO HELD THE SHALLOWER MaxDD IN EVERY UNIVERSE,")
-        W(f"  ON A DIMENSION THE RULE DOES NOT GATE.")
+        W(f"  TOP_N={INCUMBENT} also held the shallower MaxDD in every universe,")
+        W(f"  on a dimension the rule does not gate.")
     for u, (i, c) in dd.items():
         W(f"    {u:<6} MaxDD  TOP_N={INCUMBENT} {i:.2f}   TOP_N={CHALLENGER} {c:.2f}")
     W("")
     sh_lo = all(float(results[u]["full"][CHALLENGER]["Sharpe"])
                 < float(results[u]["full"][INCUMBENT]["Sharpe"]) for u in results)
-    W(f"  THIS IS NOT A CLAIM THAT TOP_N={CHALLENGER} IS BETTER.")
+    W(f"  This is not a claim that TOP_N={CHALLENGER} is better.")
     W(f"    Its Sharpe is lower in {'every period' if sh_lo else 'the periods gated above'},")
     tt = ", ".join(f"{u} {(float(results[u]['full'][CHALLENGER]['Trades'])/float(results[u]['full'][INCUMBENT]['Trades'])-1)*100:+.1f}%"
                    for u in results)
@@ -7381,11 +7115,11 @@ def validate_topn():
     W("    than fixing it was meant to avoid. It stays ungated and recorded.")
     W("")
     if all_hold:
-        W("  WHAT THIS MEANS, AND ITS CEILING")
+        W("  What this means, and its ceiling")
         W(f"    TOP_N={INCUMBENT} is not beaten by TOP_N={CHALLENGER} on either live")
         W("    universe, full period or either half, under entry 10's own criterion,")
         W("    measured on the shipping engine.")
-        W("    IT DOES NOT RE-EARN entry 10's acceptance. The record does not state")
+        W("    It does not re-earn entry 10's acceptance. The record does not state")
         W("    what BUFFER the original 12-arm ran at, so this cannot be shown to be")
         W("    entry 10's contrast. NOT CONTRADICTED is the ceiling in every outcome.")
         W(f"    IT DOES NOT MEAN {INCUMBENT} is optimal. Two arms cannot say that.")
@@ -7540,7 +7274,6 @@ def validate_breadth_live_git_state():
 
 
 def validate_breadth_live_universe_from_argv():
-    from settings import argv_universes, check_tags
     picked = check_tags(argv_universes(sys.argv), VALIDATE_BREADTH_LIVE_UNIVERSES)
     if picked:
         return picked[-1]
@@ -7560,10 +7293,10 @@ def validate_breadth_live():
         print(s, flush=True)
 
     W("=" * 104)
-    W(f" BREADTH VALIDATION ON A LIVE UNIVERSE -- {U['label']} ({u})")
+    W(f" Breadth validation on a live universe: {U['label']} ({u})")
     W("=" * 104)
     W(f"  window  {settings.BT_START_DATE.date()} to {settings.BT_END_DATE.date()} inclusive")
-    W("  T1 and T2 are fixed. T3 is REPORTED, NOT GATED.")
+    W("  T1 and T2 are fixed. T3 is reported, not gated.")
 
     score_path = model.require_cache(U["score_perm"],
                                       what=f"{U['label']} score panel")
@@ -7657,7 +7390,7 @@ def validate_breadth_live():
 
     # -------------------------------------------------------------------- T3
     W("\n" + "=" * 104)
-    W(" T3. CONSTANT-EXPOSURE CONTROL -- REPORTED, NOT GATED, NO VERDICT")
+    W(" T3. Constant-exposure control: reported, not gated, no verdict")
     W("=" * 104)
     W("  Breadth against a FIXED exposure set to breadth's OWN realised mean over")
     W("  the same window, so the average cash level is identical in both arms and")
@@ -7789,7 +7522,7 @@ def check_a_close_values_run(uni, ddir, mdir, label, W):
     D["reversal_adj"] = -D["r_adj_next"] / D["r_adj"].replace(0, np.nan)
 
     W("=" * 100)
-    W(f" CHECK A -- WHICH COLUMN CARRIES THE BAD VALUE -- {label} ({uni})")
+    W(f" Check A: which column carries the bad value, {label} ({uni})")
     W("=" * 100)
     W("")
     W(f"  rows in file set        {len(P):,}")
@@ -7809,8 +7542,8 @@ def check_a_close_values_run(uni, ddir, mdir, label, W):
 
     bad_close = D[D["close_out"]]
     if len(bad_close):
-        W(f"  *** {len(bad_close):,} BAD VALUES IN close -- THE COLUMN THE ENGINE")
-        W("  *** USES FOR FEATURES, RETURNS AND EXECUTION PRICES.")
+        W(f"  *** {len(bad_close):,} bad values in close, the column the engine")
+        W("  *** uses for features, returns and execution prices.")
         bw = bad_close[(bad_close["date"] >= settings.BT_START_DATE)
                        & (bad_close["date"] <= settings.BT_END_DATE)]
         W(f"      inside the backtest window: {len(bw):,}")
@@ -7909,8 +7642,7 @@ def _cli_check_a_close_values():
 
 
 def _decisions(u, arm):
-    import backtest_runs as audit_step
-    return u.metrics_dir / f"daily_decisions_{audit_step.artefact_tag(u, arm)}.csv"
+    return u.metrics_dir / f"daily_decisions_{backtest_runs.artefact_tag(u, arm)}.csv"
 
 
 def check_b_exec_timing_run(uni, arm, fills_p, sc_p, dec_p, label, W):
@@ -7922,25 +7654,24 @@ def check_b_exec_timing_run(uni, arm, fills_p, sc_p, dec_p, label, W):
     # The port's own inputs: its forward-filled panel (nautilus_port.load_panel) and
     # quoted rows (nautilus_port.quote_frame), over the dates the pipeline's run
     # quoted, warm-up included.
-    import nautilus_port as nt_data
-    import nautilus_port as nt_run
-    pxf, opf = nt_data.load_panel(model.require_cache(sc_p, what=f"{uni} panel"))
-    q_start = pd.Timestamp(settings.BT_START_DATE) - pd.Timedelta(days=nt_run.WARMUP_DAYS)
-    q_end = pd.Timestamp(nt_run.UNIVERSES[uni]["end"])
-    Q = {s: nt_data.quote_frame(s, pxf, opf, q_start, q_end).set_index("date")
+    import nautilus_port
+    pxf, opf = nautilus_port.load_panel(model.require_cache(sc_p, what=f"{uni} panel"))
+    q_start = pd.Timestamp(settings.BT_START_DATE) - pd.Timedelta(days=nautilus_port.WARMUP_DAYS)
+    q_end = pd.Timestamp(nautilus_port.UNIVERSES[uni]["end"])
+    Q = {s: nautilus_port.quote_frame(s, pxf, opf, q_start, q_end).set_index("date")
          for s in F["symbol"].unique()}
     cal = list(opf.index)
     prev = {d: cal[i - 1] for i, d in enumerate(cal) if i > 0}
     op = opf  # the calendar check below reads op.index
 
     W("=" * 100)
-    W(f" CHECK B -- EXECUTION TIMING FROM THE FILL RECORD -- {label} ({uni}), arm {arm.name}")
+    W(f" Check B: execution timing from the fill record, {label} ({uni}), arm {arm.name}")
     W("=" * 100)
     W("")
     W(f"  fills file      {fills_p.relative_to(ROOT)}")
     # Fills are read per arm, so every fill is attributed to the named arm.
     W(f"  arm             {arm.name} -- {arm.label}   "
-      f"(segment '{_reports_segment(arm.mode, arm.sizing)}',")
+      f"(segment '{reports_segment(arm.mode, arm.sizing)}',")
     W(f"                  from nautilus_port.reports_segment, the writer's own rule)")
     W(f"  fills recorded  {len(F):,}")
     # Fill prices in whole paise, gated. The port rounds every fill to the paisa.
@@ -7999,7 +7730,7 @@ def check_b_exec_timing_run(uni, arm, fills_p, sc_p, dec_p, label, W):
     W("")
 
     only_bc = R[(~R["m_a_open_today"]) & (R["m_b_close_today"] | R["m_c_close_prev"])]
-    W(f"  FILLS EXECUTING AT A CLOSE RATHER THAN AN OPEN: {len(only_bc):,}")
+    W(f"  fills executing at a close rather than an open: {len(only_bc):,}")
     W("")
     W(f"  every fill date on the panel's trading calendar: "
       f"{int(R['on_calendar'].sum()):,} of {len(R):,}")
@@ -8040,7 +7771,7 @@ def check_b_exec_timing():
     out.append("  INPUT READ (gitignored; holds whatever last wrote it):")
     for u, (r, f) in sorted(res.items()):
         fp = Path(f)
-        mt = (datetime.fromtimestamp(fp.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+        mt = (datetime.datetime.fromtimestamp(fp.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
               if fp.exists() else "ABSENT")
         try:
             rel = fp.resolve().relative_to(ROOT)
@@ -8065,7 +7796,7 @@ def check_b_exec_timing():
                    f"the open, 0 fills fall off the trading calendar, and 0 fill "
                    f"prices are off the paisa, on "
                    f"{len(res)} universe/arm cell(s) ({len(CHECK_B_EXEC_TIMING_LABELS)} universes x "
-                   f"{len(_arm_reg.ARMS)} arms). Not gated: "
+                   f"{len(portfolio.ARMS)} arms). Not gated: "
                    f"that every fill matches the day's open (reported above).")
         rc = 0
     (ROOT / "diagnostics" / "checkB_execution_timing.txt").write_text("\n".join(out) + "\n")
@@ -8075,19 +7806,19 @@ def check_b_exec_timing():
 
 def _check_b_exec_timing_setup():
     """Read the command line and set up the module state this tool's functions read."""
-    global _reports_segment, CHECK_B_EXEC_TIMING_LABELS, CELLS, HEADER
+    global reports_segment, CHECK_B_EXEC_TIMING_LABELS, CELLS, HEADER
     warnings.filterwarnings("ignore")
     sys.dont_write_bytecode = True
-    from nautilus_port import reports_segment as _reports_segment
+    from nautilus_port import reports_segment
 
 
     # Order matters: the report is written universe by universe, arm by arm.
     CHECK_B_EXEC_TIMING_LABELS = {u.tag: u.display_name for u in gated()}
     CELLS = [
         (u.tag, arm,
-         ROOT / "nautilus" / "reports" / u.tag / _reports_segment(arm.mode, arm.sizing) / "fills.csv",
+         ROOT / "nautilus" / "reports" / u.tag / reports_segment(arm.mode, arm.sizing) / "fills.csv",
          u.score_cache, _decisions(u, arm), CHECK_B_EXEC_TIMING_LABELS[u.tag])
-        for u in gated() for arm in _arm_reg.ARMS.values()
+        for u in gated() for arm in portfolio.ARMS.values()
     ]
 
 
@@ -8207,7 +7938,7 @@ def leakage_check1_causality_run(uni, d, label, W):
     nsym = ref["symbol"].nunique()
 
     W("=" * 100)
-    W(f" CHECK 1 -- FEATURE CAUSALITY -- {label} ({uni})")
+    W(f" Check 1: feature causality, {label} ({uni})")
     W("=" * 100)
     W("")
     W(f"  symbols {nsym}   panel rows {len(ref):,}")
@@ -8243,16 +7974,16 @@ def leakage_check1_causality_run(uni, d, label, W):
     W("-" * 100)
     W("")
     if leaking:
-        W(f"  {len(leaking)} OF {len(FEATS_V2)} FEATURES MOVED WHEN ONLY FUTURE ROWS CHANGED:")
+        W(f"  {len(leaking)} of {len(FEATS_V2)} features moved when only future rows changed:")
         for f in leaking:
             for mode in ("replace", "shuffle"):
                 for dt, ncell, mx in fail[f][mode][:6]:
                     W(f"    {f:<22} {mode:<8} {dt}  cells {ncell:>4}  max|diff| {mx:.6g}")
     else:
-        W(f"  ALL {len(FEATS_V2)} FEATURES BIT-EXACT UNDER BOTH CORRUPTIONS AT EVERY")
+        W(f"  All {len(FEATS_V2)} features bit-exact under both corruptions at every")
         W("  SAMPLED DATE. No feature's day-t value moved when only future rows changed.")
     W("")
-    W("  WHAT THIS DOES NOT SAY: dates are sampled, so a leak confined to dates")
+    W("  What this does not say: dates are sampled, so a leak confined to dates")
     W("  outside this sample would survive. It tests the feature stage only --")
     W("  the training mask and the label are CHECK 2.")
     W("")
@@ -8317,7 +8048,7 @@ def leakage_check2_trading_purge_run(uni, perm, label, W):
     raw = read_table(src, parse_dates=["date", "label_end"])
 
     W("=" * 100)
-    W(f" CHECK 2 (TRADING RULE) -- TRAINING LABELS AGAINST THE PURGE LIMIT -- {label} ({uni})")
+    W(f" Check 2 (trading rule): training labels against the purge limit, {label} ({uni})")
     W("=" * 100)
     W("")
     W(f"  panel {src.name}   rows {len(raw):,}   symbols {raw['symbol'].nunique()}")
@@ -8368,12 +8099,12 @@ def leakage_check2_trading_purge_run(uni, perm, label, W):
     W(f"    training targets outside (0, 1]: {bad_target}")
     W("")
     if len(below):
-        W("    THE PURGE DOES NOT HOLD IN THESE MONTHS:")
+        W("    The purge does not hold in these months:")
         for _, r in below.iterrows():
             W(f"      {r['month']}  first scored {r['first_scored']}  latest label end "
               f"{r['latest_label_end']}  gap {r['gap_trading_days']} sessions")
         W("")
-    W("  THE TIGHTEST MONTHS (smallest gaps):")
+    W("  The tightest months (smallest gaps):")
     W(f"  {'month':<10}{'first scored':<14}{'latest label':<14}{'gap td':>7}{'gap cal':>9}")
     for _, r in D.nsmallest(8, "gap_trading_days").iterrows():
         W(f"  {r['month']:<10}{r['first_scored']:<14}{r['latest_label_end']:<14}"
@@ -8493,8 +8224,6 @@ def nt_attribution_run(px, op, sc, dates, pc, mom20, holdings_out=None,
 
     `fills_out`, a list, receives one row per fill in the port's strat.fills
     shape (date, action, symbol, qty, price)."""
-    import portfolio as _bsf
-    import settings
     _shortfall = settings.shortfall_axis.selected() if buy_shortfall is None else buy_shortfall
 
     def _fill(dt, action, s, q, pr):
@@ -8511,7 +8240,7 @@ def nt_attribution_run(px, op, sc, dates, pc, mom20, holdings_out=None,
                 return q, tc
         if _shortfall != "trim":
             return 0, 0.0
-        q, _, tc, _ = _bsf.trim(q, cash, lambda n: pr, lambda p_, n: calc_tc(p_, n, "BUY"))
+        q, _, tc, _ = portfolio.trim(q, cash, lambda n: pr, lambda p_, n: calc_tc(p_, n, "BUY"))
         return q, tc
 
     # The cadence is an argument, never a reassigned global, so it cannot leak into
@@ -8528,12 +8257,10 @@ def nt_attribution_run(px, op, sc, dates, pc, mom20, holdings_out=None,
     eq, pending, n_trades, cum_tc = [], None, 0, 0.0
     _stop = drawdown_stop
     if _stop is not None:
-        from portfolio import StopState
         _st = StopState(_stop, _reb, len(dates))
         _EXIT = ({"_exposure": 0.0}, set())
     _dd = dd_overlay
     if _dd is not None:
-        from portfolio import OverlayState
         _ds = OverlayState(_dd, capital_axis.selected())
         _expo_last = 1.0
 
@@ -8693,15 +8420,14 @@ def nt_attribution_run(px, op, sc, dates, pc, mom20, holdings_out=None,
 def _cli_nt_attribution():
     """`python checks.py nt_attribution [ARGS]`."""
     global yrs
-    import nautilus_port as nt_run
-    from settings import CERTIFIED, argv_universes, check_tags
-    _picked = check_tags(argv_universes(sys.argv), nt_run.UNIVERSES)
+    import nautilus_port
+    _picked = check_tags(argv_universes(sys.argv), nautilus_port.UNIVERSES)
     _tag = _picked[-1] if _picked else CERTIFIED[0]
-    _strat = nt_run.run(str(settings.BT_START_DATE.date()), str(settings.BT_END_DATE.date()),
+    _strat = nautilus_port.run(str(settings.BT_START_DATE.date()), str(settings.BT_END_DATE.date()),
                         universe=_tag)
     NAUTILUS_EQUITY = _strat.daily_equity[-1]["equity"]
 
-    px, op, sc, bd, pc, mom20 = nt_attribution_load_panel(nt_run.UNIVERSES[_tag]["cache"])
+    px, op, sc, bd, pc, mom20 = nt_attribution_load_panel(nautilus_port.UNIVERSES[_tag]["cache"])
 
     print("=" * 74)
     print("ATTRIBUTION TEST -- is the Nautilus gap the known sizing difference?")
@@ -8756,9 +8482,7 @@ def _ref_tag():
     v2 uses the unsuffixed TAG; the other arms are suffixed by the writer's own
     rule."""
     sys.path.insert(0, str(ROOT / "results"))
-    import backtest_runs as audit_step
-    from settings import REGISTRY
-    return audit_step.artefact_tag(REGISTRY[UNIVERSE], ARM)
+    return backtest_runs.artefact_tag(REGISTRY[UNIVERSE], ARM)
 
 
 def nt_verify_compare(a_all, b_all, dates):
@@ -8865,19 +8589,15 @@ def cadence_gap(rebal):
     that cadence's daily_summary, named by the writer's own rule. The reference
     must already exist -- run `run.py --universe <u> --arm v2 --rebal <n>` first.
     """
-    from settings import cadence as _cd
     sys.path.insert(0, str(ROOT / "results"))
-    import backtest_runs as audit_step
-    from portfolio import ARMS
-    from settings import REGISTRY
-    _cd.set_selection(rebal)
-    ref_f = NT_VERIFY_M / f"daily_summary_{audit_step.artefact_tag(REGISTRY[UNIVERSE], ARMS['v2'])}.csv"
+    cadence.set_selection(rebal)
+    ref_f = NT_VERIFY_M / f"daily_summary_{backtest_runs.artefact_tag(REGISTRY[UNIVERSE], ARMS['v2'])}.csv"
     if not ref_f.exists():
         print(f"  no vectorised reference at {ref_f.name}; run "
               f"./venv/bin/python run.py --universe {UNIVERSE} --arm v2 --rebal {rebal}")
         return 1
     with contextlib.redirect_stdout(io.StringIO()):
-        strat = nt_run.run(str(settings.BT_START_DATE.date()), U["end"], quiet=True,
+        strat = nautilus_port.run(str(settings.BT_START_DATE.date()), U["end"], quiet=True,
                            universe=UNIVERSE, rebal=rebal)
     port = pd.DataFrame(strat.daily_equity).set_index("date")["equity"]
     ref = read_table(ref_f, parse_dates=["date"]).set_index("date")["total"]
@@ -8892,10 +8612,9 @@ def cadence_gap(rebal):
 
 
 def nt_verify():
-    from settings import cadence as _cd
-    if NT_VERIFY_REBAL is not None and NT_VERIFY_REBAL != _cd.DEFAULT:
+    if NT_VERIFY_REBAL is not None and NT_VERIFY_REBAL != cadence.DEFAULT:
         return cadence_gap(NT_VERIFY_REBAL)
-    strat = nt_run.run(str(settings.BT_START_DATE.date()), U["end"], universe=UNIVERSE,
+    strat = nautilus_port.run(str(settings.BT_START_DATE.date()), U["end"], universe=UNIVERSE,
                        **_ARM_KW)
     TAG = _ref_tag()
 
@@ -8942,7 +8661,7 @@ def nt_verify():
 
     n = len(dates)
     print("\n" + "=" * 72)
-    print(f" NAUTILUS PORT -- VERIFICATION AGAINST THE REFERENCE ENGINE  [{UNIVERSE} universe, arm {ARM.name}]")
+    print(f" Nautilus port: verification against the reference engine  [{UNIVERSE} universe, arm {ARM.name}]")
     print("=" * 72)
     print(f"  buy rule: {RULE} -- fills to the paisa on both sides; holdings and "
           f"orders identical on every rebalance")
@@ -9063,19 +8782,18 @@ def nt_verify():
 
 def _nt_verify_setup():
     """Read the command line and set up the module state this tool's functions read."""
-    global nt_data, nt_run, _picked, UNIVERSE, U, NT_VERIFY_M, TAG, NT_VERIFY_REBAL, _ARM_NAME, ARM, _ARM_KW, _dda, _DD, _capa, RULE, STOP_KEY_EVENTS
-    import nautilus_port as nt_data
-    import nautilus_port as nt_run
-    _picked = check_tags(argv_universes(sys.argv), nt_run.UNIVERSES)
-    UNIVERSE = _picked[-1] if _picked else next(iter(nt_run.UNIVERSES))
-    U = nt_run.UNIVERSES[UNIVERSE]
+    global nautilus_port, _picked, UNIVERSE, U, NT_VERIFY_M, TAG, NT_VERIFY_REBAL, _ARM_NAME, ARM, _ARM_KW, _DD, RULE, STOP_KEY_EVENTS
+    import nautilus_port
+    _picked = check_tags(argv_universes(sys.argv), nautilus_port.UNIVERSES)
+    UNIVERSE = _picked[-1] if _picked else next(iter(nautilus_port.UNIVERSES))
+    U = nautilus_port.UNIVERSES[UNIVERSE]
     NT_VERIFY_M = U["metrics"]
     TAG = U["tag"]
     NT_VERIFY_REBAL = next((int(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--rebal=")), None)
     _ARM_NAME = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--arm=")), "v2")
-    if _ARM_NAME not in _ARMS:
-        raise SystemExit(f"unknown arm {_ARM_NAME!r}; known: {', '.join(_ARMS)}")
-    ARM = _ARMS[_ARM_NAME]
+    if _ARM_NAME not in ALL_ARMS:
+        raise SystemExit(f"unknown arm {_ARM_NAME!r}; known: {', '.join(ALL_ARMS)}")
+    ARM = ALL_ARMS[_ARM_NAME]
     # The arm's kwargs: mode and sizing, and for v5/v6 the drawdown stop, which the
     # port and the reference copy both run. Sealed for a stop arm unless the test
     # fixture is set (portfolio.FIXTURE_ENV).
@@ -9083,15 +8801,14 @@ def _nt_verify_setup():
 
 
     if _flag("dd") is not None:
-        from settings import dd_axis as _dda
-        _DD = _dda.make(float(_flag("dd")),
+        _DD = dd_axis.make(float(_flag("dd")),
                         float(_flag("dd-m")) if _flag("dd-m") is not None else None,
                         float(_flag("dd-floor")) if _flag("dd-floor") is not None else None)
         if ARM.stop is not None:
             raise SystemExit("--dd cannot be used with a stop arm (v5/v6)")
-        _dda.set_selection(_DD)
+        dd_axis.set_selection(_DD)
         _ARM_KW = dict(ARM.kwargs, dd_overlay=_DD)
-        print(f"  drawdown-limit axis: {_dda.label()} -- research profile, tax off")
+        print(f"  drawdown-limit axis: {dd_axis.label()} -- research profile, tax off")
     elif _flag("dd-m") is not None or _flag("dd-floor") is not None:
         raise SystemExit("--dd-m and --dd-floor need --dd")
 
@@ -9099,9 +8816,8 @@ def _nt_verify_setup():
     # balance (nt_run), the reference copy's cash (nt_attribution) and the reference
     # trail's name (_ref_tag) all follow it. Research profile, tax off, as every cell here.
     if _flag("capital") is not None:
-        from settings import capital_axis as _capa
-        _capa.set_selection(int(_flag("capital")))
-        print(f"  starting capital: Rs {_capa.selected():,}")
+        capital_axis.set_selection(int(_flag("capital")))
+        print(f"  starting capital: Rs {capital_axis.selected():,}")
 
     # --buy-shortfall=trim|refuse: the buy rule. Selected here, so the port
     # (nt_strategy), the reference copy (nt_attribution) and the reference trail's
@@ -9139,9 +8855,9 @@ def verify_arm(universe, arm, mode, sizing):
     configuration never reached the decision point fails here.
     """
 
-    U = nt_run.UNIVERSES[universe]
+    U = nautilus_port.UNIVERSES[universe]
     with contextlib.redirect_stdout(io.StringIO()):
-        strat = nt_run.run(str(settings.BT_START_DATE.date()), U["end"],
+        strat = nautilus_port.run(str(settings.BT_START_DATE.date()), U["end"],
                            quiet=True, universe=universe,
                            sizing=sizing, mode=mode, drawdown_stop=None)
         dates, port = port_holdings(strat)
@@ -9172,7 +8888,6 @@ def verify_arm(universe, arm, mode, sizing):
 
 
 def verify_v34_arms():
-    from settings import argv_universes, check_tags
     unis = check_tags(argv_universes(sys.argv), VERIFY_V34_ARMS_UNIVERSES) or VERIFY_V34_ARMS_UNIVERSES
     print("=" * 100)
     print(" V34 CORRECTNESS GATE -- nt_verify, four arms, both universes")
@@ -9188,7 +8903,7 @@ def verify_v34_arms():
         print(f"\n  {u.upper()}")
         print(f"    {'arm':<5}{'intended':<16}{'port applied':<17}"
               f"{'reference applied':<20}{'result':<16}verdict")
-        for arm, mode, sizing in ARMS:
+        for arm, mode, sizing in VERIFY_V34_ARMS:
             n, ok, ps, rs, detail = verify_arm(u, arm, mode, sizing)
             intended = f"{mode}/{sizing}"
             agree = (ps == intended == rs)
@@ -9222,14 +8937,13 @@ def verify_v34_arms():
 
 def _verify_v34_arms_setup():
     """Read the command line and set up the module state this tool's functions read."""
-    global nt_run, nt_strategy, ARMS, VERIFY_V34_ARMS_UNIVERSES
+    global nautilus_port, VERIFY_V34_ARMS, VERIFY_V34_ARMS_UNIVERSES
     _nt_verify_setup()
     sys.dont_write_bytecode = True
     warnings.filterwarnings("ignore")
-    import nautilus_port as nt_run
-    import nautilus_port as nt_strategy
+    import nautilus_port
 
-    ARMS = [(a.name, a.mode, a.sizing) for a in ARM_REGISTRY.values()]
+    VERIFY_V34_ARMS = [(a.name, a.mode, a.sizing) for a in ARMS.values()]
     # Order matters: the report runs nifty100 first, as settings.CERTIFIED states.
     VERIFY_V34_ARMS_UNIVERSES = [u.tag for u in certified()]
 
@@ -9253,8 +8967,7 @@ def _cli_verify_v34_arms():
 
 def _verify_next_open_execution_setup():
     """Read the command line and set up the module state this tool's functions read."""
-    global pd, BacktestEngine, BacktestEngineConfig, LoggingConfig, USD, AccountType, OmsType, OrderSide, AggressorSide, Venue, TradeId, Money, Price, Quantity, Bar, BarType, TradeTick, TestInstrumentProvider, Strategy, LatencyModel, VENUE, inst, BT, T, FILLS, TARGET_PX, eng, prices, d0, data, i, o, h, l, c, day, t_open, t_close
-    import pandas as pd
+    global BacktestEngine, BacktestEngineConfig, LoggingConfig, USD, AccountType, OmsType, OrderSide, AggressorSide, Venue, TradeId, Money, Price, Quantity, Bar, BarType, TradeTick, TestInstrumentProvider, Strategy, LatencyModel, VENUE, inst, BT, T, FILLS, TARGET_PX, eng, prices, d0, data, i, o, h, l, c, day, t_open, t_close
     from nautilus_trader.backtest.engine import BacktestEngine, BacktestEngineConfig
     from nautilus_trader.config import LoggingConfig
     from nautilus_trader.model.currencies import USD
@@ -9349,7 +9062,6 @@ CONTROLS = ("none", "leak", "label", "gap", "member")
 # inputs
 # ---------------------------------------------------------------------------
 def universe(tag, mode):
-    from settings import REGISTRY, pit_variant
     u = REGISTRY[tag]
     return pit_variant(u) if mode == "pit" else u
 
@@ -9359,7 +9071,6 @@ def source_dir(u, mode):
 
 
 def stock_files(src, index_name):
-    from settings import normalise_stem
     key = normalise_stem(index_name) if index_name else None
     return sorted(f for f in src.glob("*.csv")
                   if not f.name.startswith("._") and normalise_stem(f.stem) != key)
@@ -9367,16 +9078,12 @@ def stock_files(src, index_name):
 
 def _dates(lines, source):
     """The parsed date of each data line, as read_price_csv parses the column."""
-    import pandas as pd
-    import market_data
-    import settings
     first = pd.Series([ln.split(",", 1)[0] for ln in lines])
     return market_data.smart_parse_dates(first, source=source)
 
 
 def write_farm(u, mode, variant, T, dst, gap=None, drop=frozenset(), seed=0):
     """The variant's constituent folder. Kept lines are the source's own bytes."""
-    import numpy as np
     dst.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
     for f in stock_files(source_dir(u, mode), u.index_name):
@@ -9420,9 +9127,6 @@ def write_farm(u, mode, variant, T, dst, gap=None, drop=frozenset(), seed=0):
 def write_membership(u, T, dst):
     """The membership file with every row whose effective date is after T removed.
     Kept rows keep their delivered text, so they parse as the original does."""
-    import pandas as pd
-    import market_data
-    import settings
     df = market_data.read_table(u.membership_file, dtype=str, keep_default_na=False)
     col = {c.lower().strip(): c for c in df.columns}["effective_date"]
     raw = df[col].astype(str)
@@ -9436,7 +9140,6 @@ def write_membership(u, T, dst):
 def late_names(u, T):
     """Pit symbols that are not a member on any effective date up to T and are not
     in the first list."""
-    import market_data
     m = market_data.load(u.membership_file, index_name=u.index_name, allow_invalid=True)
     known = set(m.lists[0])
     for d, L in zip(m.dates, m.lists):
@@ -9450,11 +9153,6 @@ def late_names(u, T):
 # controls
 # ---------------------------------------------------------------------------
 def apply_control(control):
-    import numpy as np
-    import pandas as pd
-    import market_data
-    import model
-    import market_data
     if control == "leak":
         orig = market_data.add_stock_features
 
@@ -9477,8 +9175,6 @@ def apply_control(control):
             return p.index[ok], p.loc[ok, "_old_rank"].to_numpy()
         model.training_set = old_training_set
     elif control == "member":
-        import market_data
-        import portfolio as te
 
         def old_mask(panel, membership, date_col="date", symbol_col="symbol"):
             if not market_data.is_pit() or membership is None or panel.empty:
@@ -9496,7 +9192,7 @@ def apply_control(control):
                     m = m[[str(k).upper() in mem for k in m.index]]
             return m
         market_data.member_mask = old_mask
-        te.breadth_momentum = old_breadth
+        portfolio.breadth_momentum = old_breadth
 
 
 def plant_gap(u, mode, T):
@@ -9506,13 +9202,6 @@ def plant_gap(u, mode, T):
     the cut of T's month, in the panel the run itself builds: in pit mode with
     the membership applied, so the symbol is a member there and its label would
     be used for training."""
-    import io
-    import contextlib
-    import numpy as np
-    import pandas as pd
-    import market_data
-    import model
-    import market_data
     farm = Path(tempfile.mkdtemp(prefix="lookahead_gap_"))
     write_farm(u, mode, "full", T, farm)
     if mode == "pit":
@@ -9534,22 +9223,8 @@ def plant_gap(u, mode, T):
 # one variant, in its own process
 # ---------------------------------------------------------------------------
 def run_variant(a):
-    import io
-    import contextlib
-    import numpy as np
-    import pandas as pd
-    import market_data
-    import model
-    import market_data
-    import market_data
-    import costs
-    import settings
-    import portfolio as arm_reg
-    from model import SEEDS
-    from portfolio import backtest_exposure
 
     T = pd.Timestamp(a.T)
-    from settings import start_axis
     start_axis.set_selection(a.start)
     u = universe(a.universe, a.mode)
     apply_control(a.control)
@@ -9595,7 +9270,7 @@ def run_variant(a):
            "arms": {}, "bd": bd,
            "seconds": {"panel": round(t_panel - t0, 1), "score": round(t_score - t_panel, 1)}}
     for name in a.arms.split(","):
-        arm = arm_reg.ALL_ARMS[name]
+        arm = portfolio.ALL_ARMS[name]
         audit = {k: [] for k in ("holdings", "summary", "trades", "ranking", "decisions",
                                  "skipped")}
         with contextlib.redirect_stdout(io.StringIO()):
@@ -9614,8 +9289,6 @@ def run_variant(a):
 # ---------------------------------------------------------------------------
 def same(x, y):
     """Exact equality: floats bit for bit (NaN equal to NaN), recursively."""
-    import math
-    import numpy as np
     if isinstance(x, float) or isinstance(y, float):
         if not (isinstance(x, (float, int, np.floating)) and isinstance(y, (float, int, np.floating))):
             return False
@@ -9630,7 +9303,6 @@ def same(x, y):
 
 
 def first_diff(x, y, path=""):
-    import math
     if isinstance(x, dict) and isinstance(y, dict):
         for k in sorted(set(x) | set(y), key=str):
             if k not in x or k not in y:
@@ -9649,14 +9321,11 @@ def first_diff(x, y, path=""):
 
 
 def _on(rows, key, T):
-    import pandas as pd
     return [r for r in rows if pd.Timestamp(r[key]) <= T]
 
 
 def lookahead_proof_compare(full, var, T, label):
     """Lines of the report for one variant against full; returns (lines, failures)."""
-    import numpy as np
-    import pandas as pd
     L, fails = [], 0
     fs = full["scores"][full["scores"]["date"] <= T].set_index(["date", "symbol"])["score"]
     vs = var["scores"][var["scores"]["date"] <= T].set_index(["date", "symbol"])["score"]
@@ -9752,7 +9421,6 @@ def spawn(args, variant, T, work, through=None, gap=None):
 def recompare(base):
     """Compare the saved results of an earlier invocation again: `base` is its work
     folder (<universe>_<mode>_<control>_<time>). Nothing is recomputed."""
-    import pandas as pd
     full = pickle.loads((base / "full" / "result.pkl").read_bytes())
     print(f"RECOMPARE  {base.name}  (saved results, nothing recomputed)")
     total = 0
@@ -9772,7 +9440,6 @@ def recompare(base):
 
 
 def lookahead_proof(argv=None):
-    import pandas as pd
     ap = argparse.ArgumentParser(description="Prove no decision on or before T reads data after T.")
     ap.add_argument("cmd", nargs="?", default="prove", choices=("prove", "_variant", "recompare"))
     ap.add_argument("--universe")
@@ -9799,11 +9466,10 @@ def lookahead_proof(argv=None):
     if a.control == "member" and a.mode != "pit":
         ap.error("--control member needs --mode pit")
     cuts = [pd.Timestamp(x) for x in a.cut.split(",")]
-    from settings import start_axis
     start_axis.set_selection(a.start)
     variants = ["cut", "noise"] + (["names"] if a.mode == "pit" else [])
     base = Path(a.work) / f"{a.universe}_{a.mode}_{a.control}_{time.strftime('%Y%m%dT%H%M%S')}"
-    print(f"LOOK-AHEAD PROOF  universe {a.universe}  mode {a.mode}  arms {a.arms}  "
+    print(f"Look-ahead proof  universe {a.universe}  mode {a.mode}  arms {a.arms}  "
           f"control {a.control}  cut dates {', '.join(str(c.date()) for c in cuts)}")
     print(f"  backtest start {start_axis.selected().date()}, scoring from "
           f"{start_axis.score_floor().date()}")
@@ -10175,7 +9841,6 @@ def _cli_test_dashboard():
 # ======================================================================================
 def _cli_costs_selftest():
     """`python checks.py costs_selftest`: run costs._selftest()."""
-    import costs
     costs._selftest()
 
 

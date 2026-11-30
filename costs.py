@@ -16,18 +16,24 @@ for a buy that cash cannot fully pay for is in portfolio.py.
 """
 from __future__ import annotations
 
-import math
-import re
-from dataclasses import dataclass, asdict
-from decimal import Decimal, ROUND_HALF_UP
+import csv
+from dataclasses import asdict, dataclass
+from decimal import ROUND_HALF_UP, Decimal
 from enum import Enum
+import math
 from pathlib import Path
+import re
+import sys
 from typing import Dict, Set, Tuple
 
 import numpy as np
 import pandas as pd
 
-from settings import profile_axis
+import market_data
+from market_data import _load_calendar
+import settings
+from settings import REGISTRY, impact_axis, pcap_axis, profile_axis
+
 
 # ======================================================================================
 # Slippage and market impact
@@ -82,10 +88,8 @@ def fill_price(raw, rate, buy):
     """The price a fill trades at: `raw` moved by `rate` against the trade, to the paisa.
 
     round(raw x (1 + rate), 2) for a buy, round(raw x (1 - rate), 2) for a sale,
-    in float64 and rounded by NumPy (half to even on the binary value), as
-    predictive-backtest's engine.fill_price does, so both codebases price an order
-    the same way. 3450 x 0.9985 = 3444.825 gives 3444.82 here and 3444.83 under
-    Python's round."""
+    in float64 and rounded by NumPy (half to even on the binary value). For example
+    3450 x 0.9985 = 3444.825 gives 3444.82 here, where Python's round gives 3444.83."""
     x = np.float64(raw) * (1.0 + rate) if buy else np.float64(raw) * (1.0 - rate)
     return float(np.round(x, 2))
 
@@ -827,12 +831,13 @@ def liability_schedule(lots, trading_days):
             r["assessed"] = True
             r["assessed_basis"] = "backtest end"
             r["assessed_note"] = (
-                f"SETTLED AT THE BACKTEST END -- section 3(9) would assess "
+                f"Settled at the backtest end: section 3(9) would assess "
                 f"{r['fy_label']} on the first trading day at or after "
                 f"{due_d.date()}, outside the window. Settled on {last.date()}, "
                 f"after that day's fills, on gains realised to that date, with the "
-                f"same set-off, carry-forward, full annual exemption and cess (decision "
-                f"of 2026-09-25; the document is silent on a window ending mid-year).")
+                f"same set-off, carry-forward, full annual exemption and cess. The tax "
+                f"rules do not cover a window that ends mid-year; this is the rule the "
+                f"model applies.")
     due = {r["assessed_on"]: r["total_tax"]
            for r in rows if r["assessed"] and r["total_tax"] > 0}
     return pd.DataFrame(rows), due
@@ -965,7 +970,6 @@ def participation_cap():
     The profile's own value unless run.py was given --cap (settings.pcap_axis), which
     replaces it for the run. --cap under research is refused before this is read.
     """
-    from settings import pcap_axis
     if pcap_axis.selected() is not None and not profile_axis.is_default():
         return pcap_axis.selected()
     return profile_axis.PROFILES[profile_axis.selected()]["participation_cap"]
@@ -986,20 +990,16 @@ def cap_kwargs(u, vol20=None):
     `vol20`, when given, is a series this function returned earlier for the same
     universe and is reused instead of reading every price file again.
     """
-    from settings import impact_axis as _imp
     cap = participation_cap()
     if cap is None:
-        _imp.check_profile()
+        impact_axis.check_profile()
         return {"participation_cap": None}
-    import settings as _cfg
-    import market_data
-    from market_data import _load_calendar
     if vol20 is None:
         vol20 = market_data.median_volume(u.prepare_data_dir(), _load_calendar(),
-                                  _cfg.BT_START_DATE, _cfg.BT_END_DATE)
+                                  settings.BT_START_DATE, settings.BT_END_DATE)
     kw = {"participation_cap": cap, "vol20": vol20}
-    if not _imp.is_default():
-        kw["impact_k"] = _imp.impact_k()
+    if not impact_axis.is_default():
+        kw["impact_k"] = impact_axis.impact_k()
     return kw
 
 
@@ -1051,23 +1051,19 @@ def cap_report(cells):
     Every number is counted from the daily_skipped_<artefact_tag>.csv this run
     wrote. A cell whose artefact is absent is reported absent, not inert.
     """
-    import csv
-    from pathlib import Path
-    from settings import REGISTRY
 
     if profile_axis.is_default():
         return []
     out, total, unread = [], 0, 0
     # The file name must come from the writer's rule, backtest_runs.artefact_tag,
     # so every axis (tax, cadence, ...) is in it, not only the profile.
-    import sys as _sys
     _res = str(Path(__file__).resolve().parent / "results")
-    if _res not in _sys.path:
-        _sys.path.insert(0, _res)
-    import backtest_runs as audit_step
+    if _res not in sys.path:
+        sys.path.insert(0, _res)
+    import backtest_runs
     for tag, arm in cells:
         f = (Path(REGISTRY[tag].metrics_dir)
-             / f"daily_skipped_{audit_step.artefact_tag(REGISTRY[tag], arm)}.csv")
+             / f"daily_skipped_{backtest_runs.artefact_tag(REGISTRY[tag], arm)}.csv")
         if not f.exists():
             out.append(f"    {tag} {arm}: daily_skipped artefact not written "
                        f"({f.name}) -- NOT MEASURED, not inert")
@@ -1122,8 +1118,6 @@ def _capacity_raw(raw_dir, sym, cache):
     The close is every row's."""
     key = (str(raw_dir), sym)
     if key not in cache:
-        import market_data
-        import settings
         f = Path(raw_dir) / f"{sym}.csv"
         if not f.exists():
             cache[key] = None
@@ -1150,7 +1144,6 @@ def capacity_measure(costs, skipped, raw_dir, cache=None):
     `costs` is its COSTS_<tag>.csv and `skipped` its daily_skipped_<tag>.csv, as
     DataFrames with dates parsed; `raw_dir` is the universe's raw price directory.
     `cache` may be shared across runs within one call."""
-    import pandas as pd
     cache = {} if cache is None else cache
     buys = costs[costs["side"] == "BUY"]
     pct, filled = [], 0.0

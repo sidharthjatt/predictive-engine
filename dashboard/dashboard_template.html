@@ -938,7 +938,7 @@ function viewAdhoc() {
 }
 
 // The bias label of a universe whose results carry a bias that cannot be measured
-// (universes/registry.py, Universe.bias_note), shown above its figures.
+// (settings.py, Universe.bias_note), shown above its figures.
 function biasPanel(r) {
   return `<section class="panel"><h2>Bias: ${esc(r.axes.universe)}</h2><p class="wrap"><b>${esc(r.bias_note)}</b></p></section>`;
 }

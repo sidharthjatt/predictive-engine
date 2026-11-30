@@ -18,16 +18,21 @@ everything else reads the selection. The participation cap rules stay in
 costs.py and the buy-trim rule in portfolio.py; reading files and the
 score-cache keys are in model.py.
 """
+
+import ast
+import dataclasses
+from dataclasses import dataclass, field
+import datetime
 import os
+from pathlib import Path
 import shutil
 import sys
-from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Optional, Tuple
+
+import pandas
 
 # Imported at module level because BT_START_DATE / BT_END_DATE below are
 # Timestamps and are needed at import time.
-import pandas as _pd
 
 
 # ===========================================================================
@@ -95,9 +100,9 @@ EQUITY_CURVES_DIR.mkdir(parents=True, exist_ok=True)
 # BT_START_DEFAULT is the default and BT_START_DATE the value in force; run.py
 # --start changes it through start_axis.set_selection, which also moves every
 # registry row's window. Read BT_START_DATE at call time, never copy it at import.
-BT_START_DEFAULT = _pd.Timestamp("2019-01-01")
+BT_START_DEFAULT = pandas.Timestamp("2019-01-01")
 BT_START_DATE = BT_START_DEFAULT
-BT_END_DATE = _pd.Timestamp("2026-05-29")
+BT_END_DATE = pandas.Timestamp("2026-05-29")
 
 # ---------------------------------------------------------------------------
 # Selection sizes: the single definition. Every caller imports these.
@@ -230,7 +235,6 @@ def artefact_dirs():
                            "nautilus/reports", "nautilus/data")
 
 
-
 def run_folder_name(uni_tags, arm_names, rebal, when=None):
     """`20260906T1432_all_all_r20` -- one folder per invocation, named for it.
 
@@ -238,13 +242,12 @@ def run_folder_name(uni_tags, arm_names, rebal, when=None):
     axis is fully selected. The cadence is always spelled, including the default,
     unlike the artefact names, where an unsuffixed file means the default.
     """
-    import datetime
     ts = (when or datetime.datetime.now()).strftime("%Y%m%dT%H%M%S")
     u = "all" if len(uni_tags) >= 4 else "-".join(uni_tags)
     # "all" only for exactly the core four; any selection with a stop arm in it,
     # or a core subset, is spelled out.
-    from portfolio import ARMS as _CORE
-    a = "all" if set(arm_names) == set(_CORE) else "-".join(arm_names)
+    from portfolio import ARMS
+    a = "all" if set(arm_names) == set(ARMS) else "-".join(arm_names)
     return f"{ts}_{u or 'none'}_{a or 'none'}_r{int(rebal)}"
 
 
@@ -560,7 +563,6 @@ class _Capital(_Axis):
     def sweep_k_values():
         """reports.py's K_VALUES (the impact_sweep report), read from its source
         without importing it (it imports the engine)."""
-        import ast
         src = (PROJECT_ROOT / "reports.py").read_text()
         for node in ast.parse(src).body:
             if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "K_VALUES"
@@ -723,18 +725,17 @@ class _Start(_Axis):
     def set_selection(self, start):
         """Record this run's backtest start and apply it. None restores the default."""
         global BT_START_DATE
-        new = self.DEFAULT if start is None else _pd.Timestamp(start)
+        new = self.DEFAULT if start is None else pandas.Timestamp(start)
         if new >= BT_END_DATE:
             raise ValueError(f"backtest start {new.date()} is not before the end "
                              f"{BT_END_DATE.date()}")
-        import dataclasses
         old = BT_START_DATE
         # Set before the registry rows are rebuilt: Universe.__post_init__ reads it
         # to name the caches.
         self._SELECTED = None if new == self.DEFAULT else new
         for tag, u in list(REGISTRY.items()):
             d0, d1 = u.date_range
-            if _pd.Timestamp(d0) == old:
+            if pandas.Timestamp(d0) == old:
                 REGISTRY[tag] = dataclasses.replace(u, date_range=(new, d1))
         BT_START_DATE = new
 
@@ -754,8 +755,8 @@ class _Start(_Axis):
     def score_floor(self):
         """The first session month the scoring step scores: SCORE_LEAD_YEARS before
         the backtest start, from the first day of that month."""
-        s = BT_START_DATE - _pd.DateOffset(years=self.SCORE_LEAD_YEARS)
-        return _pd.Timestamp(s.year, s.month, 1)
+        s = BT_START_DATE - pandas.DateOffset(years=self.SCORE_LEAD_YEARS)
+        return pandas.Timestamp(s.year, s.month, 1)
 
 
 start_axis = _Start()
@@ -853,7 +854,7 @@ def _constituents(raw_dir, index_name):
             f"index_name {index_name!r} matches {len(hits)} files in {raw_dir}"
             + (f": {hits}" if hits else "")
             + ".\n"
-            "  EXACTLY ONE IS REQUIRED. Zero means the exclusion below removes\n"
+            "  Exactly one is required. Zero means the exclusion below removes\n"
             "  nothing and every constituent list built from this directory is\n"
             "  one name too long, with the published index sitting in it as a\n"
             "  tradable stock. More than one means the directory does not say\n"
@@ -1182,27 +1183,19 @@ _MIDCAP150 = Universe(
         chart_colours=("#e377c2", "#17becf", "#8fd08f", "#7f7f7f",
                        "#1b9e77", "#e6ab02"),
         liquidity_note=(
-            "midcap150 [re-measured 2026-09-20]: 12 of 998 fills with a "
-            "prior-20-session median exceed 10% (n=1,006 fills), the largest "
-            "34.46% on TATAINVEST 2019-12-26. SUPERSEDES [pre-2026-09-10, "
-            "close-basis engine]: 22 of 985 fills exceed 10%, largest 1,614% on "
-            "AIIL -- that order is in no current daily_trades, because AIIL's "
-            "price file now starts 2024-04-23. The depth-model figure is "
-            "unrestated and still from the older run: 1.80 CAGR points, "
-            "29.16% -> 27.36%."),
-        # Measured: eight results, stated per test, because a blanket validation
+            "midcap150: 12 of 998 fills with a prior-20-session median exceed "
+            "10% (n=1,006 fills), the largest 34.46% on TATAINVEST 2019-12-26. "
+            "The depth-model cost has not been measured on the current data."),
+        # Measured: six results, stated per test, because a blanket validation
         # claim that goes stale is worse than no claim.
         validation_status={
-            "measured_on": "post density-fix panel, 2026-08-13, caches rebuilt",
-            "breadth_T1_seed_robustness": ("FAIL 2 of 3 seed sets "
-                                           "(+0.14, -0.02, +0.16); was PASS 3 of 3"),
+            "breadth_T1_seed_robustness": "FAIL 2 of 3 seed sets (+0.14, -0.02, +0.16)",
             "breadth_T2_sub_period": "PASS both halves (+0.21, +0.36)",
             "inv_vol_T1_baseline_control": "PASS",
-            "inv_vol_T2_seed_robustness": ("FAIL 0 of 3 seed sets "
-                                           "(-0.05, -0.01, -0.10); was PASS 3 of 3"),
-            "inv_vol_T3_sub_period": "FAIL both halves (-0.04, -0.10); was PASS",
+            "inv_vol_T2_seed_robustness": "FAIL 0 of 3 seed sets (-0.05, -0.01, -0.10)",
+            "inv_vol_T3_sub_period": "FAIL both halves (-0.04, -0.10)",
             "inv_vol_T4_vol_window": ("FAIL 0 of 4 windows beat equal-rupee 1.06 "
-                                      "(1.00/1.00/1.04/1.03); was PASS 4 of 4"),
+                                      "(1.00/1.00/1.04/1.03)"),
         },
         # The key order is the artefact: json.dumps preserves insertion order, so
         # this tuple fixes v2FINAL_params.json byte for byte. midcap150 has no
@@ -1267,16 +1260,13 @@ _NIFTY100 = Universe(
         chart_colours=("#c0392b", "#2e6da4", "#3a9d3a", "#000000",
                        "#7f3f98", "#d95f02"),
         liquidity_note=(
-            "nifty100 [re-measured 2026-09-20]: 3 of 932 fills with a "
-            "prior-20-session median exceed 10% (n=940 fills), and ZERO do on the "
-            "60-day window. SUPERSEDES [pre-2026-09-10, close-basis engine]: 3 of "
-            "997 fills.\nThe depth figure is unrestated and still from the older "
-            "run: modelling realistic depth (10% of median daily volume per level, "
-            "three levels) cost 0.01 CAGR points, 25.43% -> 25.42%."),
-        # The survivorship text is stated in the chart subtitle and the forensic
-        # log header rather than left to be inferred.
+            "nifty100: 3 of 932 fills with a prior-20-session median exceed 10% "
+            "(n=940 fills), and none does on the 60-day window. The depth-model "
+            "cost has not been measured on the current data."),
+        # The survivorship text is stated in the chart subtitle and the daily log
+        # header rather than left to be inferred.
         # Not measured, and a string rather than a dict so it cannot be mistaken
-        # for midcap150's eight results.
+        # for midcap150's six results.
         validation_status=("not measured on this universe. The seed-robustness "
                            "and sub-period validations on record were run on "
                            "midcap150, not on these {n} names, and are not "
@@ -1982,10 +1972,9 @@ def _pit_constituents(raw_dir, index_name):
 
 def first_membership_date(u):
     """The first effective date in u's membership file, as a Timestamp."""
-    import sys as _sys
     _res = ROOT / "results"
-    if str(_res) not in _sys.path:
-        _sys.path.insert(0, str(_res))
+    if str(_res) not in sys.path:
+        sys.path.insert(0, str(_res))
     import market_data
     return market_data._read_raw(u.membership_file)["effective_date"].min()
 
@@ -2016,12 +2005,10 @@ def pit_variant(u):
                   that row (owner's decision)
       metrics     the same directory; every pit artefact carries the _pit suffix
     """
-    import dataclasses
-    import pandas as _pd
     if not has_pit(u):
         raise PitNotAvailable(pit_refusal(u))
     d0, d1 = u.date_range
-    start = max(_pd.Timestamp(d0), first_membership_date(u))
+    start = max(pandas.Timestamp(d0), first_membership_date(u))
     t = u._templates
     return dataclasses.replace(
         u, raw_data_dir=u.survivorship_data_dir,
@@ -2209,7 +2196,6 @@ def check_tags(tags, choices=None):
     choices = list(REGISTRY) if choices is None else list(choices)
     unknown = [t for t in tags if t not in choices]
     if unknown:
-        import sys
         print(unknown_universe_message(unknown, choices), file=sys.stderr)
         raise SystemExit(2)
     return list(tags)

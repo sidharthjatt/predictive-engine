@@ -14,14 +14,15 @@ The model fit, monthly scoring and the score-cache keys are in model.py.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+import math
+from pathlib import Path
 import re
 import sys
-from dataclasses import dataclass, field
-from pathlib import Path
 
 import numpy as np
-import pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
+import pandas as pd
 
 import settings
 from settings import PROJECT_ROOT, list_dir
@@ -177,7 +178,6 @@ def group_mean_std(values, groups):
     and sd depend only on its own values (not their order or any other group, so
     not on later dates) and are the same on every platform.
     """
-    import math
     v = np.asarray(values, dtype="float64")
     gcode, _ = pd.factorize(np.asarray(groups), sort=True)
     order = np.argsort(gcode, kind="stable")
@@ -427,20 +427,16 @@ def _load_calendar():
         raise FileNotFoundError(
             f"{TRADING_CALENDAR} missing.\n"
             "\n"
-            "  WHAT TO DO: restore it from git. It is TRACKED, frozen source data --\n"
+            "  Restore it from git; it is tracked source data:\n"
             "    git checkout -- data/nse_trading_calendar.csv\n"
             "\n"
-            "  DO NOT TRY TO REBUILD IT. There is nothing left to rebuild it from.\n"
-            "  It was computed once, from raw price files that are not in this\n"
-            "  repository. No script in the tree generates it, and none could:\n"
-            "  the inputs it would need are not available. Restoring it from\n"
-            "  git is the only remedy.\n"
+            "  No script in this repository generates it, and its inputs are not\n"
+            "  in the repository, so restoring it from git is the only remedy.\n"
             "\n"
-            "  IF YOU NEED SESSIONS PAST 2026-06-08, that is a different problem and\n"
-            "  this message is not the answer to it. Extending the file is an\n"
-            "  APPEND-ONLY operation and NO TOOL IN THIS REPOSITORY PERFORMS IT --\n"
-            "  the source for new sessions has not been decided. Do not hand-edit\n"
-            "  the file: a wrong tail silently changes every backtest window.\n"
+            "  Sessions past 2026-06-08 are a separate problem: extending the file\n"
+            "  means appending sessions from a source that has not been chosen, and\n"
+            "  no tool here does it. Do not hand-edit the file: a wrong tail changes\n"
+            "  every backtest window.\n"
             "\n"
             "  The panel cannot be built without the calendar, because a panel that\n"
             "  silently keeps market-holiday rows is what this filter exists to\n"
@@ -487,7 +483,7 @@ def _check_calendar(cal, panel, tag=""):
         worst = max(dense, key=lambda d: per_date.get(d, 0) / era.get(d.year, gmed))
         raise AssertionError(
             f"trading calendar would remove {len(dense)} date(s) from the {tag} "
-            f"panel that are AT FULL DENSITY FOR THEIR OWN YEAR, e.g. "
+            f"panel that are at full density for their own year, e.g. "
             f"{[str(d.date()) for d in dense[:5]]}. Worst is {worst.date()} at "
             f"{per_date.get(worst, 0):.0f} symbols against a {worst.year} median "
             f"of {era.get(worst.year, gmed):.0f}. The calendar is wrong or this "
@@ -779,7 +775,7 @@ class ValidationResult:
 
     def __str__(self) -> str:
         lines = ["=" * 74,
-                 "MEMBERSHIP FILE VALIDATION",
+                 "Membership file validation",
                  "=" * 74]
         for k, v in self.stats.items():
             lines.append(f"  {k:<44}{v}")
@@ -1122,23 +1118,22 @@ def apply_to_panel(panel: pd.DataFrame, membership: Membership | None,
                    date_col="date", symbol_col="symbol") -> pd.DataFrame:
     """Restrict a long-format panel to point-in-time membership.
 
-    In "static" mode this returns the panel unchanged, so the call can sit
-    permanently in the pipeline. In "pit" mode it drops every (date, symbol) row
-    where the symbol was not in the index on that date.
+    In "static" mode the panel is returned unchanged, so the call can sit in the
+    pipeline for every run. In "pit" mode every (date, symbol) row where the symbol
+    was not in the index on that date is dropped.
 
-    ROWS BEFORE THE FIRST EFFECTIVE DATE ARE KEPT FOR THE FIRST LIST'S SYMBOLS.
-    No list is in force there, and the model needs history to train on before the
-    first pit rebalance; keeping every symbol would choose rows by later
-    membership (member_mask). They are never traded: a pit universe's backtest
+    Rows before the first effective date are kept for the first list's symbols: no
+    list is in force there, and the model needs history to train on before the
+    first pit rebalance. Keeping every symbol would choose rows by later membership
+    (member_mask). These rows are never traded, because a pit universe's backtest
     window starts at the first session on or after the first effective date
     (settings.pit_variant).
 
-    PRICES ARE NOT DROPPED FROM THE EXECUTION PATH BY THIS FUNCTION. Apply it to
-    the SCORE panel -- the set of names that may be ranked and bought. A name being
-    sold after exclusion still needs its price on the sale date, and this project
-    has already been bitten once by filtering prices for a non-price reason: the
-    dropna(subset=FEATS_V2) that fed ffill and manufactured returns of up to
-    +24,773%. Keep price and eligibility separate.
+    Apply this to the score panel, the set of names that may be ranked and bought,
+    not to prices: a name sold after it leaves the index still needs its price on
+    the sale date. Filtering prices for a non-price reason (for example dropping
+    rows with missing features before a forward fill) manufactures returns, so
+    price and eligibility are kept separate.
     """
     if not is_pit() or membership is None:
         return panel
@@ -1152,16 +1147,15 @@ def member_mask(panel, membership, date_col="date", symbol_col="symbol"):
 
     The rule apply_to_panel applies, as a mask: True for every row in static mode
     or with no membership; in pit mode True where the symbol is in the list in
-    force on the row's date, and, before the first effective date, where the
-    symbol is in the FIRST list. build_panel uses it for the market return, the
-    z-score peer group and the scorable flag.
+    force on the row's date and, before the first effective date, where the symbol
+    is in the first list. build_panel uses it for the market return, the z-score
+    peer group and the scorable flag.
 
-    BEFORE THE FIRST DATE, THE FIRST LIST, SINCE 2026-10-22. No list is in force
-    there. Until then every row before it was kept, and those symbols are in the
-    pit folder only because they are members on some later date, so the training
-    set and the cross-sections before the first date were chosen by later
-    membership. A pit run never decides before the first effective date, so the
-    first list is known whenever a decision uses a row from before it.
+    Before the first effective date no list is in force, so the first list stands
+    in. Keeping every row there would let later membership choose the training
+    set and the early cross-sections. A pit run never decides before the first
+    effective date, so the first list is known whenever a decision uses an earlier
+    row.
     """
     if not is_pit() or membership is None or panel.empty:
         return np.ones(len(panel), dtype=bool)
@@ -1334,7 +1328,6 @@ def median_volume(data_dir, cal, lo=None, hi=None, win=20):
     licence a large fill. The `win` sessions before `lo` are read so the first
     dates have a full window; the result is then cut to `lo` onwards.
     """
-    import pandas as pd
     out = {}
     for f in list_dir(data_dir, "*.csv"):
         d = read_price_csv(f)

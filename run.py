@@ -14,23 +14,33 @@ Arm steps (backtest_runs.run_arm) take one Universe and one Arm; pipeline steps
 (backtest_runs.PIPELINE_ORDER) take a Universe or none. A new universe is one row
 in settings.py. Output: results*/metrics/ per universe, runs/ per run.
 """
-# ---------------------------------------------------------------------------
-# Determinism pin, set before any numeric library is imported.
-# OpenMP/BLAS runtimes read their thread count when they initialise at import, so
-# this must run before pandas or lightgbm are imported.
-# ---------------------------------------------------------------------------
-import os as _os
-for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
-           "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS"):
-    _os.environ[_v] = "1"
-_os.environ["PYTHONHASHSEED"] = "0"
 
 import argparse
-import re
-import sys
+import ast
+from contextlib import contextmanager
+import datetime
+import fcntl
+import importlib
+import os
 from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+import traceback
 
-import python_floor  # before any third-party import
+# Determinism pin. OpenMP/BLAS runtimes read their thread count when they
+# initialise at import, so this runs before any third-party import below.
+for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+           "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ[_v] = "1"
+os.environ["PYTHONHASHSEED"] = "0"
+
+# The Python version and drive checks also run before any third-party import, so
+# a wrong interpreter fails here with a clear message rather than inside pandas.
+import python_floor
+
 python_floor.require("run.py")
 
 ROOT = Path(__file__).resolve().parent
@@ -39,9 +49,22 @@ for _p in (str(ROOT), str(ROOT / "results"), str(ROOT / "nautilus")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import settings                                        # noqa: E402
-from settings import REGISTRY             # noqa: E402
-from portfolio import ARMS, ALL_ARMS, SHIPPING as SHIPPING_ARMS            # noqa: E402
+import pandas
+
+import backtest_runs
+import costs
+import market_data
+from market_data import read_table
+import model
+import portfolio
+from portfolio import ALL_ARMS, ARMS, SHIPPING
+import reports
+import settings
+from settings import (
+    REGISTRY, cadence, capital_axis, check_tags, dd_axis, fixed_axis, has_pit,
+    impact_axis, pcap_axis, pit_refusal, start_axis, survivorship_axis, tax, use_pit,
+)
+
 
 # ---------------------------------------------------------------------------
 # Save and restore module globals
@@ -51,7 +74,6 @@ from portfolio import ARMS, ALL_ARMS, SHIPPING as SHIPPING_ARMS            # noq
 # would be seen by every later step. `with pinned(): step()` restores the watched
 # globals afterwards. State that is not a module global (matplotlib figures,
 # pandas options) is not covered.
-from contextlib import contextmanager                 # noqa: E402
 
 # Module name -> the globals a caller is known to reassign. Names absent from the
 # module are skipped.
@@ -134,7 +156,6 @@ def _declared_arity(scr, resolver):
     `resolver` is backtest_runs.step_source, returning (file, function name).
     Returns None when the file has no module-level function of that name.
     """
-    import ast
     src, fn = resolver(scr)
     src = Path(src)
     tree = ast.parse(src.read_text(), filename=str(src))
@@ -206,9 +227,7 @@ def resolve_universes(name):
     """
     if name in ("all", None):
         # Universes pit leaves out are printed by main() and kept in PIT_LEFT_OUT.
-        from settings import survivorship_axis as _sva
-        from settings import has_pit
-        if not _sva.is_default():
+        if not survivorship_axis.is_default():
             return [u for u in REGISTRY.values() if has_pit(u)]
         return list(REGISTRY.values())
     want = [t.strip() for t in str(name).split(",") if t.strip()]
@@ -216,7 +235,6 @@ def resolve_universes(name):
         raise SystemExit("--universe was empty; give a tag, a comma-separated list, "
                          f"or 'all'. known: {', '.join(REGISTRY)}")
     # Names every unknown tag and exits with status 2.
-    from settings import check_tags
     check_tags(want)
     sel = set(want)
     return [u for t, u in REGISTRY.items() if t in sel]
@@ -251,7 +269,6 @@ def pipeline_steps(unis):
     each step is (label, script, tag or None), where tag is the universe main(u)
     is given. Whole-run steps are always included.
     """
-    import backtest_runs
     # Rebuilt on every call: the inputs depend on the axes and registry rows main()
     # has set.
     backtest_runs.REQUIRED_INPUTS = backtest_runs._required_inputs()
@@ -293,10 +310,6 @@ def preflight(args, plan):
     An unknown name would select an empty set and report success over a smaller
     pipeline. Raises SystemExit naming every offender.
     """
-    import portfolio as _arms
-    from settings import cadence as _cad
-    import costs
-    import settings
 
     bad = []
 
@@ -309,12 +322,11 @@ def preflight(args, plan):
     if unknown_a:
         bad.append(f"arm(s) {sorted(unknown_a)} -- registry defines {sorted(ALL_ARMS)}")
     # A sealed stop arm is refused here, before any step runs.
-    import portfolio as _ar
     for a in plan["arms"]:
-        if a.name in _ar.STOP_ARMS:
+        if a.name in portfolio.STOP_ARMS:
             try:
                 a.kwargs
-            except _ar.StopSealed as e:
+            except portfolio.StopSealed as e:
                 bad.append(f"arm {a.name}: {e}")
 
     if args.rebal is not None:
@@ -352,7 +364,6 @@ _UNIVERSE_ARTEFACT = re.compile(
 
 def _universe_artefacts_in_shared_metrics():
     """Filenames in results/metrics that belong to a universe; should be empty."""
-    import settings
     d = Path(settings.METRICS_DIR)
     if not d.is_dir():
         return []
@@ -378,8 +389,7 @@ def build_plan(args):
         plan["pipeline"], plan["_run_all"], plan["dropped"] = pipeline_steps(_pipe_unis)
         # Pit runs skip the Nautilus port: it has no membership rule and no index
         # exit, and pit cells are outside nt_verify. The plan names the skipped steps.
-        from settings import survivorship_axis as _sva
-        if not _sva.is_default():
+        if not survivorship_axis.is_default():
             plan["pit_not_run"] = [e for e in plan["pipeline"] if e[1] in PIT_NOT_RUN]
             plan["pipeline"] = [e for e in plan["pipeline"] if e[1] not in PIT_NOT_RUN]
     if args.steps in ("arms", "all"):
@@ -399,45 +409,36 @@ def print_plan(plan, args, show_paths=False):
         print(f"  rebalance cadence: {args.rebal} (default 20)")
     else:
         print(f"  rebalance cadence: 20 (default, unchanged)")
-    import portfolio as _bsf
-    import settings
     print(f"  buy_shortfall: {settings.shortfall_axis.selected()}"
           + (" (default)" if settings.shortfall_axis.is_default() else f" (default {settings.shortfall_axis.DEFAULT})")
           + " -- a buy cash cannot fully pay for is "
           + (f"cut to the largest whole quantity that fits, if at least "
-             f"{_bsf.MIN_FILL_PCT}% of it" if settings.shortfall_axis.selected() == "trim"
+             f"{portfolio.MIN_FILL_PCT}% of it" if settings.shortfall_axis.selected() == "trim"
              else "refused whole"))
 
-    from settings import survivorship_axis as _sva
-    if not _sva.is_default():
-        print(f"  survivorship: {_sva.selected()} (point-in-time membership, "
+    if not survivorship_axis.is_default():
+        print(f"  survivorship: {survivorship_axis.selected()} (point-in-time membership, "
               f"with-survivorship prices; static is the default)")
     for u in unis:
         if getattr(u, "bias_note", None):
             print(f"  BIAS ({u.tag}): {u.bias_note}")
-    from settings import capital_axis as _capa
-    if not _capa.is_default():
-        print(f"  starting capital: Rs {_capa.selected():,} (default Rs {_capa.DEFAULT:,})")
-    from settings import impact_axis as _impa
-    if not _impa.is_default():
-        print(f"  market impact: k {_impa.selected():g} x sqrt(order / prior-20-session "
+    if not capital_axis.is_default():
+        print(f"  starting capital: Rs {capital_axis.selected():,} (default Rs {capital_axis.DEFAULT:,})")
+    if not impact_axis.is_default():
+        print(f"  market impact: k {impact_axis.selected():g} x sqrt(order / prior-20-session "
               f"median volume), on buys and sells (default 0, off)")
-    from settings import pcap_axis as _pca
-    if not _pca.is_default():
-        print(f"  participation cap: {_pca.selected():g} of prior-20-session median volume "
-              f"(the profile's own is {_pca._profile_cap():g})")
-    from settings import start_axis as _sta
-    if not _sta.is_default():
-        print(f"  backtest start: {_sta.selected().date()} (default "
-              f"{_sta.DEFAULT.date()}); scoring from {_sta.score_floor().date()}")
-    from settings import fixed_axis as _fxa
-    if not _fxa.is_default():
+    if not pcap_axis.is_default():
+        print(f"  participation cap: {pcap_axis.selected():g} of prior-20-session median volume "
+              f"(the profile's own is {pcap_axis._profile_cap():g})")
+    if not start_axis.is_default():
+        print(f"  backtest start: {start_axis.selected().date()} (default "
+              f"{start_axis.DEFAULT.date()}); scoring from {start_axis.score_floor().date()}")
+    if not fixed_axis.is_default():
         print(f"  fixed capital: positions sized from min(base, equity), base Rs "
-              f"{_capa.selected():,}; profit above the base is not reinvested (default "
+              f"{capital_axis.selected():,}; profit above the base is not reinvested (default "
               f"off, compounded)")
-    from settings import dd_axis as _dda
-    if not _dda.is_default():
-        print(f"  {_dda.label()} -- EXPLORATORY, not validated; off is the default")
+    if not dd_axis.is_default():
+        print(f"  {dd_axis.label()} -- EXPLORATORY, not validated; off is the default")
         print(f"  {_dd_port_note(args)}")
     if plan["pipeline"]:
         print(f"\n  PIPELINE STEPS ({len(plan['pipeline'])}), in backtest_runs.PIPELINE_ORDER order:")
@@ -468,7 +469,7 @@ def print_plan(plan, args, show_paths=False):
 
     if plan.get("dropped"):
         print(f"\n  NOT RUN ({len(plan['dropped'])}) -- every universe this step serves "
-              f"has been removed from the registry:")
+              f"is missing from the registry:")
         for label, scr, serves in plan["dropped"]:
             print(f"    {label:<9} {scr:<28} names [{','.join(serves)}], which the registry does not define")
 
@@ -554,11 +555,8 @@ def _dd_floor_arg(s):
 
 def _start_arg(s):
     """--start value: a date, YYYY-MM-DD, before the backtest end."""
-    import pandas as _pd
-    import model
-    import settings
     try:
-        t = _pd.Timestamp(s)
+        t = pandas.Timestamp(s)
     except ValueError:
         raise argparse.ArgumentTypeError(f"{s!r} is not a date (YYYY-MM-DD)")
     if t >= settings.BT_END_DATE:
@@ -569,14 +567,13 @@ def _start_arg(s):
 
 def _capital_arg(s):
     """--capital value: whole rupees, at least Rs 1,00,000."""
-    from settings import capital_axis as _ca
     try:
         x = int(s)
     except ValueError:
         raise argparse.ArgumentTypeError(f"{s!r} is not a whole number of rupees")
-    if x < _ca.MINIMUM:
+    if x < capital_axis.MINIMUM:
         raise argparse.ArgumentTypeError(f"{x:,} -- the starting capital must be at least "
-                                         f"Rs {_ca.MINIMUM:,}")
+                                         f"Rs {capital_axis.MINIMUM:,}")
     return x
 
 
@@ -607,36 +604,33 @@ def _dd_setup(ap, args):
 
     Called before the plan is built, so --list and --dry-run show the dd paths and
     refuse what a real run would refuse."""
-    from settings import dd_axis as _dda
     if args.dd is None:
         if args.dd_m is not None or args.dd_floor is not None:
             ap.error("--dd-m and --dd-floor need --dd")
-        _dda.set_selection(None)
+        dd_axis.set_selection(None)
         return
     stop = [a.name for a in resolve_arms(args.arm) if a.stop is not None]
     if stop:
         ap.error(f"--dd cannot run on the stop arm(s) {', '.join(stop)}: they carry their "
                  f"own drawdown stop, and the two rules would act on one book. Choose "
                  f"from {', '.join(ARMS)}.")
-    sel = _dda.make(args.dd, args.dd_m, args.dd_floor)
-    w = _dda.peak_warning(sel)
+    sel = dd_axis.make(args.dd, args.dd_m, args.dd_floor)
+    w = dd_axis.peak_warning(sel)
     if w:
         print(w)
-    _dda.set_selection(sel)
+    dd_axis.set_selection(sel)
 
 
 def _dd_port_note(args):
     """The sentence saying a dd cell is outside port verification, or None."""
-    from settings import dd_axis as _dda
-    from settings import survivorship_axis as _sva
-    if _dda.is_default():
+    if dd_axis.is_default():
         return None
     why = []
     if args.tax == "on":
         why.append("tax on (the port has no tax ledger)")
     if args.profile == "tradeable":
         why.append("profile tradeable (the port has no participation cap)")
-    if not _sva.is_default():
+    if not survivorship_axis.is_default():
         why.append("survivorship pit (the port has no membership rule)")
     if not why:
         return ("drawdown limit: static, research, tax off -- nt_verify --dd can check "
@@ -656,7 +650,6 @@ def run_report(argv):
     if not argv or argv[0] not in REPORTS:
         print(f"usage: run.py --report {{{','.join(REPORTS)}}} [ARGS]")
         return 2
-    import reports
     name, rest = argv[0], list(argv[1:])
     sys.argv = [f"run.py --report {name}"] + rest
     if name == "cell_reports":
@@ -740,34 +733,24 @@ def main(argv=None):
     if args.report is not None:
         ap.error("--report must be the first argument: run.py --report NAME [ARGS]")
     _dd_setup(ap, args)
-    from settings import fixed_axis as _fxa
     if args.fixed_capital:
-        _why = _fxa.refusal(dd=args.dd is not None,
+        _why = fixed_axis.refusal(dd=args.dd is not None,
                             stop_arms=[a.name for a in resolve_arms(args.arm)
                                        if a.stop is not None])
         if _why:
             ap.error(_why)
-    _fxa.set_selection(bool(args.fixed_capital))
-    import portfolio as _bsf
-    import settings
+    fixed_axis.set_selection(bool(args.fixed_capital))
     settings.shortfall_axis.set_selection(args.buy_shortfall)
 
     # Every axis is recorded before the plan is built, so --list and --dry-run
     # compose paths from the same selection a real run writes under.
-    from settings import cadence as _cad
-    import costs
-    import settings
-    from settings import tax as _tax
-    _cad.set_selection(args.rebal)
+    cadence.set_selection(args.rebal)
     settings.profile_axis.set_selection(args.profile)
-    _tax.set_selection(args.tax == "on")
-    from settings import capital_axis as _capa
-    _capa.set_selection(args.capital)
-    from settings import impact_axis as _impa
-    from settings import pcap_axis as _pca
-    _impa.set_selection(args.impact)
-    _pca.set_selection(args.cap)
-    for _axis in (_impa, _pca):
+    tax.set_selection(args.tax == "on")
+    capital_axis.set_selection(args.capital)
+    impact_axis.set_selection(args.impact)
+    pcap_axis.set_selection(args.cap)
+    for _axis in (impact_axis, pcap_axis):
         try:
             _axis.check_profile()
         except ValueError as e:
@@ -775,18 +758,15 @@ def main(argv=None):
     # A non-default capital needs a cost model that sees size: under research every
     # capital gives the same return, and under tradeable the run must state the
     # impact coefficient, 0 included.
-    _why = _capa.refusal(settings.profile_axis.selected(), args.impact is not None)
+    _why = capital_axis.refusal(settings.profile_axis.selected(), args.impact is not None)
     if _why:
         ap.error(_why)
 
     # Before use_pit: a pit row takes its start from the static row's window.
-    from settings import start_axis as _sta
-    _sta.set_selection(args.start)
+    start_axis.set_selection(args.start)
 
-    from settings import survivorship_axis as _sva
-    _sva.set_selection(args.survivorship)
-    if not _sva.is_default():
-        from settings import use_pit, has_pit, pit_refusal
+    survivorship_axis.set_selection(args.survivorship)
+    if not survivorship_axis.is_default():
         if args.universe in ("all", None):
             PIT_LEFT_OUT[:] = [(u.tag, pit_refusal(u)) for u in REGISTRY.values()
                                if not has_pit(u)]
@@ -847,7 +827,6 @@ def collect_run_folder(plan, args, t_start, dest, thin=None):
     Copies rather than hard links, because steps rewrite the canonical artefacts in
     place. Called only on success.
     """
-    import shutil
     uni = [u.tag for u in plan["universes"]]
     arm = [a.name for a in plan["arms"]]
     reb = args.rebal if args.rebal is not None else settings.DEFAULT_REBAL
@@ -874,12 +853,9 @@ def collect_run_folder(plan, args, t_start, dest, thin=None):
                 copied += 1
             except OSError as e:
                 failed.append(f"{f.relative_to(ROOT)}: {e}")
-    from settings import tax as _tax
-    import time as _time
     # Holdings whose price file ends before the window (reports.run_lines), for
     # run.log and RUN.txt. Usually none.
-    import reports as tradability
-    stuck = tradability.run_lines(plan["universes"], plan["arms"])
+    stuck = reports.run_lines(plan["universes"], plan["arms"])
     for line in stuck:
         print(line)
     # Whether the universe can absorb these orders (costs.capacity_lines), for
@@ -892,12 +868,12 @@ def collect_run_folder(plan, args, t_start, dest, thin=None):
     # read_run_record().
     (dest / "RUN.txt").write_text(
         f"started   : {t_start:.3f}\n"
-        f"finished  : {_time.time():.3f}\n"
+        f"finished  : {time.time():.3f}\n"
         f"universes : {', '.join(uni)}\n"
         f"arms      : {', '.join(arm)}\n"
         f"cadence   : {reb}\n"
         f"profile   : {settings.profile_axis.selected()}\n"
-        f"tax       : {'on' if _tax.selected() else 'off'}\n"
+        f"tax       : {'on' if tax.selected() else 'off'}\n"
         + _survivorship_section(plan) + _bias_section(plan) + _dd_section() + _capital_section()
         + _impact_pcap_section() + _fixed_section() + _start_section()
         + _buy_shortfall_section()
@@ -920,14 +896,11 @@ def _capacity_lines(plan, t_start):
 
     An arm whose COSTS file this run did not write gets a "not measured" line. A
     failure to measure is reported as a line, not raised: the results are complete."""
-    import costs
-    import backtest_runs as _as
-    from market_data import read_table
     out, cache = [], {}
     for u, a in plan["arm_runs"]:
         name = f"{u.tag} {a.name}"
         try:
-            tag = _as.artefact_tag(u, a)
+            tag = backtest_runs.artefact_tag(u, a)
             cf = Path(u.metrics_dir) / f"COSTS_{tag}.csv"
             if not cf.exists() or cf.stat().st_mtime < t_start:
                 out.append(f"capacity  : {name}: not measured (this run wrote no {cf.name})")
@@ -950,10 +923,9 @@ def _bias_section(plan):
 def _survivorship_section(plan):
     """RUN.txt's survivorship lines: none in a static run; in a pit run the mode,
     the universes left out and each universe's pit record."""
-    from settings import survivorship_axis as _sva
-    if _sva.is_default():
+    if survivorship_axis.is_default():
         return ""
-    out = [f"survivorship : {_sva.selected()}"]
+    out = [f"survivorship : {survivorship_axis.selected()}"]
     out += [f"left out  : {t} -- {why}" for t, why in PIT_LEFT_OUT]
     for u in plan["universes"]:
         out.append(f"--- {u.tag} point-in-time record ---")
@@ -963,45 +935,37 @@ def _survivorship_section(plan):
 
 def _dd_section():
     """RUN.txt's drawdown-limit line, none when off. read_run_record parses it."""
-    from settings import dd_axis as _dda
-    if _dda.is_default():
+    if dd_axis.is_default():
         return ""
-    s = _dda.selected()
+    s = dd_axis.selected()
     return (f"dd        : limit_pct={s.limit * 100:g} m={s.m:.10g} "
             f"floor_pct={s.floor * 100:g}\n")
 
 
 def _capital_section():
     """RUN.txt's capital line, none at the default."""
-    from settings import capital_axis as _capa
-    return "" if _capa.is_default() else f"capital   : {_capa.selected()}\n"
+    return "" if capital_axis.is_default() else f"capital   : {capital_axis.selected()}\n"
 
 
 def _impact_pcap_section():
     """RUN.txt's impact and cap lines, none at the defaults."""
-    from settings import impact_axis as _impa
-    from settings import pcap_axis as _pca
-    return (("" if _impa.is_default() else f"impact    : {_impa.selected():g}\n")
-            + ("" if _pca.is_default() else f"pcap      : {_pca.selected():g}\n"))
+    return (("" if impact_axis.is_default() else f"impact    : {impact_axis.selected():g}\n")
+            + ("" if pcap_axis.is_default() else f"pcap      : {pcap_axis.selected():g}\n"))
 
 
 def _fixed_section():
     """RUN.txt's fixed-capital line, none when off."""
-    from settings import fixed_axis as _fxa
-    return "" if _fxa.is_default() else "fixed     : on\n"
+    return "" if fixed_axis.is_default() else "fixed     : on\n"
 
 
 def _start_section():
     """RUN.txt's backtest-start line, none at the default."""
-    from settings import start_axis as _sta
-    return "" if _sta.is_default() else f"start     : {_sta.selected().date()}\n"
+    return "" if start_axis.is_default() else f"start     : {start_axis.selected().date()}\n"
 
 
 def _buy_shortfall_section():
     """RUN.txt's buy-shortfall line, written for every run. A RUN.txt without it
     is read as a run that refused every short buy."""
-    import portfolio as _bsf
-    import settings
     return f"buy_shortfall : {settings.shortfall_axis.selected()}\n"
 
 
@@ -1044,7 +1008,6 @@ def read_run_record(folder):
     seconds). Without started/finished lines, started comes from the folder name's
     timestamp and finished from run.log's mtime.
     """
-    import datetime
     folder = Path(folder)
     txt = folder / "RUN.txt"
     if not txt.is_file():
@@ -1091,8 +1054,7 @@ def _parse_dd(v):
     if not v:
         return None
     kv = dict(x.split("=", 1) for x in v.split())
-    from settings import dd_axis as _dda
-    return _dda.make(float(kv["limit_pct"]), float(kv["m"]), float(kv["floor_pct"]))
+    return dd_axis.make(float(kv["limit_pct"]), float(kv["m"]), float(kv["floor_pct"]))
 
 
 def runs_finished_since(since):
@@ -1120,8 +1082,6 @@ def take_run_lock(dest):
     holds the active run's details for the message; a leftover file blocks nothing.
     Returns the open file handle, which must stay open.
     """
-    import fcntl
-    import time as _time
     fh = open(RUN_LOCK, "a+")
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1138,8 +1098,8 @@ def take_run_lock(dest):
     fh.seek(0)
     fh.truncate()
     fh.write(f"run folder : runs/{dest.name}\n"
-             f"pid        : {_os.getpid()}\n"
-             f"started    : {_time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+             f"pid        : {os.getpid()}\n"
+             f"started    : {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
              f"command    : {' '.join(sys.argv)}\n")
     fh.flush()
     return fh
@@ -1156,8 +1116,6 @@ def execute(plan, args):
       3. A failure returns 1 and prints one line naming the step, its script and
          its universe, after the traceback.
     """
-    import sys as _sys
-    import traceback
     state = {"step": "before the first step", "pending": [], "t_start": None}
     dest = run_folder(plan, args)
     (ROOT / "runs").mkdir(exist_ok=True)
@@ -1165,8 +1123,8 @@ def execute(plan, args):
     lock = take_run_lock(dest)  # noqa: F841
     log_tmp = ROOT / "runs" / f".{dest.name}.log.inprogress"
     fh = open(log_tmp, "w")
-    out, err = _sys.stdout, _sys.stderr
-    _sys.stdout, _sys.stderr = _Tee(out, fh), _Tee(err, fh)
+    out, err = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = _Tee(out, fh), _Tee(err, fh)
     try:
         try:
             _execute(plan, args, state)
@@ -1192,7 +1150,7 @@ def execute(plan, args):
             return 1
         collect_run_folder(plan, args, state["t_start"], dest, state.get("thin"))
     finally:
-        _sys.stdout, _sys.stderr = out, err
+        sys.stdout, sys.stderr = out, err
         if not fh.closed:
             fh.close()
     log_tmp.rename(dest / "run.log")
@@ -1234,17 +1192,15 @@ def refresh_dashboard(log_path=None):
     one line on success, or the reason and the last DASHBOARD_ERROR_LINES lines of
     the failing step's output.
     """
-    import subprocess
-    import time as _time
     d = ROOT / "dashboard"
     tmp_json, tmp_html = d / ".dashboard_data.json.tmp", d / ".dashboard.html.tmp"
-    t0 = _time.time()
+    t0 = time.time()
     detail = []
     try:
         for cmd in ([sys.executable, str(ROOT / "dashboard.py"), "export", "--out", str(tmp_json)],
                     [sys.executable, str(ROOT / "dashboard.py"), "build",
                      "--data", str(tmp_json), "--out", str(tmp_html)]):
-            left = DASHBOARD_TIMEOUT_S - (_time.time() - t0)
+            left = DASHBOARD_TIMEOUT_S - (time.time() - t0)
             if left <= 0:
                 raise subprocess.TimeoutExpired(cmd, DASHBOARD_TIMEOUT_S)
             p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=left)
@@ -1254,8 +1210,8 @@ def refresh_dashboard(log_path=None):
                                    f"{_last_line(p.stderr or p.stdout)}")
             if cmd[2] == "export":
                 export_out = p.stdout
-        _os.replace(tmp_html, d / "dashboard.html")
-        _os.replace(tmp_json, d / "dashboard_data.json")
+        os.replace(tmp_html, d / "dashboard.html")
+        os.replace(tmp_json, d / "dashboard_data.json")
         # The export's read-only staleness check of dashboard/PUBLISHED_RUNS.txt.
         stale = [x for x in export_out.splitlines()
                  if x.startswith("WARNING: PUBLISHED_RUNS.txt needs updating")]
@@ -1276,7 +1232,7 @@ def refresh_dashboard(log_path=None):
         print(f"  {line}" + (f" Details in {log_path}." if log_path else ""), flush=True)
         _append_to_log(log_path, ["", line] + [f"    {x}" for x in detail])
         return
-    line = f"dashboard refreshed in {_time.time() - t0:.1f} s -> dashboard/dashboard.html"
+    line = f"dashboard refreshed in {time.time() - t0:.1f} s -> dashboard/dashboard.html"
     print(f"  {line}", flush=True)
     _append_to_log(log_path, ["", line] + stale)
     for x in stale:
@@ -1288,7 +1244,6 @@ def readme_table_check():
 
     Prints one warning line naming the tables that differ, nothing when they
     agree. Writes no file."""
-    import subprocess
     begin = "<!-- tax-on tables: written by run.py --report readme_tax_tables; do not edit by hand -->"
     end = "<!-- end of tax-on tables -->"
 
@@ -1307,7 +1262,7 @@ def readme_table_check():
         p = subprocess.run([sys.executable, str(ROOT / "run.py"), "--report", "readme_tax_tables",
                             "--print"],
                            cwd=ROOT, capture_output=True, text=True, timeout=DASHBOARD_TIMEOUT_S,
-                           env={**_os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                           env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         if p.returncode != 0:
             raise RuntimeError(f"exited {p.returncode}: {_last_line(p.stderr or p.stdout)}")
         s = (ROOT / "README.md").read_text()
@@ -1333,16 +1288,13 @@ def _pit_setup(plan):
     RUN.txt (_survivorship_section) and every params JSON (backtest_runs), so no
     pit figure travels without it.
     """
-    from settings import survivorship_axis as _sva
-    if _sva.is_default():
+    if survivorship_axis.is_default():
         return
-    import checks
+    import checks  # checks.py imports run.py at module level
     rc = checks.check_pit([u.tag for u in plan["universes"]])
     if rc != 0:
         raise SystemExit("pit inputs do not match data/RAW_DATA_SHA256_PIT.txt; "
                          "see the lines above")
-    import market_data
-    import market_data
     plan["pit_records"] = {}
     print("\n" + "!" * 90)
     print(" SURVIVORSHIP pit -- point-in-time membership, with-survivorship prices")
@@ -1365,8 +1317,6 @@ def _pit_setup(plan):
 
 def _execute(plan, args, state):
     """Run the plan in one process; `state` records the current step for execute()."""
-    import importlib
-    import time
 
     mod = plan.get("_run_all")
     if mod is None:
@@ -1374,26 +1324,18 @@ def _execute(plan, args, state):
 
     preflight(args, plan)
 
-    import settings
     # Record the selection, not just what is registered: multi-universe outputs
     # must show only the selected universes. Set once, before any step runs.
     settings.universe_axis.set_selection([u.tag for u in plan["universes"]])
     # run_v34 is reached through a pipeline step selected by universe, so it reads
     # the arm selection rather than taking it as an argument.
-    import portfolio as _arms
-    _arms.set_selection([a.name for a in plan["arms"]])
-    # Cadence, profile, tax and the other axes were recorded in main().
-    from settings import cadence as _cad  # noqa: F401
-    import costs
-    import settings
-    from settings import tax as _tax  # noqa: F401
+    portfolio.set_selection([a.name for a in plan["arms"]])
     # In a pit run, load each universe's membership and print its record first.
     _pit_setup(plan)
     # Announce a drawdown limit and the cells the port cannot check.
-    from settings import dd_axis as _dda
-    if not _dda.is_default():
+    if not dd_axis.is_default():
         print("\n" + "!" * 90)
-        print(f" DRAWDOWN LIMIT: {_dda.label()} -- EXPLORATORY: no result with this axis "
+        print(f" DRAWDOWN LIMIT: {dd_axis.label()} -- EXPLORATORY: no result with this axis "
               f"on has been validated")
         print(f" {_dd_port_note(args)}")
         print("!" * 90, flush=True)
@@ -1408,14 +1350,12 @@ def _execute(plan, args, state):
 
     # Steps run in process and some resolve paths relative to the working
     # directory, so work from ROOT whatever directory the shell is in.
-    _os.chdir(ROOT)
+    os.chdir(ROOT)
 
 
     # --fresh deletes the selected universes' panels and nothing else. Without it,
     # build_scores decides from each panel's content key whether it is current.
     if args.fresh:
-        import model
-        import settings
         for u in plan["universes"]:
             gone = [f for c in (u.score_cache, u.raw_cache)
                     for f in (c, model.cache_source_file(c)) if f.exists()]
@@ -1437,7 +1377,6 @@ def _execute(plan, args, state):
         state["pending"].append(d)
 
     # State once per run which universe construction produced the numbers below.
-    import market_data
     print(f"SURVIVORSHIP: {market_data.describe_state()}\n")
     # The bias label of every selected universe that has one, in the log and RUN.txt.
     for u in plan["universes"]:
@@ -1446,7 +1385,6 @@ def _execute(plan, args, state):
 
     # Calendar sessions the data lacks, reported only: sessions in the window where
     # fewer than half of the names spanning them have a row. Also written to RUN.txt.
-    import market_data
     state["thin"] = {u.tag: market_data.thin_sessions(u.prepare_data_dir())
                      for u in plan["universes"]}
     print(f"CALENDAR COVERAGE: sessions in the window where fewer than "
@@ -1477,7 +1415,6 @@ def _execute(plan, args, state):
             _step = mod["step_function"](scr)
             # Pit runs: this universe's membership; None otherwise and for whole-run
             # steps (make_daily_log sets it per universe itself).
-            import market_data
             market_data.MEMBERSHIP = market_data.membership_for(REGISTRY[tag]) if tag else None
             _step(REGISTRY[tag]) if tag else _step()
         print(f"    [{label} done in {(time.time()-t0)/60:.1f} min]")
@@ -1498,12 +1435,10 @@ def _execute(plan, args, state):
               + (f" rebal={args.rebal}" if args.rebal else ""))
         print("=" * 90, flush=True)
         t0 = time.time()
-        import backtest_runs as v34_common
         state["step"] = f"ARM {u.tag}/{a.name}"
         with pinned():
-            import market_data
             market_data.MEMBERSHIP = market_data.membership_for(u)
-            comp, out = v34_common.run_arm(u, a, rebal=args.rebal)
+            comp, out = backtest_runs.run_arm(u, a, rebal=args.rebal)
         (out / "RUN_IN_PROGRESS.txt").unlink(missing_ok=True)
         state["pending"] = [d for d in state["pending"] if d != out]
         print(comp.to_string(index=False))
@@ -1528,9 +1463,8 @@ def _execute(plan, args, state):
     # The cost summary of every arm, last, so the log ends with charges, slippage
     # and tax. Written and reconciled by the audit step; printed only if this run
     # wrote it.
-    import backtest_runs as _as
     for u, a in plan["arm_runs"]:
-        f = Path(u.metrics_dir) / f"COST_SUMMARY_{_as.artefact_tag(u, a)}.txt"
+        f = Path(u.metrics_dir) / f"COST_SUMMARY_{backtest_runs.artefact_tag(u, a)}.txt"
         if f.exists() and f.stat().st_mtime >= t_start:
             print()
             print(f.read_text(), end="", flush=True)

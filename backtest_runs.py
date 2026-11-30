@@ -13,52 +13,44 @@ Sections, in order:
 run.py is the entry point. Reports and charts are in reports.py, the dashboard in
 dashboard.py, the strategy itself in portfolio.py.
 """
-# ---------------------------------------------------------------------------
-# Determinism pin, set before any numeric library is imported.
-# ---------------------------------------------------------------------------
-# run.py sets the same values first; this copy covers an import of this file from
-# anywhere else. See run.py for the reasons.
-import os as _os
+
+from decimal import Decimal, localcontext
+import importlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+import warnings
+
+# Determinism pin, before any third-party import. run.py sets the same values
+# first; this copy covers an import of this file from anywhere else.
 for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
            "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS"):
-    _os.environ[_v] = "1"
-_os.environ["PYTHONHASHSEED"] = "0"
+    os.environ[_v] = "1"
+os.environ["PYTHONHASHSEED"] = "0"
 
-import sys
-from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
-import time
-import shutil
-import settings
-import model
-import json
-import warnings
-import numpy as np
-import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.ticker import PercentFormatter
-from settings import cadence
-from settings import dd_axis
-import portfolio as arm_reg
-from market_data import precompute
-from portfolio import backtest_exposure
-from portfolio import CASH_YIELD
+import numpy as np
+import pandas as pd
+
 import costs
+from costs import SLIPPAGE, calc_tc, fill_price
 import market_data
-from market_data import read_table
-from settings import capital_axis as _capital_axis
-from settings import impact_axis
-from settings import pcap_axis
-import subprocess
-from decimal import Decimal
-from decimal import localcontext
-from costs import calc_tc
-from costs import SLIPPAGE
-from costs import fill_price
-import os
-from settings import capital_axis
-from settings import REGISTRY
+from market_data import precompute, read_table
+import model
+import portfolio
+from portfolio import CASH_YIELD, EVENT_COLUMNS, backtest_exposure
+import settings
+from settings import (
+    REGISTRY, cadence, capital_axis, dd_axis, fixed_axis, impact_axis, list_dir,
+    pcap_axis, start_axis, survivorship_axis, tax,
+)
 
 
 # ======================================================================================
@@ -123,7 +115,6 @@ def step_source(step):
 
 def step_function(step):
     """The function that runs a step, imported on first use."""
-    import importlib
     path, fn = step_source(step)
     return getattr(importlib.import_module(path.stem), fn)
 
@@ -153,7 +144,6 @@ def row_span(row):
     if span is None:
         return ()
     if span == SPANS_REGISTRY:
-        from settings import REGISTRY
         return tuple(REGISTRY)
     unknown = [t for t in span if t not in _registry_tags()]
     if unknown:
@@ -168,7 +158,6 @@ def row_span(row):
 
 
 def _registry_tags():
-    from settings import REGISTRY
     return set(REGISTRY)
 
 
@@ -320,8 +309,6 @@ def _required_inputs():
     compulsory. There is no default, because inputs do not all carry the same
     axes and one rule applied to all of them asks for the wrong file.
     """
-    import settings
-    from settings import REGISTRY
     out = {"make_chart": [], "make_combined_universes": [],
            "nt_execute": [], "nt_export_scores": [], "tax_report": [],
            "bh_lots_after_tax": []}
@@ -398,9 +385,6 @@ def entry_applies(e, tag, usel, asel, label="", script=""):
     # A per-universe invocation reaching an entry without a u: qualifier is
     # refused: skipping it would fail later inside pandas, and assuming a universe
     # would demand another universe's files.
-    # Imported locally: the plan check imports this module and must not pull an
-    # axis module in at import time.
-    from settings import tax as _tax
 
     quals = [q.strip() for q in str(e[2]).split(",")] if len(e) >= 3 else []
     if tag is not None and not any(q.startswith("u:") for q in quals):
@@ -425,7 +409,7 @@ def entry_applies(e, tag, usel, asel, label="", script=""):
         if q.startswith("tax:"):
             # tax: is checked against the run, unlike u:, because no script serves
             # both a taxed and an untaxed invocation. No entry uses it.
-            ok = (_tax.selected() if q[4:] == "on" else not _tax.selected())
+            ok = (tax.selected() if q[4:] == "on" else not tax.selected())
         elif q.startswith("u:"):
             # tag is None for a whole-run step (STEP 12b, 15, 16, 17): it runs once
             # and reads every selected universe, so the run's selection is its
@@ -445,8 +429,7 @@ def check_inputs(label, script, tag):
     (see entry_applies() for the qualifier rules). The static ordering check does
     not read REQUIRED_INPUTS; it scans the step scripts and their STEP_HELPERS.
     """
-    import portfolio as _ar
-    _sel = set(_ar.selected_names())
+    _sel = set(portfolio.selected_names())
 
     def _present(f, axes):
         """Exactly the name this run's axes produce, or the run does not start.
@@ -461,12 +444,10 @@ def check_inputs(label, script, tag):
         want = f if not _sfx else f.with_name(f.stem + _sfx + f.suffix)
         if want.exists():
             return True
-        from settings import list_dir
         _found.append((f, want, [
             q.name for q in list_dir(want.parent, f.stem + "*" + f.suffix)][:6]))
         return False
 
-    import settings
     _usel = set(settings.universe_axis.selected_tags())
 
     def _wanted(e):
@@ -480,7 +461,7 @@ def check_inputs(label, script, tag):
     if not missing:
         return
     print("\n" + "!" * 90)
-    print(f"PIPELINE ORDERING ERROR -- cannot start {label}")
+    print(f"Pipeline ordering error: cannot start {label}")
     print("!" * 90)
     print(f"\n  {Path(script).name} needs {len(missing)} file(s) that do not exist:\n")
     _want = {c: (w, near) for c, w, near in _found}
@@ -535,7 +516,7 @@ REBAL, VOL_WIN = 20, 60
 TOP_N, BUFFER = settings.TOP_N, settings.BUFFER
 # The default capital, defined in settings.capital_axis. A run's capital is
 # capital_axis.selected(); this name is for callers that want the default.
-START_CAPITAL = _capital_axis.DEFAULT
+START_CAPITAL = capital_axis.DEFAULT
 
 
 # The paths this run composed, in write order, for the report line at the end of
@@ -557,21 +538,12 @@ def _c(path):
     check_pipeline_order reads that shape from the source to resolve this step's
     edges; a computed name hides the edge.
     """
-    import settings
-    from settings import tax as _tax
-    from settings import survivorship_axis as _sva
-    from settings import dd_axis as _dda
-    from settings import capital_axis as _capa
-    from settings import impact_axis as _impa
-    from settings import pcap_axis as _pca
-    from settings import fixed_axis as _fxa
-    from settings import start_axis as _sta
-    _all_default = (cadence.is_default() and settings.profile_axis.is_default() and _tax.is_default()
-                    and _sva.is_default() and _dda.is_default()
-            and _capa.is_default() and _impa.is_default() and _pca.is_default() and _fxa.is_default() and _sta.is_default() and settings.shortfall_axis.is_default())
+    _all_default = (cadence.is_default() and settings.profile_axis.is_default() and tax.is_default()
+                    and survivorship_axis.is_default() and dd_axis.is_default()
+            and capital_axis.is_default() and impact_axis.is_default() and pcap_axis.is_default() and fixed_axis.is_default() and start_axis.is_default() and settings.shortfall_axis.is_default())
     _sfx = ("" if _all_default
-            else (cadence.suffix() + settings.profile_axis.suffix() + _tax.suffix() + _sva.suffix()
-                  + _dda.suffix() + _capa.suffix() + _impa.suffix() + _pca.suffix() + _fxa.suffix() + _sta.suffix() + settings.shortfall_axis.suffix()))
+            else (cadence.suffix() + settings.profile_axis.suffix() + tax.suffix() + survivorship_axis.suffix()
+                  + dd_axis.suffix() + capital_axis.suffix() + impact_axis.suffix() + pcap_axis.suffix() + fixed_axis.suffix() + start_axis.suffix() + settings.shortfall_axis.suffix()))
     out = path if not _sfx else path.with_name(path.stem + _sfx + path.suffix)
     # Recorded here so the closing report lists the names this run wrote. Every
     # caller is <writer>(_c(...)), and a write that raises stops the step before
@@ -631,10 +603,7 @@ def backtest_v1_v2(u):
     # as arguments; backtest_exposure takes them as parameters (portfolio.py gives
     # the reason). The cap is None under profile="research", so `q` is untouched.
     _reb = cadence.selected()
-    from settings import tax as _tax_axis
-    _taxon = _tax_axis.selected()
-    import costs
-    import settings
+    _taxon = tax.selected()
     _capkw = costs.cap_kwargs(u)
     base_eq, tcb, nb, base_expo = backtest_exposure(px, op, sc, bd, pc, mom20, mode="none", drawdown_stop=None,
                                                     audit=base_audit, rebal=_reb,
@@ -642,7 +611,7 @@ def backtest_v1_v2(u):
     fin_eq, tcf, nf, expo = backtest_exposure(px, op, sc, bd, pc, mom20, mode="breadth", drawdown_stop=None,
                                               rebal=_reb, tax_enabled=_taxon,
                                               **_capkw)
-    bh = _capital_axis.selected() * (1 + market_data.buyhold_prices(px, bd[0], market_data.MEMBERSHIP)
+    bh = capital_axis.selected() * (1 + market_data.buyhold_prices(px, bd[0], market_data.MEMBERSHIP)
                           .pct_change().loc[bd].mean(axis=1).fillna(0)).cumprod()
 
     mbase = metrics(base_eq, "Inverse-vol, 100% invested (v1 final)", tcb, nb)
@@ -682,7 +651,7 @@ def backtest_v1_v2(u):
     # Written only when v1 is selected, and the print sits inside the condition,
     # so the log never names a file the run did not write. The printed name is
     # the composed one.
-    if "v1" in set(arm_reg.selected_names()):
+    if "v1" in set(portfolio.selected_names()):
         bt.to_csv(_c(M / f"daily_trades_v1_{tag}.csv"), index=False)
         print(f"   v1 baseline trade log: {len(bt)} trades, TC Rs {bt['tc'].sum():,.0f} "
               f"-> {_c(M / f'daily_trades_v1_{tag}.csv').name}")
@@ -712,7 +681,7 @@ def backtest_v1_v2(u):
                          else market_data.describe_state()),
         # Each axis key is present only when that axis is off its default.
         **({} if dd_axis.is_default() else {"dd": dd_axis.params()}),
-        **({} if _capital_axis.is_default() else {"capital": _capital_axis.selected()}),
+        **({} if capital_axis.is_default() else {"capital": capital_axis.selected()}),
         **({} if impact_axis.is_default() else {"impact_k": impact_axis.selected()}),
         **({} if pcap_axis.is_default() else {"participation_cap": pcap_axis.selected()}),
         "vs_buyhold": (f"Sharpe {mfin['Sharpe']} vs {mbh['Sharpe']}, "
@@ -770,10 +739,10 @@ def backtest_v1_v2(u):
         M, u.label, tag, px, op, sc, bd, pc, mom20,
         backtest_exposure,
         base_eq, tcb, nb, fin_eq, tcf, nf, expo,
-        _capital_axis.selected(),
+        capital_axis.selected(),
         [("2019-2022", 2019, 2022), ("2023-2026", 2023, 2026)],
         {"TOP_N": TOP_N, "BUFFER": BUFFER, "REBAL": REBAL, "VOL_WIN": VOL_WIN,
-         "START_CAPITAL": _capital_axis.selected(), "CASH_YIELD": CASH_YIELD,
+         "START_CAPITAL": capital_axis.selected(), "CASH_YIELD": CASH_YIELD,
          "SLIPPAGE": 0.0015},
         v1_audit=base_audit, audits_out=_arm_audits, v1_expo=base_expo)
     print("\n" + "=" * 100)
@@ -790,7 +759,7 @@ def backtest_v1_v2(u):
     # cadence, profile and tax setting, or from the registry. The verdict covers
     # the arms the run selected; each one's row is in v34_comp and its audit holds
     # the tax it paid.
-    _sel = arm_reg.selected()
+    _sel = portfolio.selected()
     _rows = v34_comp.set_index("Config")
     _bhm = _rows.loc["buy & hold equal-weight"]
     print("\n" + "=" * 100)
@@ -829,8 +798,8 @@ def backtest_v1_v2(u):
               f"{_st.threshold:.0%} below the running peak, cooldown "
               f"{_st.cooldown_cycles} cycle(s), re-entry at breadth >= "
               f"{_st.reentry_breadth:.2f}"
-              + ("  [TEST FIXTURE THRESHOLD, NOT A RESULT]"
-                 if arm_reg.fixture_threshold() is not None else ""))
+              + ("  [test fixture threshold, not a result]"
+                 if portfolio.fixture_threshold() is not None else ""))
         if _ev.empty:
             print("    no exit")
             continue
@@ -864,7 +833,6 @@ def backtest_v1_v2(u):
   diagnostics/survivorship_attribution.txt for what has been estimated.
 """)
 
-    from settings import REGISTRY as _REG
     n_names = len(u.symbol_list)
     print("=" * 100)
     print("SELECTIVITY -- AN OBSERVATION, NOT A CHANGE")
@@ -873,7 +841,7 @@ def backtest_v1_v2(u):
           f"universe that it buys:\n")
     # A universe with no price files on disk has no names; it is listed last and
     # skipped, instead of dividing by zero.
-    for _v in sorted(_REG.values(), key=lambda v: (not v.symbol_list, len(v.symbol_list), v.tag)):
+    for _v in sorted(REGISTRY.values(), key=lambda v: (not v.symbol_list, len(v.symbol_list), v.tag)):
         _n = len(_v.symbol_list)
         if not _n:
             print(f"    {_v.tag:<12}    - names  -> no price data on disk")
@@ -907,8 +875,7 @@ def deployed_none(expo):
 
     100 without the drawdown limit. With it, the engine's fourth return value,
     the mean invested fraction at the close after the limit (test_exposure)."""
-    from settings import dd_axis as _dda
-    return 100.0 if _dda.is_default() else float(expo) * 100
+    return 100.0 if dd_axis.is_default() else float(expo) * 100
 
 
 def _dd_params():
@@ -916,19 +883,12 @@ def _dd_params():
 
     {"dd": ...} when the drawdown-limit axis is on, {} when off; the other axes
     likewise, except buy_shortfall, which is written for every run."""
-    from settings import dd_axis as _dda
-    from settings import capital_axis as _capa
-    from settings import impact_axis as _impa
-    from settings import pcap_axis as _pca
-    from settings import fixed_axis as _fxa
-    from settings import start_axis as _sta
-    import settings
-    return (({} if _dda.is_default() else {"dd": _dda.params()})
-            | ({} if _capa.is_default() else {"capital": _capa.selected()})
-            | ({} if _impa.is_default() else {"impact_k": _impa.selected()})
-            | ({} if _pca.is_default() else {"participation_cap": _pca.selected()})
-            | ({} if _fxa.is_default() else {"fixed_capital": True})
-            | ({} if _sta.is_default() else {"bt_start": str(_sta.selected().date())})
+    return (({} if dd_axis.is_default() else {"dd": dd_axis.params()})
+            | ({} if capital_axis.is_default() else {"capital": capital_axis.selected()})
+            | ({} if impact_axis.is_default() else {"impact_k": impact_axis.selected()})
+            | ({} if pcap_axis.is_default() else {"participation_cap": pcap_axis.selected()})
+            | ({} if fixed_axis.is_default() else {"fixed_capital": True})
+            | ({} if start_axis.is_default() else {"bt_start": str(start_axis.selected().date())})
             | {"buy_shortfall": settings.shortfall_axis.selected()})
 
 
@@ -938,7 +898,6 @@ def _window_label(eq=None):
     A trade count or CAGR without its window cannot be checked or compared.
     `eq`, when given, adds its number of trading days.
     """
-    import settings
     n = f", {len(eq):,} trading days" if eq is not None else ""
     return (f"WINDOW {settings.BT_START_DATE.date()} to {settings.BT_END_DATE.date()}{n} -- "
             f"every CAGR, Sharpe, drawdown and TRADE COUNT on this page is on that "
@@ -1060,7 +1019,7 @@ def _git_state():
 # naming: arm,cadence,profile via SFX -- the caller composes SFX from
 # selection_suffix() and the run-axis suffixes.
 def _write_core(M, SFX, comp, subs, ARM_ON, bd, bh, curves, universe_label,
-                universe_tag, consts, _reb, _wrote, arm_reg, cadence, costs):
+                universe_tag, consts, _reb, _wrote):
     """Write the core v34_* files (comparison, subperiods, equity, params) and
     chart_v34, appending each path to `_wrote`."""
     comp.to_csv(M / f"v34_comparison{SFX}.csv", index=False)
@@ -1084,7 +1043,7 @@ def _write_core(M, SFX, comp, subs, ARM_ON, bd, bh, curves, universe_label,
         "window_end": str(bd[-1].date()),
         "trading_days": int(len(bd)),
         # Only the arms this run measured, in ARMS order.
-        "arms": {n: f"{arm_reg.ARMS[n].sizing} + mode={arm_reg.ARMS[n].mode}"
+        "arms": {n: f"{portfolio.ARMS[n].sizing} + mode={portfolio.ARMS[n].mode}"
                  for n, _, _, _, _, _, _, _ in ARM_ON},
         "reference": "equal-weight buy & hold of the same universe, same panel",
         # REBAL is the cadence this run used.
@@ -1125,12 +1084,12 @@ def _write_core(M, SFX, comp, subs, ARM_ON, bd, bh, curves, universe_label,
     # The title is derived from ARM_ON, so it describes whichever arms are on the
     # chart.
     _CNT = {1: "one", 2: "two", 3: "three", 4: "four"}
-    _flat = "/".join(n for n, *_ in ARM_ON if arm_reg.ARMS[n].mode == "none")
-    _brd = "/".join(n for n, *_ in ARM_ON if arm_reg.ARMS[n].mode == "breadth")
+    _flat = "/".join(n for n, *_ in ARM_ON if portfolio.ARMS[n].mode == "none")
+    _brd = "/".join(n for n, *_ in ARM_ON if portfolio.ARMS[n].mode == "breadth")
     _how = "; ".join(x for x in (f"{_flat} hold 100% invested" if _flat else "",
                                  f"{_brd} scale exposure by breadth" if _brd else "")
                      if x)
-    _sizings = {arm_reg.ARMS[n].sizing for n, *_ in ARM_ON}
+    _sizings = {portfolio.ARMS[n].sizing for n, *_ in ARM_ON}
     _size_note = (" Sizing is the only other difference: 1/vol against vol."
                   if len(_sizings) > 1 else
                   f" All arms here size {'1/vol' if 'invvol' in _sizings else 'by vol'}.")
@@ -1187,20 +1146,11 @@ def _write_fixed(M, SFX, ARM_ON, bd, bh, base, u, rebal, _wrote):
 # naming: arm,cadence,profile via SFX -- every artefact here is `v34_stop_<stem>{SFX}`,
 # SFX composed from stop_selection_suffix() and the run-axis suffixes.
 def _write_stop(M, stop_rows, stop_curves, stop_audits, bd, bh, halves,
-                universe_label, universe_tag, consts, _reb, _wrote, arm_reg, cadence,
-                costs, _tax):
+                universe_label, universe_tag, consts, _reb, _wrote):
     """Write the v34_stop_* files for the selected stop arms and the buy & hold."""
-    from settings import survivorship_axis as _sva
-    from settings import dd_axis as _dda
-    from settings import capital_axis as _capa
-    from settings import impact_axis as _impa
-    from settings import pcap_axis as _pca
-    from settings import fixed_axis as _fxa
-    from settings import start_axis as _sta
-    import settings
-    SFX = (arm_reg.stop_selection_suffix() + cadence.suffix() + settings.profile_axis.suffix()
-            + _tax.suffix() + _sva.suffix() + _dda.suffix() + _capa.suffix() + _impa.suffix() + _pca.suffix()
-            + _fxa.suffix() + _sta.suffix() + settings.shortfall_axis.suffix())
+    SFX = (portfolio.stop_selection_suffix() + cadence.suffix() + settings.profile_axis.suffix()
+            + tax.suffix() + survivorship_axis.suffix() + dd_axis.suffix() + capital_axis.suffix() + impact_axis.suffix() + pcap_axis.suffix()
+            + fixed_axis.suffix() + start_axis.suffix() + settings.shortfall_axis.suffix())
     rows = stop_rows + [arm_row(bh, "buy & hold equal-weight", 0, 0, 100.0)]
     rows[-1]["MeanNamesHeld"], rows[-1]["CashShortSkips"] = "", ""
     pd.DataFrame(rows).to_csv(M / f"v34_stop_comparison{SFX}.csv", index=False)
@@ -1231,7 +1181,7 @@ def _write_stop(M, stop_rows, stop_curves, stop_audits, bd, bh, halves,
                           for n, st in _stop.items()},
         # A fixture run says so in its own record: it tests the wiring and is
         # never a result (portfolio.FIXTURE_ENV).
-        "test_fixture": arm_reg.fixture_threshold() is not None,
+        "test_fixture": portfolio.fixture_threshold() is not None,
         "reference": "equal-weight buy & hold of the same universe, same panel",
         "constants": {**consts, "REBAL": _reb},
         "git_state": _git_state(),
@@ -1268,19 +1218,13 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
     # v2 is re-run, only when selected, to obtain its audit for the MeanNamesHeld
     # and CashShortSkips columns. Passing an audit leaves the curve, cost and
     # trade count unchanged, and the reported v2 row comes from the caller's curve.
-    import portfolio as arm_reg
-    sel = set(arm_reg.selected_names())
+    sel = set(portfolio.selected_names())
 
     # Cadence, tax selection and the profile's volume cap are read once and passed
     # as arguments, as in backtest_v1_v2.
-    from settings import cadence
     _reb = cadence.selected()
-    from settings import tax as _tax_axis
-    _taxon = _tax_axis.selected()
-    import costs
-    import settings
-    from settings import REGISTRY as _REG
-    _capkw = costs.cap_kwargs(_REG[universe_tag])
+    _taxon = tax.selected()
+    _capkw = costs.cap_kwargs(REGISTRY[universe_tag])
     a2 = _blank()
     if "v2" in sel:
         backtest_exposure(px, op, sc, bd, pc, mom20, mode="breadth",
@@ -1322,7 +1266,6 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
         ("v4", "v4 provol, breadth-scaled", "v4_provol_breadth", v4_eq, v4_tc, v4_n, v4_expo * 100,  a4),
     ]
     ARM_ON = [a for a in ARM_DEF if a[0] in sel]
-    import settings
     if audits_out is not None:
         audits_out.update({nm: au for nm, _, _, _, _, _, _, au in ARM_ON})
 
@@ -1355,21 +1298,12 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
     # four-arm, default selection, because several checks read v34_comparison.csv
     # and assert against its rows. Every other selection (arm subset, cadence,
     # profile, tax and the other axes) writes a suffixed companion beside it.
-    from settings import tax as _tax
     # settings.CARRIES records which axes this expression carries. Only the core
     # arms name the core files: a stop arm goes to the v34_stop_* files below, so
     # a run of v1..v4 plus v5 still writes the canonical files with v1..v4 only.
-    from settings import survivorship_axis as _sva
-    from settings import dd_axis as _dda
-    from settings import capital_axis as _capa
-    from settings import impact_axis as _impa
-    from settings import pcap_axis as _pca
-    from settings import fixed_axis as _fxa
-    from settings import start_axis as _sta
-    import settings
-    SFX = (arm_reg.selection_suffix([n for n, *_ in ARM_ON]) + cadence.suffix()
-           + settings.profile_axis.suffix() + _tax.suffix() + _sva.suffix() + _dda.suffix() + _capa.suffix() + _impa.suffix() + _pca.suffix()
-           + _fxa.suffix() + _sta.suffix() + settings.shortfall_axis.suffix())
+    SFX = (portfolio.selection_suffix([n for n, *_ in ARM_ON]) + cadence.suffix()
+           + settings.profile_axis.suffix() + tax.suffix() + survivorship_axis.suffix() + dd_axis.suffix() + capital_axis.suffix() + impact_axis.suffix() + pcap_axis.suffix()
+           + fixed_axis.suffix() + start_axis.suffix() + settings.shortfall_axis.suffix())
     # The paths this call writes, in order, for the report line at the end.
     _wrote = []
 
@@ -1378,9 +1312,9 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
     # A selection of stop arms only has no core table to write.
     if ARM_ON:
         _write_core(M, SFX, comp, subs, ARM_ON, bd, bh, curves, universe_label,
-                    universe_tag, consts, _reb, _wrote, arm_reg, cadence, costs)
-        if not _fxa.is_default():
-            _write_fixed(M, SFX, ARM_ON, bd, bh, start_capital, _REG[universe_tag],
+                    universe_tag, consts, _reb, _wrote)
+        if not fixed_axis.is_default():
+            _write_fixed(M, SFX, ARM_ON, bd, bh, start_capital, REGISTRY[universe_tag],
                          _reb, _wrote)
 
     # --- the stop arms, v5 and v6, when selected by name ---
@@ -1389,7 +1323,7 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
     # DRAWDOWN_STOP_FIXTURE test threshold is set. Written to companion files so
     # nothing a core-arm gate reads can change.
     stop_rows, stop_curves, stop_audits = [], [], {}
-    for _a in arm_reg.selected_stop():
+    for _a in portfolio.selected_stop():
         _au = _blank()
         _au["costs"] = {"fills": [], "days": []}
         _eq, _tc, _n, _expo = backtest_exposure(px, op, sc, bd, pc, mom20, audit=_au, rebal=_reb,
@@ -1405,8 +1339,7 @@ def run_v34(M, universe_label, universe_tag, px, op, sc, bd, pc, mom20,
             audits_out[_a.name] = _au
     if stop_rows:
         _write_stop(M, stop_rows, stop_curves, stop_audits, bd, bh, halves,
-                    universe_label, universe_tag, consts, _reb, _wrote, arm_reg,
-                    cadence, costs, _tax)
+                    universe_label, universe_tag, consts, _reb, _wrote)
         comp = pd.concat([comp, pd.DataFrame(stop_rows)], ignore_index=True)
 
     # This function reports its own writes: SFX is composed here from the arm
@@ -1440,9 +1373,6 @@ def run_arm(u, arm, rebal=None, out_dir=None):
     and score pivots, the universe's window, precompute, 20-day momentum).
     Returns (comparison frame, output directory).
     """
-    import settings
-    from market_data import precompute
-    from portfolio import backtest_exposure, START_CAPITAL
 
     # The cadence is part of the output path, so a --rebal 40 run does not
     # overwrite the cadence-20 result.
@@ -1465,19 +1395,15 @@ def run_arm(u, arm, rebal=None, out_dir=None):
 
     # The profile's volume cap and the run's tax selection, passed as arguments
     # as in run_v34. The cap is None under profile="research".
-    import costs
-    import settings
     _capkw = costs.cap_kwargs(u)
     audit = {k: [] for k in ("holdings", "summary", "trades",
                              "ranking", "decisions", "skipped")}
-    from settings import tax as _tax_axis
     eq, tc, ntr, expo = backtest_exposure(
         px, op, sc, bd, pc, mom20, audit=audit, **arm.kwargs,
-        tax_enabled=_tax_axis.selected(),
+        tax_enabled=tax.selected(),
         rebal=rebal, **_capkw)
 
-    from settings import capital_axis as _capital_axis
-    bh = _capital_axis.selected() * (1 + market_data.buyhold_prices(px, bd[0], market_data.MEMBERSHIP)
+    bh = capital_axis.selected() * (1 + market_data.buyhold_prices(px, bd[0], market_data.MEMBERSHIP)
                           .pct_change().loc[bd].mean(axis=1).fillna(0)).cumprod()
     # A stop arm is not always invested: its share is the mean target exposure over
     # the rebalance grid, 0 on the days the stop holds it in cash, as for v2 and v4.
@@ -1488,7 +1414,6 @@ def run_arm(u, arm, rebal=None, out_dir=None):
     rows[0]["MeanNamesHeld"], rows[0]["CashShortSkips"] = round(mh, 2), nsk
     rows[1]["MeanNamesHeld"], rows[1]["CashShortSkips"] = "", ""
     # Under trim, the buys cut to fit, as in run_v34; a refuse run has no column.
-    import settings
     if settings.shortfall_axis.selected() == "trim":
         rows[0]["TrimmedBuys"], rows[1]["TrimmedBuys"] = audit["buy_shortfall"]["trimmed"], ""
     _bs = audit["buy_shortfall"]
@@ -1500,7 +1425,7 @@ def run_arm(u, arm, rebal=None, out_dir=None):
     # day, the investable held-lots buy & hold after tax (held to the end, so
     # nothing realised and nil tax), and that basket sold on the last day with
     # sell charges and tax. tax=off writes only the first two rows.
-    if _tax_axis.selected():
+    if tax.selected():
         eq_l, tc_l, ntr_l, _ = backtest_exposure(
             px, op, sc, bd, pc, mom20, audit=None, **arm.kwargs,
             tax_enabled=True, end_sale=True,
@@ -1533,10 +1458,8 @@ def run_arm(u, arm, rebal=None, out_dir=None):
     # The fixed-capital figures (settings.fixed_axis), in the arm directory beside
     # comparison.csv. Written only with --fixed-capital, whose directory ends in
     # "@fixed", so no other directory gains a file.
-    from settings import fixed_axis as _fxa
-    from settings import start_axis as _sta
-    if not _fxa.is_default():
-        _base = float(_capital_axis.selected())
+    if not fixed_axis.is_default():
+        _base = float(capital_axis.selected())
         _reb = rebal if rebal is not None else 20
         f_rows = [figures(eq, _base, STRATEGY, arm.label,
                              max_invested(audit.get("fixed"), _base), bd[0], bd[-1])]
@@ -1557,7 +1480,7 @@ def run_arm(u, arm, rebal=None, out_dir=None):
         "arm": arm.name, "mode": arm.mode, "sizing": arm.sizing,
         "rebal": rebal if rebal is not None else 20,
         "profile": settings.profile_axis.selected(),
-        "tax": "on" if _tax_axis.selected() else "off",
+        "tax": "on" if tax.selected() else "off",
         "buy_sizing": "decision close",
         "purge_mode": u.purge_mode,
         "window_start": str(bd[0].date()), "window_end": str(bd[-1].date()),
@@ -1727,9 +1650,6 @@ def grid_mask(dates, rebal):
 
 def index_values(u, dates):
     """The universe's NSE price index close, forward-filled onto `dates`, or None."""
-    import market_data
-    import settings
-    from pathlib import Path
     if getattr(u, "index_file", None) is None or not Path(u.index_file).exists():
         return None
     s = (market_data.read_price_csv(u.index_file)[["date", "close"]].dropna()
@@ -1787,10 +1707,9 @@ def held_lots(px, op, bd):
     """-> dict(eq_headline, eq_last_day, detail) for the equal-rupee held basket."""
     d0, dN = bd[0], bd[-1]
     o0 = op.loc[d0]
-    import market_data
     syms = [s for s in market_data.buyhold_columns(list(o0.index), d0, market_data.MEMBERSHIP)
             if not np.isnan(o0[s]) and o0[s] > 0]
-    _cap0 = _capital_axis.selected()
+    _cap0 = capital_axis.selected()
     per = _cap0 / len(syms)
     shares, cash, buy_tc = {}, _cap0, 0.0
     for s in syms:
@@ -1882,22 +1801,12 @@ def artefact_tag(u, arm):
 
     `arm` may be an Arm or a bare name, because callers hold both.
     """
-    import settings
-    from settings import tax as _tax
     name = getattr(arm, "name", arm)
     tag = u.tag if name == "v2" else f"{u.tag}_{name}"
     # Every run axis joins the tag, so a non-default run (profile="tradeable",
     # tax=on, ...) never overwrites the default trail that the Nautilus
     # comparisons and the daily log read by name.
-    from settings import survivorship_axis as _sva
-    from settings import dd_axis as _dda
-    from settings import capital_axis as _capa
-    from settings import impact_axis as _impa
-    from settings import pcap_axis as _pca
-    from settings import fixed_axis as _fxa
-    from settings import start_axis as _sta
-    import settings
-    return tag + cadence.suffix() + settings.profile_axis.suffix() + _tax.suffix() + _sva.suffix() + _dda.suffix() + _capa.suffix() + _impa.suffix() + _pca.suffix() + _fxa.suffix() + _sta.suffix() + settings.shortfall_axis.suffix()
+    return tag + cadence.suffix() + settings.profile_axis.suffix() + tax.suffix() + survivorship_axis.suffix() + dd_axis.suffix() + capital_axis.suffix() + impact_axis.suffix() + pcap_axis.suffix() + fixed_axis.suffix() + start_axis.suffix() + settings.shortfall_axis.suffix()
 
 
 def _reference_curve(M, arm_name):
@@ -1912,46 +1821,35 @@ def _reference_curve(M, arm_name):
     this one. None means the engine did not record that arm on this run (for
     example an arm-subset run); the caller reports it instead of asserting.
     """
-    import portfolio as _ar
     # Paths are spelled `M / "..."`, not `Path(M) / "..."`: check_pipeline_order
     # matches the bare `<dir> / "<literal>"` shape.
     M = Path(M)
     # The reference is the curve written under this run's axes, with no fallback
     # to the unsuffixed file: another cadence's, profile's or tax setting's curve
     # would make the reconciliation meaningless.
-    import costs
-    import settings
-    from settings import tax as _tax_axis
-    from settings import survivorship_axis as _sva
-    from settings import dd_axis as _dda
-    from settings import capital_axis as _capa
-    from settings import impact_axis as _impa
-    from settings import pcap_axis as _pca
-    from settings import fixed_axis as _fxa
-    from settings import start_axis as _sta
-    _cad = cadence.suffix() + settings.profile_axis.suffix() + _tax_axis.suffix() + _sva.suffix() + _dda.suffix() + _capa.suffix() + _impa.suffix() + _pca.suffix() + _fxa.suffix() + _sta.suffix() + settings.shortfall_axis.suffix()
+    _cad = cadence.suffix() + settings.profile_axis.suffix() + tax.suffix() + survivorship_axis.suffix() + dd_axis.suffix() + capital_axis.suffix() + impact_axis.suffix() + pcap_axis.suffix() + fixed_axis.suffix() + start_axis.suffix() + settings.shortfall_axis.suffix()
     # A stop arm's curve is in the companion file, and only there.
-    if arm_name in _ar.STOP_ARMS:
-        g = M / f"v34_stop_equity{_ar.stop_selection_suffix()}{_cad}.csv"
+    if arm_name in portfolio.STOP_ARMS:
+        g = M / f"v34_stop_equity{portfolio.stop_selection_suffix()}{_cad}.csv"
         if g.exists():
             df = read_table(g, parse_dates=["date"]).set_index("date")
-            col = _ar.STOP_ARMS[arm_name].equity_column
+            col = portfolio.STOP_ARMS[arm_name].equity_column
             if col in df.columns:
                 return df[col]
         return None
     f = M / f"v2FINAL_equity{_cad}.csv"
     if f.exists():
         df = read_table(f, parse_dates=["date"]).set_index("date")
-        s = _ar.equity_series(df, arm_name)
+        s = portfolio.equity_series(df, arm_name)
         if s is not None:
             return s
-    _core = [n for n in _ar.selected_names() if n in _ar.ARMS]
-    for name in (f"v34_equity{_ar.selection_suffix(_core)}{_cad}.csv",
+    _core = [n for n in portfolio.selected_names() if n in portfolio.ARMS]
+    for name in (f"v34_equity{portfolio.selection_suffix(_core)}{_cad}.csv",
                  f"v34_equity{_cad}.csv"):
         g = M / name
         if g.exists():
             df = read_table(g, parse_dates=["date"]).set_index("date")
-            col = _ar.ARMS[arm_name].equity_column
+            col = portfolio.ARMS[arm_name].equity_column
             if col in df.columns:
                 return df[col]
     return None
@@ -1977,15 +1875,14 @@ def run(u, arm=None):
     # curve (no trade in a name on a session without a row); without it the
     # re-run would differ by every owed sale and refused buy and fail the
     # reconciliation below.
-    import market_data
     market_data.set_tradeability(u)
     px, op, sc, bd = prices(u)
     pc = precompute(px)
     mom20 = px / px.shift(20) - 1
 
     # The arm's own parameters; the default arm is v2.
-    _arm = arm_reg.ARMS["v2"] if arm is None else (
-        arm if hasattr(arm, "name") else arm_reg.get(arm))
+    _arm = portfolio.ARMS["v2"] if arm is None else (
+        arm if hasattr(arm, "name") else portfolio.get(arm))
     audit = {"holdings": [], "summary": [], "trades": [],
              "ranking": [], "decisions": [], "skipped": [],
              # The cost trail for reports.py: every fill and every day's cash at
@@ -1996,11 +1893,9 @@ def run(u, arm=None):
     # backtest_exposure applies the cap only where vol20 supplies a
     # prior-20-session median.
     _capkw = costs.cap_kwargs(u)
-    # The run's tax selection.
-    from settings import tax as _tax_axis
     eq, tc, ntr, expo = backtest_exposure(
         px, op, sc, bd, pc, mom20, audit=audit, **_arm.kwargs,
-        tax_enabled=_tax_axis.selected(),
+        tax_enabled=tax.selected(),
         # The run's cadence, so the trail replays the cadence the engine ran.
         rebal=cadence.selected(), **_capkw)
 
@@ -2054,7 +1949,6 @@ def run(u, arm=None):
               f"{int((stdf['event'] == 're-entry filled').sum())} re-entries)")
     # The drawdown-limit axis: one row per order and per fill. Only with --dd.
     if "dd_events" in audit:
-        from portfolio import EVENT_COLUMNS
         dddf = pd.DataFrame(audit["dd_events"], columns=EVENT_COLUMNS)
         # naming: arm,cadence,profile,tax,survivorship,dd via artefact_tag -- `tag` is artefact_tag(u, _arm)
         dddf.to_csv(M / f"daily_dd_events_{tag}.csv", index=False)
@@ -2088,10 +1982,9 @@ def run(u, arm=None):
     # Charges, slippage and tax, reconciled to the paisa, for every run this step
     # audits. Raises reports.CostReconciliationError (naming the check, the first
     # day and the gap) and fails the run if any figure does not reconcile.
-    import reports as cost_report
-    from settings import capital_axis as _capital_axis
-    cost_report.write(u, _arm, tag, audit, eq, tc, px, op, bd, float(_capital_axis.selected()),
-                      settings.profile_axis.selected(), bool(_tax_axis.selected()), cadence.selected())
+    import reports
+    reports.write(u, _arm, tag, audit, eq, tc, px, op, bd, float(capital_axis.selected()),
+                      settings.profile_axis.selected(), bool(tax.selected()), cadence.selected())
 
     print(f"\n  --- SAMPLE: latest day ({s['date'].iloc[-1].date()}) ---")
     last = h[h["date"] == h["date"].max()]
@@ -2115,7 +2008,7 @@ def run(u, arm=None):
 
 def audit_step(u):
     """Write one audit trail per selected arm; run.py calls this in process."""
-    for _a in arm_reg.selected():
+    for _a in portfolio.selected():
         run(u, _a)
 
 
@@ -2128,9 +2021,6 @@ def audit_step(u):
 # edge is withheld (CONC_LIMIT below): a static universe's buy & hold includes
 # names because they went up, so a concentrated basket is not a usable benchmark.
 
-for v in ("OMP_NUM_THREADS","MKL_NUM_THREADS","OPENBLAS_NUM_THREADS",
-          "VECLIB_MAXIMUM_THREADS","NUMEXPR_NUM_THREADS"): os.environ[v]="1"
-os.environ["PYTHONHASHSEED"]="0"
 HALVES=[("2019-2022",2019,2022),("2023-2026",2023,2026)]
 
 # ---------------------------------------------------------------------------
@@ -2175,8 +2065,7 @@ def bh_lots_after_tax(u):
     At tax=off it returns at once, as tax_report does: the row is always in
     PIPELINE_ORDER and always invoked, and the artefact is absent, not empty.
     """
-    from settings import tax as _tax
-    if not _tax.selected():
+    if not tax.selected():
         print(f"    tax=off -- no bh_lots artefact for {u.tag} "
               f"(absent, not empty)")
         return
@@ -2185,8 +2074,7 @@ def bh_lots_after_tax(u):
     # BH_LOTS_<artefact_tag>.csv; the buy & hold rows are the same basket in every
     # arm's file. Row labels carry the arm name ("v2 after tax"), and tax_report
     # reads v2's by name.
-    import portfolio as arm_reg
-    for arm in arm_reg.selected():
+    for arm in portfolio.selected():
         an = arm.name
         print("="*96)
         print(f" {an} AFTER TAX vs BUY & HOLD AFTER TAX   (bh_lots: equal-rupee once, "

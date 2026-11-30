@@ -7,16 +7,25 @@ dashboard.py -- export the dashboard data and build dashboard/dashboard.html.
 run.py runs both after every successful run (run.refresh_dashboard). The template,
 the data file and the page live in dashboard/.
 """
+
 import argparse
 import ast
-import datetime as dt
+import csv
+import datetime
 import json
 import math
+from pathlib import Path
 import re
 import subprocess
 import sys
-from pathlib import Path
+
 import pandas as pd
+
+import costs
+import market_data
+from portfolio import ARMS
+import settings
+from settings import REGISTRY, has_pit, pit_variant, survivorship_axis
 
 HERE = Path(__file__).resolve().parent / "dashboard"
 
@@ -59,8 +68,6 @@ def read_table(path, **kw):
     """market_data.read_table, the repository's single CSV reader (round-trip floats).
 
     platform_identity_check fails any other CSV read."""
-    import market_data
-    import settings
     return market_data.read_table(path, **kw)
 
 
@@ -85,7 +92,8 @@ LABELS = {
 }
 
 # Cells for check f, as (universe, arm), at pit, tradeable, tax on, cadence 20,
-# Rs 10 lakh, impact 0 and the profile's own cap.
+# Rs 10 lakh, impact 0, the profile's own cap and the default buy shortfall rule:
+# the settings of the README "pit, tradeable profile" table.
 CHECK_F_CELLS = (("nifty200", "v3"), ("nifty200", "v1"), ("midcap100", "v1"))
 
 
@@ -229,7 +237,6 @@ def rounded_to(path):
     ROUNDED keeps the most decimals seen per column across all runs, which is the
     writer's rounding (backtest_runs.metrics(): round(x, 2)); a single value such
     as "30.0" has lost its trailing zero and would understate it."""
-    import csv
     with open(path, newline="") as f:
         for row in csv.DictReader(f):
             for col in ("CAGR%", "MaxDD%", "FinalEquity"):
@@ -433,13 +440,13 @@ def build_run(repo, folder, udir, seg, run_txt, index_files, checks):
     skipped_f = mfile("daily_skipped", ".csv")
     fy_f, log_f = mfile("FY_TAX_STATEMENT", ".csv"), mfile("DAILY_LOG", ".txt")
 
-    costs = {"slippage": None, "charges": None, "impact": None, "tax": None}
+    cost_totals = {"slippage": None, "charges": None, "impact": None, "tax": None}
     breakdown = None
     if costs_f:
         c = read_table(costs_f)
-        costs["slippage"] = float(c["slippage_rs"].sum())
-        costs["charges"] = float(c["charges_total"].sum())
-        costs["impact"] = float(c["impact_rs"].sum()) if "impact_rs" in c else 0.0
+        cost_totals["slippage"] = float(c["slippage_rs"].sum())
+        cost_totals["charges"] = float(c["charges_total"].sum())
+        cost_totals["impact"] = float(c["impact_rs"].sum()) if "impact_rs" in c else 0.0
         names = [n for n in ("brokerage", "stt", "exchange_txn", "sebi", "stamp_duty",
                              "ipft", "dp", "gst") if n in c]
         breakdown = {n: float(c[n].sum()) for n in names}
@@ -447,11 +454,10 @@ def build_run(repo, folder, udir, seg, run_txt, index_files, checks):
     # and what the cap left unfilled. None when the run folder has no COSTS file.
     capacity = None
     if costs_f:
-        import costs as _costs
-        capacity = _costs.capacity_measure(c, read_table(skipped_f) if skipped_f else None,
+        capacity = costs.capacity_measure(c, read_table(skipped_f) if skipped_f else None,
                                      RAW_DIRS[(u, ax["survivorship"])], CAP_CACHE)
     if years_f:
-        costs["tax"] = float(read_table(years_f)["total_tax"].sum())
+        cost_totals["tax"] = float(read_table(years_f)["total_tax"].sum())
 
     # Tax paid in each calendar year: FY_TAX_STATEMENT total_tax by the date it left
     # cash (assessed_on). With tax off there is no statement and no tax was charged.
@@ -555,7 +561,7 @@ def build_run(repo, folder, udir, seg, run_txt, index_files, checks):
         "index": index_block,
         "trades": int(srow["Trades"]) if num(srow["Trades"]) is not None else None,
         "rebalances": rebal,
-        "costs": costs,
+        "costs": cost_totals,
         "charges_breakdown": breakdown,
         "yearly": yearly,
         "equity": equity,
@@ -612,7 +618,7 @@ def ladder(repo, runs_by_key, checks):
               "profile": "tradeable", "tax": "on", "survivorship": "pit", "dd": "off",
               "capital": str(int(r["capital"])), "impact": fmt(r["impact_k"]),
               "pcap": fmt(r["pcap"]), "fixed": "off", "start": "2019-01-01",
-              "buy_shortfall": "refuse"}
+              "buy_shortfall": settings.BUY_SHORTFALL}
         run = runs_by_key.get(key_of(ax))
         if run is None:
             missing += 1
@@ -667,10 +673,6 @@ def export_dashboard_data():
     repo = Path(a.repo).expanduser().resolve()
     sys.path.insert(0, str(repo))
 
-    import settings
-    import market_data
-    from settings import REGISTRY
-    from portfolio import ARMS
 
     AXIS_ORDER = ("universe",) + tuple(settings.AXES)
     REGISTRY_ROWS.update(REGISTRY)
@@ -692,8 +694,6 @@ def export_dashboard_data():
 
     # Price data end is the last date in the score panels the engine reads (static
     # and pit), not in the index files, some of which run further.
-    from settings import pit_variant, has_pit
-    from settings import survivorship_axis as _sva
     panel_dates = set()
     for tag, u in REGISTRY.items():
         # A static-only universe has no pit panel.
@@ -701,12 +701,12 @@ def export_dashboard_data():
             f = Path(v.score_cache)
             if f.exists():
                 panel_dates |= set(pd.read_parquet(f, columns=["date"])["date"].unique())
-    _sva.set_selection(None)
+    survivorship_axis.set_selection(None)
     for tag, u in REGISTRY.items():
         RAW_DIRS[(tag, "static")] = u.raw_data_dir
         if has_pit(u):
             RAW_DIRS[(tag, "pit")] = pit_variant(u).raw_data_dir
-    _sva.set_selection(None)
+    survivorship_axis.set_selection(None)
     panel_dates = sorted(pd.Timestamp(d) for d in panel_dates)
     data_end = panel_dates[-1] if panel_dates else None
     bt0, bt1 = settings.BT_START_DATE, settings.BT_END_DATE
@@ -1004,7 +1004,7 @@ def export_dashboard_data():
         ax = {"universe": u, "arm": arm, "cadence": "20", "profile": "tradeable", "tax": "on",
               "survivorship": "pit", "dd": "off", "capital": "1000000", "impact": "0",
               "pcap": "1", "fixed": "off", "start": "2019-01-01",
-              "buy_shortfall": "refuse"}
+              "buy_shortfall": settings.BUY_SHORTFALL}
         r = by_key.get(key_of(ax))
         p = pub.get((u, arm), {})
         if r is None:
@@ -1044,7 +1044,7 @@ def export_dashboard_data():
 
     out = {
         "schema": "pe-dashboard/1",
-        "generated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "generated_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "repo": repo_info,
         "data_end": data_end.strftime("%Y-%m-%d") if data_end is not None else None,
         "window": window,

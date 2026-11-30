@@ -11,22 +11,28 @@ Sections, in order:
 
 The panel itself is built in market_data.py.
 """
-import hashlib
-import os
-import sys
-import time
-import warnings
-from pathlib import Path
 
-import lightgbm as lgb
+import hashlib
+import inspect
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import textwrap
+import time
+import tokenize
+import warnings
+
+from joblib import delayed, Parallel
+import lightgbm
 import numpy as np
 import pandas as pd
-from joblib import Parallel, delayed
 
+import market_data
+from market_data import FEATS_V2, SCORE_INPUT_COLS, build_panel, read_table, write_panel
 import settings
-from settings import PROJECT_ROOT, list_dir
-from market_data import (FEATS_V2, SCORE_INPUT_COLS, build_panel, read_table,
-                         write_panel)
+from settings import PROJECT_ROOT, REGISTRY, list_dir, start_axis
 
 
 # ======================================================================================
@@ -43,11 +49,10 @@ PARALLEL_SEEDS = True   # False fits the seeds one after another (same output, s
 
 def _fit_seed(sd, Xtr, ytr, Xte, n_jobs=1):
     """Train one seed and predict. Top-level so joblib/loky can pickle it."""
-    import warnings as _w
     # numpy arrays avoid per-process DataFrame copies, so sklearn warns about
     # missing feature names. Column order is fixed by FEATS_V2; the warning is cosmetic.
-    _w.filterwarnings("ignore", message=".*does not have valid feature names.*")
-    m = lgb.LGBMRegressor(n_estimators=400, learning_rate=0.03, max_depth=6,
+    warnings.filterwarnings("ignore", message=".*does not have valid feature names.*")
+    m = lightgbm.LGBMRegressor(n_estimators=400, learning_rate=0.03, max_depth=6,
                           num_leaves=48, subsample=0.8, colsample_bytree=0.8,
                           min_child_samples=100, random_state=sd, verbose=-1,
                           n_jobs=n_jobs)
@@ -60,7 +65,6 @@ PURGE_EMBARGO = 2
 
 
 def score_floor():
-    from settings import start_axis
     return start_axis.score_floor()
 
 
@@ -115,13 +119,12 @@ def score_monthly(raw, seeds, purge_mode="trading", through=None):
     _pos = {d: i for i, d in enumerate(_cal)}
     # One progress line per month, so a long run can be told from a hung one. The
     # month is the sequential unit; its seeds are fitted in parallel.
-    import time as _time
     _sel = p["date"] >= score_floor()
     if through is not None:
         _firsts = p.groupby("ym")["date"].transform("min")
         _sel &= _firsts <= pd.Timestamp(through)
     _months = sorted(p.loc[_sel, "ym"].unique())
-    _t0 = _time.time()
+    _t0 = time.time()
     for _k, ym in enumerate(_months, start=1):
         _first = p.loc[p.ym == ym, "date"].min()
         _ts = training_set(p, _cal, _pos[np.datetime64(_first)])
@@ -146,7 +149,7 @@ def score_monthly(raw, seeds, purge_mode="trading", through=None):
         else:
             pr = [_fit_seed(sd, Xtr, ytr, Xte, n_jobs=-1) for sd in seeds]
         p.loc[te, "score"] = np.mean(pr, axis=0)
-        _el = (_time.time() - _t0) / 60
+        _el = (time.time() - _t0) / 60
         print(f"      month {_k}/{len(_months)} {ym}: {len(seeds)} seeds fitted, "
               f"{_el:.1f} min elapsed, ~{_el / _k * (len(_months) - _k):.1f} min left",
               flush=True)
@@ -163,9 +166,6 @@ def score_monthly(raw, seeds, purge_mode="trading", through=None):
 
 
 warnings.filterwarnings("ignore")
-
-
-
 
 
 # The production ensemble, shared by every universe.
@@ -268,17 +268,12 @@ def source_key_for(u):
     return source_key(list_dir(u.prepare_data_dir(), "*.csv"))
 
 
-def _code_tokens(src, keep_docstrings=False):
+def _code_tokens(src):
     """The token stream of Python source, without comments, blank lines and docstrings.
 
-    A statement that is only a string is dropped unless keep_docstrings is set.
-    Everything else (names, operators, literals, error strings, indentation) is
-    kept, token by token. pit_membership_key calls it with keep_docstrings=True so
-    the existing pit keys stay valid.
+    A statement that is only a string is dropped. Everything else (names, operators,
+    literals, error strings, indentation) is kept, token by token.
     """
-    import io
-    import textwrap
-    import tokenize
     out, line = [], []
     for t in tokenize.generate_tokens(io.StringIO(textwrap.dedent(src)).readline):
         if t.type in (tokenize.COMMENT, tokenize.NL):
@@ -287,8 +282,7 @@ def _code_tokens(src, keep_docstrings=False):
         if t.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
             body = [x for x in line if x.type not in (tokenize.INDENT, tokenize.DEDENT,
                                                        tokenize.NEWLINE, tokenize.ENDMARKER)]
-            if (not keep_docstrings and body
-                    and all(x.type == tokenize.STRING for x in body)):
+            if body and all(x.type == tokenize.STRING for x in body):
                 line = [x for x in line if x.type in (tokenize.INDENT, tokenize.DEDENT,
                                                        tokenize.ENDMARKER)]
             out += line
@@ -319,22 +313,18 @@ def panel_code_key():
     EXTREME_RET_LO and the LightGBM version. Nothing else, so an edit to the
     backtest code does not force a rebuild.
     """
-    import hashlib
-    import inspect
-    import lightgbm
-    import market_data as md
     h = hashlib.sha256()
-    for fn in (md.canonical_price, md._load_calendar, md._check_calendar,
-               md.build_panel, _fit_seed, training_set, score_monthly,
-               md.add_stock_features, md.add_market_relative_features,
-               md.cross_sectional_normalize):
+    for fn in (market_data.canonical_price, market_data._load_calendar, market_data._check_calendar,
+               market_data.build_panel, _fit_seed, training_set, score_monthly,
+               market_data.add_stock_features, market_data.add_market_relative_features,
+               market_data.cross_sectional_normalize):
         h.update(_code_tokens(inspect.getsource(fn)).encode())
     # The variance helpers, in file order.
-    for fn in (md._rolling_var_1d, md.rolling_var, md.rolling_std, md.group_mean_std):
+    for fn in (market_data._rolling_var_1d, market_data.rolling_var, market_data.rolling_std, market_data.group_mean_std):
         h.update(_code_tokens(inspect.getsource(fn)).encode())
-    h.update(_data_lines(md.TRADING_CALENDAR))
+    h.update(_data_lines(market_data.TRADING_CALENDAR))
     h.update(repr((list(SEEDS), HORIZON, PURGE_EMBARGO, str(score_floor().date()),
-                   list(md.FEATS_V2), md.EXTREME_RET_HI, md.EXTREME_RET_LO,
+                   list(market_data.FEATS_V2), market_data.EXTREME_RET_HI, market_data.EXTREME_RET_LO,
                    lightgbm.__version__)).encode())
     return "sha256:" + h.hexdigest()
 
@@ -354,7 +344,6 @@ def write_cache_source(cache_path, u, key):
     The caller takes the key before the build, so the sidecar describes the
     files that were read, not whatever is on disk after.
     """
-    import json
     rel = root_relative(u.raw_data_dir)
     rec = {"universe": u.tag, "raw_data_dir": rel, "digest": key["digest"],
            "code": panel_code_key(),
@@ -370,25 +359,17 @@ def write_cache_source(cache_path, u, key):
 def pit_membership_key(u):
     """What else a pit panel depends on: the membership file's bytes, RENAMES, and
     the code of market_data.apply_to_panel and member_mask, hashed by _code_tokens
-    with keep_docstrings=True so the existing pit keys stay valid. Static panels
-    carry no such field."""
-    import hashlib
-    import inspect
-    import market_data as md
+    (code only: comments and docstrings do not count). Static panels carry no such
+    field."""
     h = hashlib.sha256(Path(u.membership_file).read_bytes())
-    h.update(_code_tokens(inspect.getsource(md.apply_to_panel), keep_docstrings=True).encode())
-    h.update(_code_tokens(inspect.getsource(md.member_mask), keep_docstrings=True).encode())
-    h.update(repr(sorted(md.RENAMES.items())).encode())
+    h.update(_code_tokens(inspect.getsource(market_data.apply_to_panel)).encode())
+    h.update(_code_tokens(inspect.getsource(market_data.member_mask)).encode())
+    h.update(repr(sorted(market_data.RENAMES.items())).encode())
     return "sha256:" + h.hexdigest()
 
 
 def _cache_owner(path):
-    """The registered universe whose cache `path` is, or None.
-
-    REGISTRY is imported lazily: this module imports settings at import time,
-    and settings builds REGISTRY at the end of its own import.
-    """
-    from settings import REGISTRY
+    """The registered universe whose cache `path` is, or None."""
     p = Path(path).resolve()
     for u in REGISTRY.values():
         for cand in (u.score_cache, u.raw_cache):
@@ -399,7 +380,6 @@ def _cache_owner(path):
 
 def cache_staleness(cache_path, u):
     """None if `cache_path` was built from u's current source, else the reason."""
-    import json
     cache_path = Path(cache_path)
     if not cache_path.exists():
         return f"no panel at {cache_path}"
@@ -473,7 +453,6 @@ def data_fingerprint(data_dir, raw_data_dir):
     model.source_key's digest over every CSV in the farm -- the same
     digest a panel's sidecar records.
     """
-    import os
     d = Path(data_dir)
     files = list_dir(d, "*.csv")
     # The farm holds hard links or copies (Universe.prepare_data_dir), so each

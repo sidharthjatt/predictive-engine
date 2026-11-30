@@ -18,61 +18,51 @@ that compare the port with the engine import this file, so a run that never
 reaches STEP 16 never imports nautilus_trader. Reports and data live under
 nautilus/.
 """
-import sys
+
+import contextlib
+import datetime
 from decimal import Decimal
+import inspect
+import io
 from pathlib import Path
+import subprocess
+import sys
+import warnings
+
+from nautilus_trader.backtest.engine import BacktestEngine, BacktestEngineConfig
+from nautilus_trader.backtest.models import FeeModel, LatencyModel
+from nautilus_trader.config import LoggingConfig
+from nautilus_trader.model.currencies import INR
+from nautilus_trader.model.data import (
+    Bar, BarType, BookOrder, OrderBookDelta, OrderBookDeltas, QuoteTick,
+)
+from nautilus_trader.model.enums import (
+    AccountType, BookAction, BookType, OmsType, OrderSide,
+)
+from nautilus_trader.model.identifiers import InstrumentId, Symbol, Venue
+from nautilus_trader.model.instruments import Equity
+from nautilus_trader.model.objects import Currency, Money, Price, Quantity
+from nautilus_trader.trading.strategy import Strategy
+import numpy as np
+import pandas as pd
+
+from backtest_runs import metrics
+from costs import (
+    SLIPPAGE, Broker, compute_leg_charges, Exchange, fill_price, Product, Segment,
+    Side,
+)
+import market_data
+from market_data import read_table
+import model
+import portfolio
+from portfolio import OverlayState, path_segment, StopState
+import settings
+from settings import (
+    CERTIFIED, REGISTRY, argv_universes, cadence, capital_axis, certified, check_tags,
+    dd_axis, list_dir,
+)
 
 ROOT = Path(__file__).resolve().parent
-import pandas as pd
-import model
-import settings
-from settings import list_dir
-from nautilus_trader.model.currencies import INR
-from nautilus_trader.model.data import Bar
-from nautilus_trader.model.data import BarType
-from nautilus_trader.model.data import BookOrder
-from nautilus_trader.model.data import OrderBookDelta
-from nautilus_trader.model.data import OrderBookDeltas
-from nautilus_trader.model.data import QuoteTick
-from nautilus_trader.model.enums import BookAction
-from nautilus_trader.model.enums import OrderSide
-from nautilus_trader.model.identifiers import InstrumentId
-from nautilus_trader.model.identifiers import Symbol
-from nautilus_trader.model.identifiers import Venue
-from nautilus_trader.model.instruments import Equity
-from nautilus_trader.model.objects import Price
-from nautilus_trader.model.objects import Quantity
-from market_data import read_table
-from costs import fill_price
-import numpy as np
-from costs import Broker
-from costs import Exchange
-from costs import Product
-from costs import Segment
-from costs import Side as QSide
-from costs import compute_leg_charges
-from nautilus_trader.trading.strategy import Strategy
-import portfolio as _bsf
-from costs import SLIPPAGE
-from nautilus_trader.backtest.engine import BacktestEngine
-from nautilus_trader.backtest.engine import BacktestEngineConfig
-from nautilus_trader.backtest.models import LatencyModel
-from nautilus_trader.config import LoggingConfig
-from nautilus_trader.model.enums import AccountType
-from nautilus_trader.model.enums import BookType
-from nautilus_trader.model.enums import OmsType
-from nautilus_trader.model.objects import Money
-from settings import REGISTRY
-from settings import capital_axis as _capital_axis
-from settings import cadence
-import portfolio as arm_reg
-import contextlib
-import io
-import warnings
-from backtest_runs import metrics
-from settings import certified
-from costs import (Broker, Exchange, Product, Segment, Side,
-                   compute_leg_charges)
 
 
 # ======================================================================================
@@ -83,14 +73,6 @@ from costs import (Broker, Exchange, Product, Segment, Side,
 # order that fills in several partials can over-count the per-order brokerage cap;
 # DP is a per-scrip-per-day charge, so the class default is include_dp=False.
 # --------------------------------------------------------------------------------
-try:
-    from nautilus_trader.backtest.models import FeeModel  # type: ignore
-    from nautilus_trader.model.objects import Money, Currency  # type: ignore
-    from nautilus_trader.model.enums import OrderSide  # type: ignore
-    _HAS_NAUTILUS = True
-except Exception:  # pragma: no cover  (core stays importable without the framework)
-    _HAS_NAUTILUS = False
-    FeeModel = object  # type: ignore
 
 
 class QbeastIndianFeeModel(FeeModel):
@@ -120,8 +102,7 @@ class QbeastIndianFeeModel(FeeModel):
         include_ipft: bool = False,
         currency: str = "INR",
     ):
-        if _HAS_NAUTILUS:
-            super().__init__()
+        super().__init__()
         self.broker = broker
         self.segment = segment
         self.product = product
@@ -205,8 +186,6 @@ def set_volume_source(raw_dir, symbols=None):
     model reads the raw source files. Returns the number of symbols loaded.
     """
     global _VOLUME
-    import market_data
-    import settings
     _VOLUME = {}
     raw_dir = Path(raw_dir)
     for f in list_dir(raw_dir, "*.csv"):
@@ -381,9 +360,6 @@ def load_universe(cache_path, start, end, symbols=None, slippage: float = 0.0):
 
 def _cli_nt_data():
     global evs
-    import model
-    import settings
-    from settings import certified
     _u = certified()[0]
     cache = model.require_cache(_u.score_cache, what=f"{_u.tag} score panel")
     px, _ = load_panel(cache)
@@ -460,7 +436,7 @@ def leg_charges(price, qty, side):
         return 0.0
     bd = compute_leg_charges(
         Broker.ZERODHA, Segment.EQUITY, Product.DELIVERY,
-        QSide.BUY if side == "BUY" else QSide.SELL,
+        Side.BUY if side == "BUY" else Side.SELL,
         Decimal(str(round(price, 2))), Decimal(str(int(qty))), Exchange.NSE,
         include_dp=True)
     return float(bd.total)
@@ -539,7 +515,6 @@ class CrossSectionalStrategy(Strategy):
         # None for the core arms.
         self.dd_stop = None
         if drawdown_stop is not None:
-            from portfolio import StopState
             _days = sorted(d for d in self._scores_by_day if d >= self.trading_start)
             self._stop_days = _days
             self.dd_stop = StopState(drawdown_stop, self.rebal, len(_days))
@@ -552,7 +527,6 @@ class CrossSectionalStrategy(Strategy):
                 raise ValueError("the drawdown-limit axis cannot run on a stop arm (v5/v6)")
             if start_capital is None:
                 raise ValueError("dd_overlay needs start_capital, the run's first peak")
-            from portfolio import OverlayState
             self.dd = OverlayState(dd_overlay, start_capital)
 
     def on_start(self):
@@ -735,7 +709,7 @@ class CrossSectionalStrategy(Strategy):
             if free < q * px + leg_charges(px, q, "BUY"):
                 if settings.shortfall_axis.selected() != "trim":
                     continue
-                q, _, _, _ = _bsf.trim(q, free, lambda n: px,
+                q, _, _, _ = portfolio.trim(q, free, lambda n: px,
                                        lambda p_, n: leg_charges(p_, n, "BUY"))
                 if q < 1:
                     continue
@@ -1096,7 +1070,7 @@ _DEFAULT_UNIVERSE = next(iter(UNIVERSES))
 PRICE_CACHE = UNIVERSES[_DEFAULT_UNIVERSE]["cache"]
 # The default capital (settings.capital_axis). A run's capital is
 # capital_axis.selected().
-START_CAPITAL = _capital_axis.DEFAULT
+START_CAPITAL = capital_axis.DEFAULT
 WARMUP_DAYS = 200          # calendar days of history before trading begins
 # No latency: the strategy plans at the close and sends at the next open.
 LATENCY_NS = 0
@@ -1121,8 +1095,6 @@ def reports_segment(mode, sizing, rebal=None, drawdown_stop=None):
     """
     # Every non-default axis joins the path, as on the research side, so a
     # non-default run never overwrites the default reports.
-    from portfolio import path_segment
-    import settings
     # The axis tail comes from settings.path_tail, the rule settings.run_dir uses.
     # Nothing downstream reads the profile (nt_strategy applies no participation
     # cap), so `@tradeable` records the profile selected, not applied.
@@ -1148,11 +1120,10 @@ def run(trading_start, trading_end, symbols=None, quiet=True,
     # The report directory takes the dd segment from the selection
     # (settings.path_tail), so an overlay that does not match the selection would
     # write under the wrong name. Refused.
-    from settings import dd_axis as _dda
-    if (dd_overlay is None) != _dda.is_default() or (
-            dd_overlay is not None and dd_overlay != _dda.selected()):
+    if (dd_overlay is None) != dd_axis.is_default() or (
+            dd_overlay is not None and dd_overlay != dd_axis.selected()):
         raise ValueError(f"nt_run.run: dd_overlay={dd_overlay!r} does not match the "
-                         f"dd selection {_dda.selected()!r}")
+                         f"dd selection {dd_axis.selected()!r}")
     warm_start = (pd.Timestamp(trading_start) - pd.Timedelta(days=WARMUP_DAYS)).strftime("%Y-%m-%d")
     print(f"data from {warm_start} (warm-up) | trading {trading_start} to {trading_end}")
 
@@ -1171,7 +1142,7 @@ def run(trading_start, trading_end, symbols=None, quiet=True,
         trader_id="PREDENG-001",
         logging=LoggingConfig(bypass_logging=quiet)))
     eng.add_venue(VENUE, OmsType.NETTING, AccountType.CASH,
-                  starting_balances=[Money(_capital_axis.selected(), INR)],
+                  starting_balances=[Money(capital_axis.selected(), INR)],
                   base_currency=INR,
                   latency_model=LatencyModel(base_latency_nanos=LATENCY_NS),
                   # Orders execute against the 09:15 quote only.
@@ -1189,7 +1160,7 @@ def run(trading_start, trading_end, symbols=None, quiet=True,
     strat = CrossSectionalStrategy()
     strat.configure(scores, instruments, trading_start, sizing=sizing, mode=mode,
                     rebal=rebal, drawdown_stop=drawdown_stop, dd_overlay=dd_overlay,
-                    start_capital=_capital_axis.selected())
+                    start_capital=capital_axis.selected())
     eng.add_strategy(strat)
 
     eng.run()
@@ -1240,7 +1211,7 @@ def run(trading_start, trading_end, symbols=None, quiet=True,
     print(f"  open positions   : {open_pos}")
     print(f"  cash             : Rs {cash:,.2f}")
     print(f"  positions value  : Rs {pos_val:,.2f}")
-    print(f"  EQUITY           : Rs {equity:,.2f}   (from Rs {_capital_axis.selected():,})")
+    print(f"  EQUITY           : Rs {equity:,.2f}   (from Rs {capital_axis.selected():,})")
     if strat.decisions:
         d = pd.DataFrame(strat.decisions)
         print(f"\n  first 3 rebalance decisions:")
@@ -1250,7 +1221,6 @@ def run(trading_start, trading_end, symbols=None, quiet=True,
 
 
 def _cli_nt_run():
-    from settings import argv_universes, check_tags
     _picked = check_tags(argv_universes(sys.argv), UNIVERSES)
     uni = _picked[-1] if _picked else _DEFAULT_UNIVERSE
     if "--full" in sys.argv:
@@ -1287,11 +1257,10 @@ def nt_execute():
     print("=" * 96)
 
     for u in settings.universe_axis.selected():
-        for a in arm_reg.selected():
+        for a in portfolio.selected():
             # run.py's arm_steps refuses no combination, so neither does this; the
             # two must agree on what can run.
             U = UNIVERSES[u.tag]
-            from settings import dd_axis
             strat = run(str(settings.BT_START_DATE.date()), U["end"],
                                universe=u.tag, rebal=reb,
                                reports_root=PIPELINE_REPORTS,
@@ -1381,7 +1350,6 @@ def nt_export_scores():
     rows = {}
     # Only the selected universes: an unselected universe's panel was not built
     # by this run and may be stale or missing.
-    import settings
     _sel_u = set(settings.universe_axis.selected_tags())
     for tag, u in REGISTRY.items():
         if tag not in _sel_u:
@@ -1416,7 +1384,6 @@ def nt_daily_compare__universe():
 
     An unknown tag exits 2 with the valid list.
     """
-    from settings import CERTIFIED, REGISTRY, argv_universes, check_tags
     picked = check_tags(argv_universes(sys.argv), UNIVERSES)
     return REGISTRY[picked[-1] if picked else CERTIFIED[0]]
 
@@ -1506,7 +1473,6 @@ def nt_holdings_compare__universe():
 
     An unknown tag exits 2 with the valid list.
     """
-    from settings import CERTIFIED, REGISTRY, argv_universes, check_tags
     picked = check_tags(argv_universes(sys.argv), UNIVERSES)
     return REGISTRY[picked[-1] if picked else CERTIFIED[0]]
 
@@ -1623,9 +1589,6 @@ def run_mode(u, mode, raw_dir, syms):
 
 
 def depth_compare():
-    import subprocess, datetime
-    import model
-    import settings
     try:
         _commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
                                  capture_output=True, text=True).stdout.strip()
@@ -1660,8 +1623,6 @@ def depth_compare():
             # run() is called without sizing or mode, so its defaults choose the
             # reports directory; they are read from its signature so the two
             # cannot drift.
-            import inspect
-            from portfolio import path_segment
             _d = {k: v.default for k, v in inspect.signature(run).parameters.items()}
             rep = (TOOL_REPORTS / u
                    / path_segment(_d["mode"], _d["sizing"]) / "fills.csv")

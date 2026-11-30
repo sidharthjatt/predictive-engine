@@ -12,25 +12,28 @@ Sections, in order:
 The panel and point-in-time membership are in market_data.py, the model and
 scores in model.py, slippage, charges and the tax rules in costs.py.
 """
+
+from dataclasses import dataclass, replace
+import inspect
 import math
 import os
+from pathlib import Path
 import subprocess
 import warnings
-from dataclasses import dataclass, replace
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-import costs        # the tax rules; this file owns the cash
+import costs
+from costs import SLIPPAGE, calc_tc
 import market_data
-import settings            # the run's execution-realism profile
-from costs import calc_tc
+import settings
+from settings import capital_axis, dd_axis, fixed_axis
+
+
 # SLIPPAGE has one definition, in costs.py. The engines are cross-checked against
 # each other, so a local copy that drifted would surface as a reconciliation
 # failure elsewhere, not as a wrong number here.
-from costs import SLIPPAGE
-from settings import capital_axis as _capital_axis
 
 
 # ======================================================================================
@@ -555,8 +558,6 @@ def marginal_tax(ledger_rows, dd_row_ids):
     year's tax on every realised gain, less its tax with the gains realised by the
     overlay's sales left out. Losses are set off within a year, so this is not an
     exact attribution; it is what those sales added to the bills."""
-    import pandas as pd
-    import costs
     if not ledger_rows:
         return 0.0
     df = pd.DataFrame(ledger_rows)
@@ -727,7 +728,7 @@ REBAL, VOL_WIN = 20, 60
 TOP_N, BUFFER = settings.TOP_N, settings.BUFFER
 _THIN_WARNED = set()      # see the len(s_) < TOP_N branch in backtest_exposure
 # The default only; a run's capital is capital_axis.selected().
-START_CAPITAL = _capital_axis.DEFAULT
+START_CAPITAL = capital_axis.DEFAULT
 CASH_YIELD = 0.0        # no yield assumed on idle cash
 M = settings.METRICS_DIR
 
@@ -827,8 +828,7 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
     # MissingVolume per fill when the median is absent, but that can be 1,800
     # sessions in; a k with no volume series is wrong before the first bar.
     if impact_k is not None and (vol20 is _VOL20_REQUIRED or vol20 is None):
-        import inspect as _insp
-        _f = _insp.stack()[1]
+        _f = inspect.stack()[1]
         raise TypeError(
             f"backtest_exposure(): impact_k={impact_k!r} was passed without "
             f"vol20, from {_f.filename}:{_f.lineno}.\n"
@@ -842,8 +842,7 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
     # tradeable label. The caller is named because nothing else would show it; the
     # profile and the file names are right and only the numbers are wrong.
     if participation_cap is not None and vol20 is _VOL20_REQUIRED:
-        import inspect as _insp
-        _f = _insp.stack()[1]
+        _f = inspect.stack()[1]
         raise TypeError(
             f"backtest_exposure(): participation_cap={participation_cap!r} was "
             f"passed without vol20, from {_f.filename}:{_f.lineno}.\n"
@@ -905,7 +904,7 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
     if funding not in ("cash", "prorata"):
         raise ValueError(f'funding must be "cash" or "prorata", got {funding!r}')
     # Starting capital: capital_axis.selected() unless the caller passes one.
-    _cap0 = _capital_axis.selected() if start_capital is None else start_capital
+    _cap0 = capital_axis.selected() if start_capital is None else start_capital
     shares, cash = {}, _cap0
     # Sales waiting for a row: {symbol: the session the sale fell due}. Filled by
     # the owed-sale block at the top of the day loop.
@@ -927,7 +926,7 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
     _costs = audit.get("costs") if audit is not None else None
 
     # With the impact model on, each fill also records the median volume it was
-    # priced against (None for an exempted fill), so cost_report can recompute the
+    # priced against (None for an exempted fill), so reports can recompute the
     # impact rate with costs.impact and split it from the flat slippage.
     def _cost_fill(dt_, side, sym, q_, ref, fill, tc_, kind, pend=None):
         if _costs is not None:
@@ -952,14 +951,12 @@ def backtest_exposure(px, op, sc, dates, pc, mom20,
     # The drawdown-limit axis. Nothing below that reads _dd runs when it is None,
     # which is every run without --dd.
     if dd_overlay is _DD_FROM_SELECTION:
-        from settings import dd_axis as _dd_axis
-        dd_overlay = _dd_axis.selected()
+        dd_overlay = dd_axis.selected()
     _dd = dd_overlay
     # The fixed-capital axis (settings.fixed_axis). Nothing below that reads _fixed
     # runs when it is False, which is every run without --fixed-capital.
     if fixed_capital is _FIXED_FROM_SELECTION:
-        from settings import fixed_axis as _fixed_axis
-        fixed_capital = _fixed_axis.selected()
+        fixed_capital = fixed_axis.selected()
     _fixed = bool(fixed_capital)
     if _fixed:
         if _stop is not None or _dd is not None:

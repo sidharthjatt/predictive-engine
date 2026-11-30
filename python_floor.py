@@ -14,12 +14,14 @@ so a venv on such a drive is rejected. The repository itself may sit on one,
 because every directory listing skips "._" files (settings.list_dir); that case
 prints a note and the run continues.
 """
+
+import ctypes
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import sysconfig
-from pathlib import Path
 
 REQUIRED = (3, 12)
 RESOLVED_ON = "3.12.13"
@@ -48,7 +50,6 @@ def fs_type(path):
     """The file system type of the volume holding `path`, lower case, or None."""
     p = Path(path).resolve()
     if sys.platform == "win32":
-        import ctypes
         root = p.anchor
         buf = ctypes.create_unicode_buffer(64)
         ok = ctypes.windll.kernel32.GetVolumeInformationW(
