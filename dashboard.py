@@ -723,12 +723,19 @@ def export_dashboard_data():
     gated, ungated = nt_verify_cells(repo)
 
     published = published_list(repo)
-    runs, ad_hoc, folders = [], [], sorted(p for p in (repo / "runs").iterdir()
-                                           if p.is_dir() and re.match(r"^\d{8}T\d{6}_", p.name))
+    # A clone has no runs/ until its first run.
+    run_root = repo / "runs"
+    runs, ad_hoc = [], []
+    folders = sorted(p for p in (run_root.iterdir() if run_root.is_dir() else ())
+                     if p.is_dir() and re.match(r"^\d{8}T\d{6}_", p.name))
     skipped_unfinished, skipped_no_arms = [], []
-    for name in sorted(published - {p.name for p in folders}):
-        checks.append(f"Published list FAIL: {name} is in {PUBLISHED_LIST.name} but there is "
-                      f"no such run folder.")
+    # Run folders are not in git, so a clone has none of the listed folders. An
+    # absent folder is reported once as a count; a present folder that is wrong
+    # still fails below.
+    absent = sorted(published - {p.name for p in folders})
+    if absent:
+        checks.append(f"Published list: {len(absent)} of {len(published)} published runs not "
+                      f"present in this copy; their cards are skipped.")
     for folder in folders:
         rt = folder / "RUN.txt"
         if not rt.exists() or "finished" not in read_run_txt(rt):
@@ -1000,6 +1007,7 @@ def export_dashboard_data():
                   "basket.end_equity and the curves are full precision.")
 
     pub = published_check_f(repo)
+    not_present = []
     for u, arm in CHECK_F_CELLS:
         ax = {"universe": u, "arm": arm, "cadence": "20", "profile": "tradeable", "tax": "on",
               "survivorship": "pit", "dd": "off", "capital": "1000000", "impact": "0",
@@ -1007,6 +1015,11 @@ def export_dashboard_data():
               "buy_shortfall": settings.BUY_SHORTFALL}
         r = by_key.get(key_of(ax))
         p = pub.get((u, arm), {})
+        # The published folder that holds this cell is listed but not on disk.
+        holder = rf"^\d{{8}}T\d{{6}}_({u}|all)_(all|[^_]*{arm}[^_]*)_r20_tradeable_tax_pit$"
+        if r is None and any(re.match(holder, n) for n in absent):
+            not_present.append(f"{u} {arm}")
+            continue
         if r is None:
             checks.append(f"Check f FAIL: no run for {u} {arm} (pit, tradeable, tax on, "
                           f"cadence 20, Rs 10 lakh).")
@@ -1021,6 +1034,9 @@ def export_dashboard_data():
                       f"results_{u}/metrics/v34_comparison_tradeable_tax_pit.csv for the "
                       f"basket) {p.get('cagr')}, {p.get('basket_cagr')}, {p.get('max_dd')}"
                       + (". " + "; ".join(bad) if bad else "."))
+    if not_present:
+        checks.append(f"Check f: {len(not_present)} cells not checked ({', '.join(not_present)}); "
+                      f"their published runs are not present in this copy.")
 
     checks.append("nt_verify: \"pass\" for the cells checks.py gates with nt_verify "
                   f"({len(gated)} cells) and \"fail\" for its NT_VERIFY_UNGATED cells "

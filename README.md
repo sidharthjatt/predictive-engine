@@ -67,11 +67,8 @@ caches it in `cache/`. Outputs go to `results_<universe>/metrics/` and to
 one `run.py` at a time per folder. Each run rebuilds `dashboard/dashboard.html`;
 `dashboard/PUBLISHED_RUNS.txt` lists the runs behind the tables below.
 
-Those run folders are not in git, so a fresh clone does not have them. In a clone,
-`dashboard.py export` prints one "Published list FAIL" line per listed folder and
-"Check f FAIL" lines, the page shows only your own runs (as ad hoc), and every run
-ends with a warning that the README tax-on tables differ, because the report has
-no published runs to rebuild them from. None of these means your run failed.
+Those run folders are not in git, so a fresh clone does not have them: there the
+dashboard shows only your own runs, as ad hoc.
 
 `run.py --report NAME` runs one report from existing runs: `readme_tax_tables`,
 `year_by_year`, `capital_ladder`, `cell_reports`, `impact_sweep`. `checks.py TOOL`

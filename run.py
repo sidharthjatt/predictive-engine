@@ -1274,10 +1274,25 @@ def readme_table_check():
         print(f"  WARNING: README tax-on table check not run: {type(e).__name__}: "
               f"{_last_line(str(e))}", flush=True)
         return
-    bad = [n for n in dict.fromkeys(list(want) + list(have)) if want.get(n) != have.get(n)]
+    # The report writes "not on disk" for a row whose artefacts under
+    # results_<universe>/metrics/ are absent (a clone has none: they are not in
+    # git). Such a row is not compared; a row the report can fill must match.
+    bad, absent = [], 0
+    for n in dict.fromkeys(list(want) + list(have)):
+        w, h = want.get(n), have.get(n)
+        if w is None or h is None or len(w) != len(h):
+            bad.append(n)
+            continue
+        miss = [i for i, line in enumerate(w) if "not on disk" in line]
+        absent += len(miss)
+        if any(w[i] != h[i] for i in range(len(w)) if i not in miss):
+            bad.append(n)
     if bad:
         print(f"  WARNING: README tax-on tables differ from run.py --report readme_tax_tables --print: "
               f"{'; '.join(bad)}", flush=True)
+    if absent:
+        print(f"  README tax-on tables: {absent} row{'s' if absent != 1 else ''} not compared, "
+              f"their run artefacts are not on disk.", flush=True)
 
 
 def _pit_setup(plan):
