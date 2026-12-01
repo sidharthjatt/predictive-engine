@@ -351,7 +351,6 @@ Tax on means the 4% cess, a short-term loss set off against long-term gains with
   feature-stability filter, other training schemes: rejected or no better.
 - Tradeability filter, redeploying unfilled cash, a 20% position trim: rejected.
 - Rebalance cadence 5 to 60 days: none beat 20 beyond seed noise.
-- Shuffled scores: the real model beats all 100 shuffles.
 - Drawdown exits and the 20% drawdown stop (v5, v6): rejected.
 
 ## Known limits
