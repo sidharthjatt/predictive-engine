@@ -344,21 +344,27 @@ Tax on means the 4% cess, a short-term loss set off against long-term gains with
 
 ## Variants tested
 
-- Exposure timing rules (breadth variants, panic exit, index trend gate,
-  dispersion tilt): rejected.
 - Holding the top 8 instead of 12: accepted.
 - Dynamic concentration, EWMA volatility, combined signals, intraday features, a
   feature-stability filter, other training schemes: rejected or no better.
 - Tradeability filter, redeploying unfilled cash, a 20% position trim: rejected.
-- Rebalance cadence 5 to 60 days: none beat 20 beyond seed noise.
+
+These three were tested on an earlier version of the code, before the 2026-10-22
+look-ahead fix, and have not been retested:
+
+- Exposure timing rules (breadth variants, panic exit, index trend gate,
+  dispersion tilt): rejected.
+- Rebalance cadence 5 to 60 days, on nifty100 and midcap150, static, tax off: none
+  beat 20 beyond seed noise.
 - Drawdown exits and the 20% drawdown stop (v5, v6): rejected.
 
 ## Known limits
 
 - **Survivorship bias:** static universes are today's members backfilled. Pit runs
   use membership files that fail validation; the market-cap buckets have none.
-- **One run per cell:** seeds alone move a cell's CAGR by about 0.4 points (one
-  standard deviation). There is no significance test.
+- **One run per cell:** seed noise was measured only on an earlier version of the
+  code, before the 2026-10-22 look-ahead fix, and only for v1 and v2, where it was
+  about 1 to 2 points of CAGR. There is no significance test.
 - **Capacity:** at Rs 10 lakh, cells in the larger and smaller-cap universes trade a
   large share of a name's volume; the run log prints a `CAPACITY WARNING`.
 - **Charges** use one rate table for the whole window.
