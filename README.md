@@ -4,7 +4,7 @@ A backtest of a stock-ranking strategy on Indian equities (NSE). Every 20 tradin
 days a LightGBM model ranks a universe, the strategy holds the top 8 names, and
 orders fill at the next open with Zerodha delivery charges, slippage and,
 optionally, capital-gains tax. A NautilusTrader port of the execution path checks
-the engine's bookkeeping. These are backtests, not live or paper trading.
+the engine's bookkeeping. The results below are backtests. Paper trading runs separately with my team and is not part of this repo.
 
 ## What it does
 
